@@ -32,7 +32,7 @@ at import time. Integration happens at the orchestration layer only.
 
 Server-side settings (API keys, LLM endpoint, HH.ru credentials) are
 managed through the server admin UI and are global. User-facing preferences
-(digest frequency, scoring weights, muted topics) are managed exclusively
+(digest frequency, keywords, basic filtration prompt) are managed exclusively
 through the Telegram bot menu and are per-user. The two surfaces must not
 share configuration screens or storage keys.
 
