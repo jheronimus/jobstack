@@ -1,0 +1,53 @@
+# jobstack
+
+A personal job-search daemon for non-tech roles in tech/digital
+(marketing, product, content). It monitors Telegram channels and
+HH.ru for new postings, uses an LLM to score and filter them, and
+delivers a clean daily digest via Telegram bot.
+
+## Architecture at a glance
+
+| Layer | Role |
+|---|---|
+| Collectors | Pull raw job ads from Telegram and HH.ru |
+| Classifier | Score each ad against the target scope via LLM |
+| Digest builder | Assemble and format the daily summary |
+| Delivery | Send the digest to the user over Telegram Bot API |
+| Bot menu | Let the user manage their own preferences in-chat |
+| Server UI | Admin panel for global settings (API keys, endpoints) |
+
+## Branches
+
+- `main` — stable; receives commits only after CI passes on `testing`
+- `testing` — all development work; CI runs here
+
+## Agent directives
+
+### Document size limit
+
+**No document in this repo may exceed 5 KB.** If a file crosses that
+threshold, stop, notify the user, and plan a split before adding more
+content.
+
+### Validation gate
+
+All four checks must pass before reporting code changes as done:
+
+```sh
+ruff check .
+ruff format --check .
+pytest -q
+python -m compileall -q src tests
+```
+
+### Layout rules
+
+- `src/` contains one subdirectory per domain (`telegram/`, `hh/`,
+  `agent/`, `digest/`, `bot/`, `server/`).
+- `__init__.py` files stay empty — no re-exports, no side effects.
+- Import from submodules directly: `from telegram.collect import fetch`.
+
+### See also
+
+- `docs/RULES.md` — project-level principles
+- `docs/STYLE.md` — Python coding standards

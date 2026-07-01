@@ -1,0 +1,6 @@
+- [x] Research LinkedIn references
+- [x] Remove LinkedIn runtime/UI/setup code
+- [x] Update tests and packaging
+- [x] Validate
+- [x] Commit and push
+- [x] Deploy to server.local

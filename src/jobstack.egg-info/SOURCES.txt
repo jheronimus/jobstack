@@ -1,0 +1,16 @@
+README.md
+pyproject.toml
+src/browser.py
+src/entities.py
+src/main.py
+src/paths.py
+src/settings.py
+src/utils.py
+src/jobstack.egg-info/PKG-INFO
+src/jobstack.egg-info/SOURCES.txt
+src/jobstack.egg-info/dependency_links.txt
+src/jobstack.egg-info/entry_points.txt
+src/jobstack.egg-info/requires.txt
+src/jobstack.egg-info/top_level.txt
+src/webui/templates/admin.html
+src/webui/templates/setup.html

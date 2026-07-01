@@ -1,0 +1,45 @@
+# Project Rules
+
+Ground rules for the jobstack rewrite. These are non-negotiable defaults;
+deviations require an explicit written rationale in a PR or ADR.
+
+---
+
+## 1. Minimal Own Code
+
+Prefer orchestrating external libraries over reimplementing their logic.
+If a well-maintained library already solves a problem, use it. Conversely,
+do not pull in a dependency for a single rarely-used function — write
+those dozen lines yourself instead.
+
+## 2. Fixed Scope
+
+jobstack targets **non-tech roles in tech/digital**: marketing, product
+management, and content. This scope is hardcoded into the system, not
+enforced through user prompts. Every feature — which Telegram channels to
+monitor, which HH.ru filters to apply, how the LLM classifier is prompted —
+derives from this scope. When in doubt, ask: "does this serve that target
+audience?" If not, leave it out.
+
+## 3. Self-Contained Modules
+
+Each capability (fetch from Telegram, fetch from HH.ru, classify, build
+digest, deliver) lives in its own module and can be run and tested
+independently. No capability should depend on the internal state of another
+at import time. Integration happens at the orchestration layer only.
+
+## 4. Settings Separation
+
+Server-side settings (API keys, LLM endpoint, HH.ru credentials) are
+managed through the server admin UI and are global. User-facing preferences
+(digest frequency, scoring weights, muted topics) are managed exclusively
+through the Telegram bot menu and are per-user. The two surfaces must not
+share configuration screens or storage keys.
+
+## 5. Deterministic Pipeline First
+
+If a pipeline step can be done by plain code — deduplication, date
+filtering, formatting, sorting by a numeric score — it must be. LLM calls
+are reserved for steps that genuinely require judgement: relevance scoring,
+brief summarisation. Scripted steps are cheaper, faster, and produce
+consistent output.
