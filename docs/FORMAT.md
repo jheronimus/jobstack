@@ -11,9 +11,11 @@ Every collector normalizes source-specific posts (Telegram messages or HH.ru HTM
 | Field | Type | Description |
 |---|---|---|
 | `fingerprint` | `str` | Stable SHA-256 hash of the job text/identifying details to prevent duplicates. |
-| `source_kind` | `SourceKind` | Ingestion source identifier (`telegram` or `hh`). |
+| `source` | `SourceKind` | Ingestion source identifier (`telegram` or `hh`). |
 | `title` | `str` | Normalized job title (extracted vacancy name). |
 | `published_at` | `datetime` | Original publication date and time (normalized to UTC). |
+| `added_at` | `datetime` | Database insertion timestamp (normalized to UTC). |
+| `updated_at` | `datetime` | Database modification/repost timestamp (normalized to UTC). |
 | `body` | `str` | Full text body of the vacancy description. |
 | `channel` | `str \| None` | Origin channel title, handle, or identifier. |
 | `employer` | `str \| None` | Name of the employing organization/company. |
@@ -46,11 +48,7 @@ Numeric salary metadata:
 ## 3. Database Schema Mapping
 
 For persistence in SQLite:
-- `salary` maps to `salary_json` (`TEXT` string containing serialized dict).
-- `contacts` maps to `contacts_json` (`TEXT` string containing serialized list of strings).
+- `salary` maps to `salary` (`TEXT` string containing serialized JSON dict).
+- `contacts` maps to `contacts` (`TEXT` string containing serialized JSON list of strings).
 - Enums map to their raw string representations (`TEXT`).
-
-### Database Metadata Columns (Audit Tracking)
-In addition to the fields above, the database table stores the following columns managed by the repository layer:
-- `created_at`: `TEXT` timestamp in ISO 8601 format when the record was first inserted into the database.
-- `updated_at`: `TEXT` timestamp in ISO 8601 format when the record was last modified (or when a duplicate post was encountered).
+- Timestamps (`published_at`, `added_at`, `updated_at`) are persisted as `TEXT` in ISO 8601 format.
