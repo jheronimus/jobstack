@@ -5,7 +5,7 @@ schedule. HH.ru collection and Stages 2–3 run through `run_for_user(user_id)`.
 
 ---
 
-## Stage 1 — Collection and pre-filter
+## Stage 1 — Collection and normalization
 
 **Input:** raw Telegram messages + HH.ru browser results since last checkpoint
 **Output:** `ads` table populated with structured, deduplicated job ads
@@ -14,15 +14,10 @@ schedule. HH.ru collection and Stages 2–3 run through `run_for_user(user_id)`.
 2. **Fetch HH.ru per user** — Playwright searches with that user's browser
    session and search settings.
 3. **Dedup** — Telegram message IDs and HH vacancy IDs are checked against the
-   shared `ads` table. Already-seen items are dropped without LLM.
-4. **LLM pre-filter** — Delimited source data and a system prompt remove
-   non-job posts, events,
-   promo content, people-seeking-work posts, same ad appearing across
-   multiple channels. Output: valid JSON array of job ads.
-5. **Persist** — Cleaned ads written to `ads`; domain comes from the Telegram
+   shared `ads` table. Already-seen items are dropped.
+4. **Normalize** — Heuristic metadata extraction (work mode, salary, contacts).
+5. **Persist** — Ads written to `ads` table; domain comes from the Telegram
    source folder or the HH.ru search settings.
-
-_LLM calls: sequential batches of at most 20 items or 40,000 input characters._
 
 The WebUI manages global source channels and their domains. On startup or a
 WebUI signal, Telethon synchronises the daemon account's subscriptions and
@@ -30,38 +25,28 @@ matching Telegram folders. The source folder supplies an ad's canonical domain.
 
 ---
 
-## Stage 2 — Shortlisting (per user)
+## Stage 2 — Classification (per user)
 
 **Input:** today's `ads` pool + `user_prefs` for this user
-**Output:** ranked shortlist of relevant ads
+**Output:** in-memory classification results
 
 1. **Load** — Read all ads from today's pool.
-2. **LLM score** — The system rubric and generated user-preference prompt are
-   separated from delimited ad data. The LLM returns a validated relevance
-   score (0–10) and brief reason for each ad.
-3. **Filter** — Ads below threshold dropped. Remainder ranked by score.
-
-_LLM calls: sequential batches with the same item and character limits._
-
-**User prompt** is free text set via bot menu:
-
-```
-I am looking for [role] in [domain].
-Work mode: [remote / hybrid / on-site].
-[Optional additional criteria.]
-```
-
-Editable prompts are personal-mode only. Before admitting other users,
-structured settings generate an internal prompt users cannot view or edit.
+2. **Deterministic filter** — Apply safe, sparse regex checks (roundups, webinars)
+   to filter out garbage ads locally without using LLM tokens.
+3. **AI Classify** — Package the clean ads list into a single model prompt (within
+   token limits) to query the AI completions model (via `agent/prompt.py`)
+   in a single non-batched request.
+4. **Parse** — Strip code fences, parse the JSON response, validate fingerprint
+   alignment, and return structured fit and scoring metadata in memory.
 
 ---
 
-## Stage 3 — Digest validation and delivery (per user)
+## Stage 3 — Digest building and delivery (per user)
 
-**Input:** ranked shortlist for this user
+**Input:** in-memory classification results for this user
 **Output:** Telegram message delivered to user
 
-1. **Build** — Assemble entries according to `DIGEST.md`.
+1. **Build** — Assemble entries according to `DIGEST.md` (e.g., group by fit level).
 2. **Deterministic lint** — Correct escaping, message boundaries, and length.
    Arbitrary vacancy URLs are not fetched for reachability checks.
 3. **Repair** — Use the original vacancy to repair truncated, incoherent, or
@@ -78,8 +63,7 @@ Prompts are stored in `global_settings` and editable through the operator WebUI.
 
 | Stage | Prompt purpose |
 |---|---|
-| 1 | Scope rules, noise-removal criteria, output JSON schema |
-| 2 | Relevance scoring rubric, domain definitions |
+| 2 | Relevance scoring rubric, domain definitions, output JSON schema |
 | 3 | Entry validation and source-grounded repair |
 
 ---

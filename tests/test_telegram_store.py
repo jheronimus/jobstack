@@ -8,9 +8,9 @@ from typing import Any
 from jobstack.storage.db import get_connection, run_migrations
 from jobstack.telegram.store import (
     _compute_fingerprint,
-    _detect_work_mode,
     _extract_contacts,
-    _parse_salary,
+    detect_work_mode,
+    parse_salary,
     save_normalized_ads,
     save_raw_posts,
 )
@@ -28,11 +28,11 @@ def test_compute_fingerprint() -> None:
 
 def test_detect_work_mode() -> None:
     """Test extracting WorkMode enums from varied text contexts."""
-    assert _detect_work_mode("Работа на удаленке") == "remote"
-    assert _detect_work_mode("Гибридный график работы") == "hybrid"
-    assert _detect_work_mode("Работа в офисе в Москве") == "office"
-    assert _detect_work_mode("Удаленка или гибрид") == "remote_or_hybrid"
-    assert _detect_work_mode("Ищем крутого продакта") == "unclear"
+    assert detect_work_mode("Работа на удаленке") == "remote"
+    assert detect_work_mode("Гибридный график работы") == "hybrid"
+    assert detect_work_mode("Работа в офисе в Москве") == "office"
+    assert detect_work_mode("Удаленка или гибрид") == "remote_or_hybrid"
+    assert detect_work_mode("Ищем крутого продакта") == "unclear"
 
 
 def test_extract_contacts() -> None:
@@ -48,21 +48,21 @@ def test_extract_contacts() -> None:
 def test_parse_salary() -> None:
     """Test parsing complex salary range representations."""
     # Test range
-    s1 = _parse_salary("ЗП от 100 000 до 150 000 руб")
+    s1 = parse_salary("ЗП от 100 000 до 150 000 руб")
     assert s1 is not None
     assert s1["from_amount"] == 100000
     assert s1["to_amount"] == 150000
     assert s1["currency"] == "руб"
 
     # Test single
-    s2 = _parse_salary("доход до 3000$")
+    s2 = parse_salary("доход до 3000$")
     assert s2 is not None
     assert s2["from_amount"] is None
     assert s2["to_amount"] == 3000
     assert s2["currency"] == "$"
 
     # Test none
-    assert _parse_salary("Обсуждается на собеседовании") is None
+    assert parse_salary("Обсуждается на собеседовании") is None
 
 
 def test_save_raw_posts(tmp_path: Any) -> None:

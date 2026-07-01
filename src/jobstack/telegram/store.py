@@ -87,23 +87,39 @@ def save_normalized_ads(
 
 def _build_ad_row(post: dict[str, Any], now: str) -> dict[str, Any]:
     """Map post dict and extracted features to database row values."""
-    text = post["text"]
-    salary_dict = _parse_salary(text)
+    text = post.get("text") or post.get("body") or post.get("description") or ""
+    salary_dict = post.get("salary") or parse_salary(text)
+
+    # Handle potentially nested salary dict from LLM
+    if isinstance(salary_dict, str):
+        try:
+            salary_dict = json.loads(salary_dict)
+        except json.JSONDecodeError:
+            salary_dict = None
+
+    channel = (
+        post.get("channel_username")
+        or post.get("channel_title")
+        or post.get("channel")
+        or ""
+    )
+    work_mode = post.get("work_mode") or post.get("mode") or detect_work_mode(text)
+
     return {
-        "fingerprint": _compute_fingerprint(text),
-        "source": "telegram",
-        "title": None,
-        "published_at": post["published_at"],
+        "fingerprint": post.get("fingerprint") or _compute_fingerprint(text),
+        "source": post.get("source") or "telegram",
+        "title": post.get("title"),
+        "published_at": post.get("published_at") or now,
         "added_at": now,
         "updated_at": now,
         "body": text,
-        "channel": post["channel_username"] or post["channel_title"],
-        "employer": None,
-        "location": None,
-        "work_mode": _detect_work_mode(text),
+        "channel": channel,
+        "employer": post.get("employer") or post.get("company"),
+        "location": post.get("location"),
+        "work_mode": work_mode,
         "salary": json.dumps(salary_dict) if salary_dict else None,
-        "contacts": json.dumps(_extract_contacts(text)),
-        "url": post["url"],
+        "contacts": json.dumps(post.get("contacts") or _extract_contacts(text)),
+        "url": post.get("url"),
     }
 
 
@@ -112,7 +128,7 @@ def _compute_fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _detect_work_mode(text: str) -> str:
+def detect_work_mode(text: str) -> str:
     """Detect WorkMode from job post text."""
     lower = text.lower()
     has_remote = any(w in lower for w in ("удален", "удалён", "remote", "дистант"))
@@ -138,7 +154,7 @@ def _extract_contacts(text: str) -> list[str]:
     return list(dict.fromkeys(contacts))
 
 
-def _parse_salary(text: str) -> dict[str, Any] | None:
+def parse_salary(text: str) -> dict[str, Any] | None:
     """Parse salary from text, returning dict with from, to, and currency."""
     m_range = _SALARY_RANGE_RE.search(text)
     if m_range:
