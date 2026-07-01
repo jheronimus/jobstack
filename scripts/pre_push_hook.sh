@@ -20,7 +20,7 @@ fi
 
 # Lock config files from being pushed by automated agents
 if [ -n "$range" ]; then
-    if git diff --name-only "$range" 2>/dev/null | grep -qE "(pyproject.toml|Justfile|scripts/crap_gate.py|scripts/pre_push_hook.sh)"; then
+    if git diff --name-only "$range" 2>/dev/null | grep -qE "(pyproject.toml|Justfile|scripts/crap_gate.py|scripts/pre_push_hook.sh|\.github/)"; then
         echo "⚠️ Quality gate configuration modified! Push blocked."
         echo "Human review required. Please push manually using 'git push --no-verify'."
         exit 1
