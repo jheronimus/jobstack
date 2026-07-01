@@ -79,4 +79,3 @@ for item in raw_items:
 
 - Write to `<dest>.part`, then `os.replace` on success.
 - Every HTTP request must set a timeout and `User-Agent`.
-- Long-running loops must be cancellable via `KeyboardInterrupt`.
