@@ -17,6 +17,7 @@ env/
 
 # macOS
 .DS_Store
+**/.DS_Store
 
 # IDE / editor
 .idea/
@@ -24,6 +25,8 @@ env/
 *.swp
 
 # Secrets & operator-only bundles
+.env
+.env.*
 preseed/
 references/
 
