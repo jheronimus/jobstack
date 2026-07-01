@@ -35,14 +35,14 @@ content.
 
 ### Validation gate
 
-All four checks must pass before reporting code changes as done:
+Before proposing commits or reporting tasks as done, run the quality gate:
 
 ```sh
-ruff check .
-ruff format --check .
-pytest -q
-python -m compileall -q src tests
+just verify
 ```
+
+The gate is automatically enforced locally on `git push` via a pre-push hook.
+Detailed code quality rules are documented in [QUALITY.md](file:///home/user/Projects/jobstack/docs/QUALITY.md).
 
 ### Layout rules
 

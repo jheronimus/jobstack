@@ -18,6 +18,9 @@ env/
 # macOS
 .DS_Store
 **/.DS_Store
+._*
+.Spotlight-V100
+.Trashes
 
 # IDE / editor
 .idea/
@@ -38,6 +41,7 @@ walkthrough.md
 
 # Test / coverage
 .coverage
+coverage.json
 htmlcov/
 .pytest_cache/
 
