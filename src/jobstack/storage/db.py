@@ -40,6 +40,41 @@ _MIGRATIONS: list[str] = [
     );
     """,
     "CREATE INDEX IF NOT EXISTS idx_ads_added_at ON ads(added_at);",
+    """
+    CREATE TABLE IF NOT EXISTS global_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        openai_endpoint TEXT NOT NULL,
+        openai_api_key TEXT NOT NULL,
+        openai_model TEXT NOT NULL,
+        filter_prompt TEXT NOT NULL,
+        classify_prompt TEXT NOT NULL,
+        collection_run_at TEXT NOT NULL DEFAULT '09:00',
+        collection_repeat_hours INTEGER,
+        pipeline_run_at TEXT NOT NULL DEFAULT '10:00',
+        pipeline_repeat_hours INTEGER
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS collection_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        status TEXT NOT NULL,
+        posts_collected INTEGER DEFAULT 0,
+        error_message TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS pipeline_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        status TEXT NOT NULL,
+        ads_processed INTEGER DEFAULT 0,
+        error_message TEXT
+    );
+    """,
 ]
 
 
@@ -60,6 +95,41 @@ def get_connection(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+def seed_global_settings(conn: sqlite3.Connection) -> None:
+    """Seed the default settings if they do not exist."""
+    cursor = conn.cursor()
+    cursor.execute("SELECT 1 FROM global_settings WHERE id = 1;")
+    if cursor.fetchone() is not None:
+        return
+
+    filter_prompt = ""
+    classify_prompt = ""
+
+    project_root = Path(__file__).parent.parent.parent.parent
+    filter_path = project_root / "preseed" / "prompts" / "filter.txt"
+    classify_path = project_root / "preseed" / "prompts" / "classification.txt"
+
+    if filter_path.exists():
+        filter_prompt = filter_path.read_text(encoding="utf-8")
+    if classify_path.exists():
+        classify_prompt = classify_path.read_text(encoding="utf-8")
+
+    cursor.execute(
+        """
+        INSERT OR IGNORE INTO global_settings (
+            id, openai_endpoint, openai_api_key, openai_model,
+            filter_prompt, classify_prompt,
+            collection_run_at, collection_repeat_hours,
+            pipeline_run_at, pipeline_repeat_hours
+        ) VALUES (
+            1, 'https://api.openai.com/v1', '', 'gpt-4o-mini', ?, ?,
+            '09:00', NULL, '10:00', NULL
+        );
+        """,
+        (filter_prompt, classify_prompt),
+    )
+
+
 def run_migrations(conn: sqlite3.Connection) -> None:
     """
     Execute all predefined schema statements inside a transaction.
@@ -70,3 +140,31 @@ def run_migrations(conn: sqlite3.Connection) -> None:
     with conn:
         for stmt in _MIGRATIONS:
             conn.executescript(stmt)
+
+        # Check and add new schedule columns dynamically if missing
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(global_settings);")
+        columns = [row[1] for row in cursor.fetchall()]
+        if columns:
+            if "collection_run_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE global_settings ADD COLUMN "
+                    "collection_run_at TEXT NOT NULL DEFAULT '09:00';"
+                )
+            if "collection_repeat_hours" not in columns:
+                conn.execute(
+                    "ALTER TABLE global_settings ADD COLUMN "
+                    "collection_repeat_hours INTEGER;"
+                )
+            if "pipeline_run_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE global_settings ADD COLUMN "
+                    "pipeline_run_at TEXT NOT NULL DEFAULT '10:00';"
+                )
+            if "pipeline_repeat_hours" not in columns:
+                conn.execute(
+                    "ALTER TABLE global_settings ADD COLUMN "
+                    "pipeline_repeat_hours INTEGER;"
+                )
+
+        seed_global_settings(conn)

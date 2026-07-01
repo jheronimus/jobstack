@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Jobstack Control Panel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>Jobstack Admin</h1>
+    <span class="version">v0.1.0</span>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" onclick="switchTab(event, 'dashboard-tab')">Dashboard</button>
+    <button class="tab-btn" onclick="switchTab(event, 'settings-tab')">AI Settings</button>
+  </nav>
+
+  <!-- TAB: DASHBOARD -->
+  <div id="dashboard-tab" class="tab-content active">
+    
+    <h2 class="section-title">Component Status</h2>
+    <div class="status-grid">
+      <!-- AI Status Check -->
+      <div class="status-card" id="card-ai">
+        <div class="status-header">
+          <span class="status-title">AI Gateway</span>
+          <span class="status-badge checking" id="badge-ai">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-ai">Connecting to OpenAI endpoint...</div>
+      </div>
+
+      <!-- Telegram Status Check -->
+      <div class="status-card" id="card-tg">
+        <div class="status-header">
+          <span class="status-title">Telegram Auth</span>
+          <span class="status-badge checking" id="badge-tg">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
+      </div>
+    </div>
+
+    <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
+      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
+    </div>
+
+    <h2 class="section-title">Scheduler</h2>
+    <div style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; overflow: hidden; box-shadow: var(--shadow-md);">
+      <table class="run-log-table" style="margin-top: 0;">
+        <thead>
+          <tr>
+            <th>Job</th>
+            <th>Next Run</th>
+            <th>Run now</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for j in jobs %}
+          <tr>
+            <td>
+              <strong>{{ j.label }}</strong>
+              <div class="status-message">{{ j.description }}</div>
+            </td>
+            <td>
+              <button
+                type="button"
+                class="schedule-trigger"
+                data-kind="{{ j.kind }}"
+                data-label="{{ j.label }}"
+                data-run-at="{{ j.run_at }}"
+                data-repeat-hours="{{ j.repeat_hours }}"
+                onclick="openSchedule(this)"
+              >{{ j.next_run }}</button>
+            </td>
+            <td>
+              <span class="status-message" data-running-label="{{ j.kind }}" style="display: none; color: var(--accent-blue);">Running...</span>
+              <button
+                type="button"
+                class="btn btn-secondary run-now"
+                data-kind="{{ j.kind }}"
+                onclick="triggerRun(this)"
+              >▶ Run now</button>
+            </td>
+            <td>
+              <span class="status-badge {% if j.status == 'success' %}ok{% elif j.status == 'failed' %}error{% elif j.status == 'running' %}checking{% else %}error{% endif %}" data-status-for="{{ j.kind }}" data-run-id="{{ j.run_id }}">
+                {{ j.status }}
+              </span>
+              <div class="status-message" data-message-for="{{ j.kind }}">{{ j.message }}</div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB: AI SETTINGS -->
+  <div id="settings-tab" class="tab-content">
+    <form action="/settings" method="post">
+      <div class="form-group">
+        <label for="openai_endpoint">OpenAI Base URL / Endpoint</label>
+        <input type="text" id="openai_endpoint" name="openai_endpoint" value="{{ settings.openai_endpoint }}" required>
+      </div>
+
+      <div class="form-group">
+        <label for="openai_api_key">OpenAI API Key</label>
+        <input type="password" id="openai_api_key" name="openai_api_key" value="{{ settings.openai_api_key }}" placeholder="sk-...">
+      </div>
+
+      <div class="form-group">
+        <label for="openai_model">Model Identifier</label>
+        <input type="text" id="openai_model" name="openai_model" value="{{ settings.openai_model }}" required>
+      </div>
+
+      <div class="form-group">
+        <label for="filter_prompt">Filter rules</label>
+        <textarea id="filter_prompt" name="filter_prompt" required>{{ settings.filter_prompt }}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="classify_prompt">Classification rules</label>
+        <textarea id="classify_prompt" name="classify_prompt" required>{{ settings.classify_prompt }}</textarea>
+      </div>
+
+      <div class="btn-container">
+        <button type="submit" class="btn">Save Configuration</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Schedule Popover Modal -->
+<div id="schedule-popover" class="schedule-popover" role="dialog" aria-hidden="true">
+  <div class="schedule-dialog">
+    <h3 id="schedule-title">Edit Schedule</h3>
+    
+    <div class="form-group" style="margin-top: 1rem;">
+      <label for="schedule-run-at">Run at (GMT+3)</label>
+      <input type="text" id="schedule-run-at" placeholder="e.g. 09:00" style="width: 100px;">
+    </div>
+
+    <div class="form-group">
+      <label for="schedule-repeat">Repeat</label>
+      <div class="repeat-row">
+        <select id="schedule-repeat" onchange="toggleRepeatHours()">
+          <option value="once">Once per day</option>
+          <option value="hours">Every N hours</option>
+        </select>
+        <input type="number" id="schedule-repeat-hours" placeholder="1" min="1" max="23" disabled style="width: 70px; display: none;">
+      </div>
+    </div>
+
+    <div id="schedule-error" style="color: var(--danger-color); font-size: 0.8rem; margin-top: 0.25rem;"></div>
+
+    <div class="schedule-actions">
+      <button class="btn btn-secondary" onclick="closeSchedule()">Cancel</button>
+      <button class="btn" id="schedule-save" onclick="saveSchedule()">Save</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let activeButton = null;
+
+  function switchTab(evt, tabId) {
+    const tabContents = document.getElementsByClassName("tab-content");
+    for (let i = 0; i < tabContents.length; i++) {
+      tabContents[i].classList.remove("active");
+    }
+    const tabBtns = document.getElementsByClassName("tab-btn");
+    for (let i = 0; i < tabBtns.length; i++) {
+      tabBtns[i].classList.remove("active");
+    }
+    document.getElementById(tabId).classList.add("active");
+    evt.currentTarget.classList.add("active");
+  }
+
+  async function checkStatus() {
+    const badgeAi = document.getElementById('badge-ai');
+    const msgAi = document.getElementById('msg-ai');
+    const badgeTg = document.getElementById('badge-tg');
+    const msgTg = document.getElementById('msg-tg');
+
+    badgeAi.className = "status-badge checking";
+    badgeAi.innerText = "Checking...";
+    badgeTg.className = "status-badge checking";
+    badgeTg.innerText = "Checking...";
+
+    try {
+      const response = await fetch('/api/status');
+      const data = await response.json();
+
+      if (data.ai.ok) {
+        badgeAi.className = "status-badge ok";
+        badgeAi.innerText = "ONLINE";
+        msgAi.innerText = "AI gateway is fully reachable and authorized.";
+      } else {
+        badgeAi.className = "status-badge error";
+        badgeAi.innerText = "ERROR";
+        msgAi.innerText = data.ai.message;
+      }
+
+      if (data.telegram.ok) {
+        badgeTg.className = "status-badge ok";
+        badgeTg.innerText = "AUTHORIZED";
+        msgTg.innerText = "Telethon client is authenticated and ready.";
+      } else {
+        badgeTg.className = "status-badge error";
+        badgeTg.innerText = "OFFLINE";
+        msgTg.innerText = data.telegram.message;
+      }
+    } catch (err) {
+      badgeAi.className = "status-badge error";
+      badgeAi.innerText = "ERROR";
+      msgAi.innerText = "Failed to fetch status updates.";
+      badgeTg.className = "status-badge error";
+      badgeTg.innerText = "ERROR";
+      msgTg.innerText = "Failed to fetch status updates.";
+    }
+  }
+
+  function toggleRepeatHours() {
+    const repeatSelect = document.getElementById('schedule-repeat');
+    const repeatHoursInput = document.getElementById('schedule-repeat-hours');
+    const isHours = repeatSelect.value === 'hours';
+    repeatHoursInput.disabled = !isHours;
+    repeatHoursInput.style.display = isHours ? 'inline-block' : 'none';
+    if (!isHours) {
+      repeatHoursInput.value = '';
+    } else if (!repeatHoursInput.value) {
+      repeatHoursInput.value = '12';
+    }
+  }
+
+  function openSchedule(btn) {
+    activeButton = btn;
+    document.getElementById('schedule-title').innerText = `Edit ${btn.dataset.label} Schedule`;
+    
+    document.getElementById('schedule-run-at').value = btn.dataset.runAt || '09:00';
+    
+    const repeatSelect = document.getElementById('schedule-repeat');
+    const repeatHoursInput = document.getElementById('schedule-repeat-hours');
+    
+    if (btn.dataset.repeatHours) {
+      repeatSelect.value = 'hours';
+      repeatHoursInput.value = btn.dataset.repeatHours;
+      repeatHoursInput.disabled = false;
+      repeatHoursInput.style.display = 'inline-block';
+    } else {
+      repeatSelect.value = 'once';
+      repeatHoursInput.value = '';
+      repeatHoursInput.disabled = true;
+      repeatHoursInput.style.display = 'none';
+    }
+
+    document.getElementById('schedule-error').innerText = '';
+    
+    const popover = document.getElementById('schedule-popover');
+    popover.classList.add('active');
+    popover.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeSchedule() {
+    const popover = document.getElementById('schedule-popover');
+    popover.classList.remove('active');
+    popover.setAttribute('aria-hidden', 'true');
+    activeButton = null;
+  }
+
+  async function saveSchedule() {
+    if (!activeButton) return;
+    const kind = activeButton.dataset.kind;
+    const runAt = document.getElementById('schedule-run-at').value.trim();
+    const repeatVal = document.getElementById('schedule-repeat').value;
+    const repeatHoursVal = document.getElementById('schedule-repeat-hours').value.trim();
+    const errorEl = document.getElementById('schedule-error');
+    const saveBtn = document.getElementById('schedule-save');
+
+    if (!runAt) {
+      errorEl.innerText = 'Run time is required (e.g. 09:00)';
+      return;
+    }
+
+    let repeatHours = null;
+    if (repeatVal === 'hours') {
+      if (!repeatHoursVal || isNaN(repeatHoursVal)) {
+        errorEl.innerText = 'Please specify a valid repeat interval in hours';
+        return;
+      }
+      repeatHours = parseInt(repeatHoursVal, 10);
+    }
+
+    saveBtn.disabled = true;
+    errorEl.innerText = '';
+
+    try {
+      const response = await fetch(`/admin/schedule/${kind}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ run_at: runAt, repeat_hours: repeatHours })
+      });
+      const data = await response.json();
+
+      if (response.ok && data.status === 'success') {
+        activeButton.innerText = data.next_run_label;
+        activeButton.dataset.runAt = data.run_at;
+        activeButton.dataset.repeatHours = data.repeat_hours;
+        closeSchedule();
+      } else {
+        errorEl.innerText = data.detail || 'Could not save schedule';
+      }
+    } catch (err) {
+      errorEl.innerText = 'Failed to save schedule';
+    } finally {
+      saveBtn.disabled = false;
+    }
+  }
+
+  async function triggerRun(btn) {
+    const kind = btn.dataset.kind;
+    const runningLabel = document.querySelector(`[data-running-label="${kind}"]`);
+    const statusBadge = document.querySelector(`[data-status-for="${kind}"]`);
+    const statusMsg = document.querySelector(`[data-message-for="${kind}"]`);
+
+    btn.style.display = 'none';
+    runningLabel.style.display = 'inline';
+
+    statusBadge.className = 'status-badge checking';
+    statusBadge.innerText = 'running';
+    statusMsg.innerText = 'Executing manual run...';
+
+    try {
+      const response = await fetch(`/admin/run/${kind}`, { method: 'POST' });
+      const data = await response.json();
+
+      if (response.ok && data.status === 'running') {
+        pollRun(kind, data.run_id, btn);
+      } else {
+        statusBadge.className = 'status-badge error';
+        statusBadge.innerText = 'failed';
+        statusMsg.innerText = data.detail || 'Could not start manual run';
+        btn.style.display = 'inline';
+        runningLabel.style.display = 'none';
+      }
+    } catch (err) {
+      statusBadge.className = 'status-badge error';
+      statusBadge.innerText = 'failed';
+      statusMsg.innerText = 'Failed to trigger run';
+      btn.style.display = 'inline';
+      runningLabel.style.display = 'none';
+    }
+  }
+
+  function pollRun(kind, runId, btn) {
+    const runningLabel = document.querySelector(`[data-running-label="${kind}"]`);
+    const statusBadge = document.querySelector(`[data-status-for="${kind}"]`);
+    const statusMsg = document.querySelector(`[data-message-for="${kind}"]`);
+
+    const interval = setInterval(async () => {
+      try {
+        const response = await fetch(`/admin/run-status/${runId}`);
+        const data = await response.json();
+
+        if (response.ok) {
+          statusBadge.innerText = data.status;
+          statusMsg.innerText = data.message || '';
+
+          if (data.status === 'success') {
+            statusBadge.className = 'status-badge ok';
+            clearInterval(interval);
+            btn.style.display = 'inline';
+            runningLabel.style.display = 'none';
+          } else if (data.status === 'failed') {
+            statusBadge.className = 'status-badge error';
+            clearInterval(interval);
+            btn.style.display = 'inline';
+            runningLabel.style.display = 'none';
+          }
+        } else {
+          statusBadge.className = 'status-badge error';
+          statusBadge.innerText = 'failed';
+          statusMsg.innerText = 'Could not fetch run status';
+          clearInterval(interval);
+          btn.style.display = 'inline';
+          runningLabel.style.display = 'none';
+        }
+      } catch (err) {
+        statusBadge.className = 'status-badge error';
+        statusBadge.innerText = 'failed';
+        statusMsg.innerText = 'Failed to poll run status';
+        clearInterval(interval);
+        btn.style.display = 'inline';
+        runningLabel.style.display = 'none';
+      }
+    }, 1000);
+  }
+
+  // Poll existing running jobs on page load
+  window.addEventListener('DOMContentLoaded', () => {
+    checkStatus();
+
+    document.querySelectorAll('[data-status-for]').forEach(badge => {
+      const status = badge.innerText.trim();
+      const runId = badge.dataset.runId;
+      const kind = badge.dataset.statusFor;
+      
+      if (status === 'running' && runId) {
+        const btn = document.querySelector(`.run-now[data-kind="${kind}"]`);
+        triggerRun(btn);
+      }
+    });
+  });
+</script>
+
+</body>
+</html>
