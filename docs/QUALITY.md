@@ -31,6 +31,6 @@ review and CI protect changes to the gate.
 
 ## Continuous integration
 
-GitHub Actions runs `just verify` for pushes and pull requests targeting
-`main`. Actions are pinned to immutable commit SHAs. Changes use short-lived
-branches rather than a permanent integration branch.
+GitHub Actions runs `just verify` for every push to `main`. Actions are pinned
+to immutable commit SHAs. All active work happens directly on `main` until the
+project needs a branch-based review workflow.

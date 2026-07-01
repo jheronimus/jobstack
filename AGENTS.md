@@ -23,8 +23,8 @@ multi-user load work are deferred until additional users are planned.
 
 ## Branches
 
-- `main` — stable and protected by CI
-- Short-lived branches — development work targeting `main`
+- `main` — all active development; every push runs CI
+- `jobstack-old` — archived pre-restart implementation; preserve unchanged
 
 ## Agent directives
 

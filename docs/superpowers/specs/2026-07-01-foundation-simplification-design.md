@@ -100,9 +100,9 @@ enforcement work.
 
 ## Repository workflow
 
-Development uses short-lived branches targeting `main`; the permanent
-`testing` branch is retired. CI runs the same verification command as local
-development. GitHub Actions are pinned to full commit SHAs.
+Active development happens directly on `main`; the `testing` branch is retired
+while `jobstack-old` remains an unchanged archive. CI runs the same verification
+command as local development. GitHub Actions use full commit SHAs.
 
 The pre-push hook continues to run the gate but does not lock configuration
 files or instruct contributors to bypass all checks. Directly imported runtime
