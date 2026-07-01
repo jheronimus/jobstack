@@ -7,7 +7,7 @@ DOCUMENT_LIMIT_BYTES = 5 * 1024
 DIGEST_SECTIONS = (
     "Рекомендую",
     "Можно рассмотреть",
-    "На всякий случай",  # noqa: RUF001 - Russian UI copy is Cyrillic.
+    "На всякий случай",
 )
 
 
