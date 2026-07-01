@@ -33,7 +33,7 @@ Within a module:
 ## 4. Module Size Limit
 
 **500 LOC maximum.** Crossing this limit is an immediate signal to
-refactor — split by page type, state-machine phase, or sub-concern.
+refactor — split by concern, extract helpers, or separate I/O from logic.
 
 ## 5. Function Size & Complexity
 
@@ -75,7 +75,6 @@ for item in raw_items:
     ads.append(parse_item(item))
 ```
 
-## 9. Network & Filesystem Safety
+## 9. Network Safety
 
-- Write to `<dest>.part`, then `os.replace` on success.
-- Every HTTP request must set a timeout and `User-Agent`.
+- Every outbound HTTP request must set a timeout and a `User-Agent` header.
