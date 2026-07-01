@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# uv
+.uv/
+
+# macOS
+.DS_Store
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# Secrets & operator-only bundles
+preseed/
+references/
+
+# Agent scratch artifacts
+implementation_plan.md
+task.md
+walkthrough.md
+.agents/
+
+# Test / coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Runtime data (stays in XDG dirs, not repo)
+*.session
+*.db
+*.db-shm
+*.db-wal
+cookies.json
