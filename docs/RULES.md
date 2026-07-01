@@ -53,3 +53,29 @@ filtering, formatting, sorting by a numeric score — it must be. LLM calls
 are reserved for steps that genuinely require judgement: relevance scoring,
 brief summarisation. Scripted steps are cheaper, faster, and produce
 consistent output.
+
+## 7. No Overengineering
+
+The simplest architecture that delivers the current feature is the right
+architecture. Do not plan for scale, edge cases, or user scenarios that have
+not materialised. Do not add abstractions, layers, or configurability before
+they are needed. Prefer iterative delivery with clear, working deliverables
+at each stage over upfront completeness.
+
+When in doubt, ask: "does this complexity exist to solve a problem we have
+today?" If not, leave it out.
+
+## 8. Lean Dependencies
+
+A dependency earns its place by replacing more code than it adds. Prefer
+libraries that do one job well, carry few transitive deps, and impose no
+opinion on the rest of the project. Reject batteries-included frameworks
+that want to own the architecture — the event loop, the config system, the
+data model. When two libraries solve the same problem equally well, pick the
+one with fewer transitive dependencies.
+
+## 9. No Code from Old Jobstack
+
+Do not copy code from the `jobstack-old` branch. Consult it for reference
+only — patterns, data shapes, what worked and what did not. Every module is
+written from scratch unless a specific exception is agreed explicitly.
