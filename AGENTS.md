@@ -16,6 +16,10 @@ delivers a clean daily digest via Telegram bot.
 | Bot menu | Let the user manage their own preferences in-chat |
 | Server UI | Admin panel for global settings (API keys, endpoints) |
 
+All layers are **multi-user by design**: every data model and storage
+schema is keyed by user identity. Single-user deployment is the current
+operating mode; multi-user load hardening is a separate future task.
+
 ## Branches
 
 - `main` — stable; receives commits only after CI passes on `testing`

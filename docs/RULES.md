@@ -36,7 +36,17 @@ managed through the server admin UI and are global. User-facing preferences
 through the Telegram bot menu and are per-user. The two surfaces must not
 share configuration screens or storage keys.
 
-## 5. Deterministic Pipeline First
+## 5. Multi-User by Design
+
+jobstack is designed for multiple users from day one. Every data model,
+storage schema, and API must be keyed by user identity. No global mutable
+state may be shared across users (caches, session objects, in-memory queues).
+
+Single-user deployment is the current operating mode; performance hardening
+and load testing for concurrent users is a separate, future task. The
+constraint here is structural correctness, not scale.
+
+## 6. Deterministic Pipeline First
 
 If a pipeline step can be done by plain code — deduplication, date
 filtering, formatting, sorting by a numeric score — it must be. LLM calls
