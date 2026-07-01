@@ -16,14 +16,15 @@ delivers a clean daily digest via Telegram bot.
 | Bot menu | Let the user manage their own preferences in-chat |
 | Server UI | Admin panel for global settings (API keys, endpoints) |
 
-All layers are **multi-user by design**: every data model and storage
-schema is keyed by user identity. Single-user deployment is the current
-operating mode; multi-user load hardening is a separate future task.
+Jobstack is **structurally multi-user but operationally single-user**. User-owned
+data and service boundaries carry user identity; sources, ads, and global
+settings remain explicitly shared. Onboarding, authorization hardening, and
+multi-user load work are deferred until additional users are planned.
 
 ## Branches
 
-- `main` — stable; receives commits only after CI passes on `testing`
-- `testing` — all development work; CI runs here
+- `main` — stable and protected by CI
+- Short-lived branches — development work targeting `main`
 
 ## Agent directives
 
@@ -42,16 +43,18 @@ just verify
 ```
 
 The gate is automatically enforced locally on `git push` via a pre-push hook.
-Detailed code quality rules are documented in [QUALITY.md](file:///home/user/Projects/jobstack/docs/QUALITY.md).
+Detailed code quality rules are documented in `docs/QUALITY.md`.
 
 ### Layout rules
 
-- `src/` contains one subdirectory per domain (`telegram/`, `hh/`,
+- `src/jobstack/` contains one subdirectory per domain (`telegram/`, `hh/`,
   `agent/`, `digest/`, `bot/`, `server/`).
 - `__init__.py` files stay empty — no re-exports, no side effects.
-- Import from submodules directly: `from telegram.collect import fetch`.
+- Import directly from namespaced submodules:
+  `from jobstack.telegram.collect import fetch`.
 
 ### See also
 
 - `docs/RULES.md` — project-level principles
 - `docs/STYLE.md` — Python coding standards
+- `docs/DIGEST.md` — Telegram digest presentation contract

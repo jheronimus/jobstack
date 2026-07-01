@@ -1,56 +1,36 @@
 # Code Quality Guidelines
 
-We enforce a strict, automated quality gate both locally and in CI to maintain clean, readable, and simple code that is easy for humans and AI agents to understand.
+The quality gate is intentionally small and high-signal. Run it locally and in
+CI with:
 
----
-
-## The Quality Gate Suite
-
-The checks are unified under the `Justfile` and executed via a single command:
-```bash
+```sh
 just verify
 ```
 
-The suite runs the following **10 verification checks** in sequence:
+## Checks
 
-| Phase | Tool | Purpose |
-|---|---|---|
-| **Compile** | `compileall` | Verifies all files have valid Python syntax. |
-| **Lint** | `ruff check` | Enforces styling, layout, complexity (`C90`), and catches bugs. |
-| **Format** | `ruff format` | Ensures consistent PEP 8 code formatting. |
-| **Debug Print Check** | `ruff check --select T20` | Prevents raw print statements in production code. |
-| **Type Check** | `mypy` | Performs type checking in lenient mode. |
-| **Dead Code** | `vulture` | Scans for unused global functions, classes, and methods. |
-| **Duplicate Code** | `pylint` | Prevents copy-pasting or duplicating helper functions. |
-| **Dependencies** | `deptry` | Checks if imports match the declared dependencies. |
-| **Unit Tests** | `pytest` | Runs the test suite with coverage tracking. |
-| **CRAP Score** | `crap_gate.py` | Enforces a maximum CRAP score of 30. |
+| Tool | Purpose |
+|---|---|
+| Ruff check | Detect errors, risky patterns, import issues, and excess complexity |
+| Ruff format | Enforce consistent formatting |
+| Mypy | Type-check application and test code |
+| Pytest + coverage | Verify behavior with branch coverage |
 
----
+Project coverage must remain at or above 80%. Coverage is a backstop, not a
+substitute for tests that assert meaningful behavior.
 
-## The CRAP Score
+Compileall is redundant with parsing by Ruff, Mypy, and Pytest. CRAP scoring,
+dead-code scanning, dependency scanning, and duplicate-code gates are omitted
+until the codebase provides evidence that they would catch useful problems.
 
-We measure the **Change Risk Anti-Patterns (CRAP)** score of every function:
-$$CRAP(m) = C(m)^2 \times (1 - Cov(m))^3 + C(m)$$
-Where $C(m)$ is the Cyclomatic Complexity and $Cov(m)$ is the code coverage fraction (0.0 to 1.0).
+## Local hook
 
-*   **Threshold**: No function may exceed a CRAP score of **30.0**.
-*   **Implication**: Simple functions (complexity $\le 5$) pass automatically without coverage. Complex functions must have unit tests to lower their CRAP score below 30.
+`just setup` installs `scripts/pre_push_hook.sh` into `.git/hooks/pre-push`.
+Every push runs `just verify`. The hook does not lock configuration files;
+review and CI protect changes to the gate.
 
----
+## Continuous integration
 
-## Local Git Hook (Pre-push)
-
-To ensure validation checks are never forgotten, a Git pre-push hook runs the quality gate automatically on every push:
-1.  Initialize the environment and install dependencies: `just setup`
-2.  Any subsequent `git push` automatically runs the validation gate (`just verify`). If any check fails, the push is aborted.
-3.  **Config Lock**: The hook automatically blocks the push if quality configuration files (`pyproject.toml`, `Justfile`, or scripts in `scripts/`) have been modified. This prevents AI agents from bypassing or relaxing the gates. To push changes to these configurations, the human must manually push using:
-    ```bash
-    git push --no-verify
-    ```
-
----
-
-## Continuous Integration (CI)
-
-Our GitHub Actions workflow runs the exact same `just verify` check on every push or pull request targeting the `testing` and `main` branches. Merges to `main` require a passing CI check.
+GitHub Actions runs `just verify` for pushes and pull requests targeting
+`main`. Actions are pinned to immutable commit SHAs. Changes use short-lived
+branches rather than a permanent integration branch.

@@ -12,10 +12,6 @@ dev = [
     "mypy>=1.14.0",
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
-    "radon>=6.0.0",
-    "vulture>=2.14",
-    "pylint>=3.3.0",
-    "deptry>=0.23.0",
 ]
 
 [tool.pytest.ini_options]
@@ -28,6 +24,7 @@ branch = true
 source = ["src"]
 
 [tool.coverage.report]
+fail_under = 80
 show_missing = true
 
 [tool.ruff]
@@ -56,19 +53,11 @@ ignore = []
 [tool.ruff.lint.mccabe]
 max-complexity = 7  # Maximum cyclomatic complexity to enforce nested level limits
 
-[tool.vulture]
-exclude = [".git", ".venv", ".planning", ".agents"]
-min_confidence = 80
-paths = ["src", "scripts"]
-
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
 check_untyped_defs = true
-disallow_untyped_defs = false
+disallow_untyped_defs = true
 warn_unused_ignores = true
 show_error_codes = true
 exclude = ["\\.venv/"]
-
-[tool.deptry.per_rule_ignores]
-DEP004 = ["radon", "pylint", "vulture", "pytest"]

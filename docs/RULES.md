@@ -30,21 +30,22 @@ at import time. Integration happens at the orchestration layer only.
 
 ## 4. Settings Separation
 
-Server-side settings (API keys, LLM endpoint, HH.ru credentials) are
-managed through the server admin UI and are global. User-facing preferences
-(digest frequency, keywords, basic filtration prompt) are managed exclusively
-through the Telegram bot menu and are per-user. The two surfaces must not
-share configuration screens or storage keys.
+Global operator settings (LLM endpoint, API keys, source channels) are managed
+through the admin WebUI. User-owned settings (digest schedule, filters, HH.ru
+session) are managed through the Telegram bot. The two surfaces do not share
+configuration screens or storage keys.
 
 ## 5. Multi-User by Design
 
-jobstack is designed for multiple users from day one. Every data model,
-storage schema, and API must be keyed by user identity. No global mutable
-state may be shared across users (caches, session objects, in-memory queues).
+jobstack is structurally multi-user from day one. Preferences, HH sessions,
+schedules, digests, and per-user pipeline state are keyed by `user_id`; queries
+and service entry points require that identity. Channels, global settings, and
+the collected ad pool are explicitly global.
 
-Single-user deployment is the current operating mode; performance hardening
-and load testing for concurrent users is a separate, future task. The
-constraint here is structural correctness, not scale.
+Mutable per-user clients, sessions, or current-user state must not be global.
+The current deployment executes one user through `run_for_user(user_id)`.
+Onboarding, authorization hardening, quotas, concurrent fan-out, and load tests
+are deferred until more users are planned.
 
 ## 6. Deterministic Pipeline First
 

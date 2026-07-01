@@ -24,8 +24,11 @@ lighter one wins.
 
 | Library | Role |
 |---|---|
-| `playwright` (Chromium) | Async browser automation — HH.ru search scraping, cookie-based auth, hh_raise/hh_refresh |
-| `httpx` | Async HTTP client — HH.ru vacancy detail fetching |
+| `playwright` (Chromium) | HH.ru search and cookie-backed browser automation |
+| `httpx` | Fetch public HH.ru detail pages for JSON-LD parsing |
+
+The HH API is not used. Playwright is intentionally retained because browser
+automation is a near-term product requirement, not speculative scale work.
 
 ## LLM
 
@@ -37,6 +40,9 @@ Supported endpoints: OpenCode Go/Zen, Ollama Cloud, NVIDIA NIM, local
 Ollama / llama.cpp. No provider lock-in.
 
 ## Web UI (admin)
+
+The operator-only WebUI is hosted on the trusted home network and is never
+exposed directly to the public Internet.
 
 | Library | Role |
 |---|---|
@@ -71,7 +77,7 @@ Missed-run recovery: compare `last_run_at` (DB) to next due time on startup.
 
 | Library | Role |
 |---|---|
-| `pydantic` | Internal data models — pulled by FastAPI, no separate install |
+| `pydantic` | Internal data models — declared as a direct dependency |
 
 ## Configuration
 
@@ -79,4 +85,4 @@ No config framework. Bootstrap values (DB path, Telethon API credentials,
 bot token) loaded via `os.getenv`. All other settings live in DB:
 
 - **Global** — LLM endpoint, API keys, schedule, system prompts — WebUI.
-- **User** — filter preferences, HH.ru auth cookies — bot menu.
+- **User** — filter preferences, schedule, HH.ru session — bot menu.

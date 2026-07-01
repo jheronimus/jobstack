@@ -1,8 +1,6 @@
-"""
-Elevator pitch: Unit tests for the seed bootstrap file.
-"""
+"""Unit tests for the temporary bootstrap module."""
 
-from dummy import add_numbers
+from jobstack.dummy import add_numbers
 
 
 def test_add_numbers() -> None:

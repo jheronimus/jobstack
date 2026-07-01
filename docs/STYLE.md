@@ -32,13 +32,14 @@ Within a module:
 
 ## 4. Module Size Limit
 
-**500 LOC maximum.** Crossing this limit is an immediate signal to
-refactor — split by concern, extract helpers, or separate I/O from logic.
+**500 SLOC maximum.** Blank lines, comments, and docstrings do not count.
+Crossing the limit requires splitting the module by responsibility.
 
 ## 5. Function Size & Complexity
 
-- **20 LOC maximum** including the docstring.
+- **20 SLOC maximum.** Blank lines, comments, and docstrings do not count.
 - **3 indentation levels maximum.** Deeper nesting → extract a helper.
+- All function signatures include parameter and return types.
 
 ## 6. Dependencies
 
@@ -64,16 +65,10 @@ def func(arg: str) -> int:
     """
 ```
 
-## 8. Loop Comments
+## 8. Comments
 
-Every loop gets a pre-condition and post-condition comment:
-
-```python
-# Pre: ads is empty.
-# Post: ads contains every valid job record parsed from page.
-for item in raw_items:
-    ads.append(parse_item(item))
-```
+Comments explain non-obvious intent, constraints, or trade-offs. Do not require
+comments around loops or restate behavior that is clear from the code.
 
 ## 9. Network Safety
 
