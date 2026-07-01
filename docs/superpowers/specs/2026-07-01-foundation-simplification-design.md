@@ -3,32 +3,31 @@
 ## Goal
 
 Keep strong quality controls before implementation while removing checks and
-architecture that create work without reducing realistic risk. The current
-deployment remains a personal service on `server.local`.
+architecture that create work without reducing realistic risk. Jobstack is
+structurally multi-user but operationally single-user on `server.local` today.
 
 ## Deployment boundary
 
-The admin WebUI remains operator-only and available only on the trusted home
-network. It is never exposed directly to the public Internet. The documentation
-must state this assumption rather than specifying public multi-user WebUI
-security.
+The operator-only admin WebUI remains on the trusted home network and is never
+exposed directly to the public Internet. Documentation states this assumption.
 
-Editable user prompts are temporary and restricted to the personal deployment.
-Before other users are admitted, structured settings will generate an internal
-prompt that users cannot view or edit.
+Editable prompts are restricted to the personal deployment. Before admitting
+other users, structured settings generate a hidden internal prompt.
 
 ## Ownership model
 
-Prepare only stable multi-user boundaries:
+Build stable multi-user boundaries now:
 
-- User-owned records and interfaces carry `user_id`.
-- Channels, global settings, and the collected ad pool remain global.
-- The current scheduler and execution path serve one configured user.
-- Multi-user authentication, scheduling, queues, and concurrent fan-out are
-  deferred until required.
+- Preferences, HH sessions, schedules, digests, and per-user pipeline state are
+  keyed by `user_id`; queries and service entry points require that identity.
+- Channels, global settings, and the collected ad pool remain explicitly global.
+- No mutable client, session, queue, or current-user state is shared globally.
+- The scheduler currently invokes `run_for_user(user_id)` for one enabled user;
+  later it can invoke the same boundary for every due user.
 
-This avoids a future data-ownership migration without implementing speculative
-multi-user runtime behavior.
+Schemas include ownership constraints and indexes now. Onboarding,
+authorization hardening, quotas, fan-out, and load testing wait until additional
+users are planned. This prevents a rewrite without speculative scale machinery.
 
 ## Collection and LLM limits
 
