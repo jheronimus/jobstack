@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "A personal job-search daemon for non-tech roles in tech/digital"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "telethon>=1.28.0",
+    "pysocks>=1.7.1",
+]
 
 [dependency-groups]
 dev = [
