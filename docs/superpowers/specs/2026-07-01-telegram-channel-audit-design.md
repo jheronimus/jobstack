@@ -30,6 +30,17 @@ The audit starts from the account's current `HR` folder. It also checks every
 user-supplied candidate by canonical Telegram identity rather than trusting a
 possibly stale handle or description.
 
+Before the audit, recover the active Telethon authorization without an
+interactive login. The authoritative session is the old deployment's
+`/home/user/.local/share/jobstack/telegram.session` on `server.local`; ignored
+`preseed/` and `references/` data is not available in local Git. Create a
+consistent SQLite backup while the old daemon remains online, transfer it and
+the required Telegram API bootstrap values through a private path, and store
+them outside the repository with owner-only permissions. Never print or commit
+the authorization key or API secrets. Validate the copy using
+`is_user_authorized()` and the expected account identity before reading folders;
+if validation fails, stop rather than initiating login or sending an auth code.
+
 Independent research must seek missing high-volume and high-signal sources in
 every target domain. It must explicitly cover popular independent job channels
 and official career channels for major Russian tech employers, including
