@@ -51,7 +51,13 @@ _MIGRATIONS: list[str] = [
         collection_run_at TEXT NOT NULL DEFAULT '09:00',
         collection_repeat_hours INTEGER,
         pipeline_run_at TEXT NOT NULL DEFAULT '10:00',
-        pipeline_repeat_hours INTEGER
+        pipeline_repeat_hours INTEGER,
+        hh_collection_run_at TEXT NOT NULL DEFAULT '08:00',
+        hh_collection_repeat_hours INTEGER,
+        hh_raise_run_at TEXT NOT NULL DEFAULT '07:00',
+        hh_raise_repeat_hours INTEGER,
+        hh_refresh_run_at TEXT NOT NULL DEFAULT '12:00',
+        hh_refresh_repeat_hours INTEGER
     );
     """,
     """
@@ -72,6 +78,44 @@ _MIGRATIONS: list[str] = [
         completed_at TEXT,
         status TEXT NOT NULL,
         ads_processed INTEGER DEFAULT 0,
+        error_message TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS raw_headhunter_jobs (
+        vacancy_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        fetched_at TEXT NOT NULL,
+        fingerprint TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS hh_collection_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        status TEXT NOT NULL,
+        jobs_collected INTEGER DEFAULT 0,
+        error_message TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS hh_raise_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        status TEXT NOT NULL,
+        resumes_raised INTEGER DEFAULT 0,
+        error_message TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS hh_refresh_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        status TEXT NOT NULL,
+        pages_visited INTEGER DEFAULT 0,
         error_message TEXT
     );
     """,
@@ -120,10 +164,14 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
             id, openai_endpoint, openai_api_key, openai_model,
             filter_prompt, classify_prompt,
             collection_run_at, collection_repeat_hours,
-            pipeline_run_at, pipeline_repeat_hours
+            pipeline_run_at, pipeline_repeat_hours,
+            hh_collection_run_at, hh_collection_repeat_hours,
+            hh_raise_run_at, hh_raise_repeat_hours,
+            hh_refresh_run_at, hh_refresh_repeat_hours
         ) VALUES (
             1, 'https://api.openai.com/v1', '', 'gpt-4o-mini', ?, ?,
-            '09:00', NULL, '10:00', NULL
+            '09:00', NULL, '10:00', NULL,
+            '08:00', NULL, '07:00', NULL, '12:00', NULL
         );
         """,
         (filter_prompt, classify_prompt),
@@ -144,27 +192,24 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         # Check and add new schedule columns dynamically if missing
         cursor = conn.cursor()
         cursor.execute("PRAGMA table_info(global_settings);")
-        columns = [row[1] for row in cursor.fetchall()]
+        columns = {row[1] for row in cursor.fetchall()}
         if columns:
-            if "collection_run_at" not in columns:
-                conn.execute(
-                    "ALTER TABLE global_settings ADD COLUMN "
-                    "collection_run_at TEXT NOT NULL DEFAULT '09:00';"
-                )
-            if "collection_repeat_hours" not in columns:
-                conn.execute(
-                    "ALTER TABLE global_settings ADD COLUMN "
-                    "collection_repeat_hours INTEGER;"
-                )
-            if "pipeline_run_at" not in columns:
-                conn.execute(
-                    "ALTER TABLE global_settings ADD COLUMN "
-                    "pipeline_run_at TEXT NOT NULL DEFAULT '10:00';"
-                )
-            if "pipeline_repeat_hours" not in columns:
-                conn.execute(
-                    "ALTER TABLE global_settings ADD COLUMN "
-                    "pipeline_repeat_hours INTEGER;"
-                )
+            cols = [
+                ("collection_run_at", "TEXT NOT NULL DEFAULT '09:00'"),
+                ("collection_repeat_hours", "INTEGER"),
+                ("pipeline_run_at", "TEXT NOT NULL DEFAULT '10:00'"),
+                ("pipeline_repeat_hours", "INTEGER"),
+                ("hh_collection_run_at", "TEXT NOT NULL DEFAULT '08:00'"),
+                ("hh_collection_repeat_hours", "INTEGER"),
+                ("hh_raise_run_at", "TEXT NOT NULL DEFAULT '07:00'"),
+                ("hh_raise_repeat_hours", "INTEGER"),
+                ("hh_refresh_run_at", "TEXT NOT NULL DEFAULT '12:00'"),
+                ("hh_refresh_repeat_hours", "INTEGER"),
+            ]
+            for name, defn in cols:
+                if name not in columns:
+                    conn.execute(
+                        f"ALTER TABLE global_settings ADD COLUMN {name} {defn};"
+                    )
 
         seed_global_settings(conn)

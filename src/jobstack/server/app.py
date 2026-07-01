@@ -18,9 +18,15 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from jobstack.server.status import check_ai_accessible, check_telegram_authenticated
+from jobstack.server.status import (
+    check_ai_accessible,
+    check_hh_authenticated,
+    check_telegram_authenticated,
+)
 from jobstack.settings import DB_PATH
 from jobstack.storage.db import get_connection, run_migrations
+
+HH_COOKIES_PATH = Path(__file__).parents[3] / "preseed" / "hh_cookies.json"
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +118,9 @@ async def index_page(request: Request) -> HTMLResponse:
     settings = await get_settings()
     col_run = await get_latest_run("collection_runs")
     pip_run = await get_latest_run("pipeline_runs")
+    hh_col_run = await get_latest_run("hh_collection_runs")
+    hh_raise_run = await get_latest_run("hh_raise_runs")
+    hh_ref_run = await get_latest_run("hh_refresh_runs")
 
     c_run_at = settings.get("collection_run_at", "09:00")
     c_repeat = settings.get("collection_repeat_hours")
@@ -120,6 +129,18 @@ async def index_page(request: Request) -> HTMLResponse:
     p_run_at = settings.get("pipeline_run_at", "10:00")
     p_repeat = settings.get("pipeline_repeat_hours")
     p_cron = cron_from_schedule(p_run_at, p_repeat)
+
+    c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
+    c_hh_repeat = settings.get("hh_collection_repeat_hours")
+    c_hh_cron = cron_from_schedule(c_hh_run_at, c_hh_repeat)
+
+    r_hh_run_at = settings.get("hh_raise_run_at", "07:00")
+    r_hh_repeat = settings.get("hh_raise_repeat_hours")
+    r_hh_cron = cron_from_schedule(r_hh_run_at, r_hh_repeat)
+
+    ref_hh_run_at = settings.get("hh_refresh_run_at", "12:00")
+    ref_hh_repeat = settings.get("hh_refresh_repeat_hours")
+    ref_hh_cron = cron_from_schedule(ref_hh_run_at, ref_hh_repeat)
 
     jobs = [
         {
@@ -155,6 +176,57 @@ async def index_page(request: Request) -> HTMLResponse:
             if pip_run
             else "",
             "run_id": pip_run["id"] if pip_run else "",
+        },
+        {
+            "kind": "hh_collection",
+            "label": "Headhunter Collection",
+            "description": "Fetch raw jobs from Headhunter search queries",
+            "run_at": c_hh_run_at,
+            "repeat_hours": c_hh_repeat or "",
+            "next_run": get_next_run_label(c_hh_cron),
+            "status": hh_col_run["status"] if hh_col_run else "—",
+            "message": (
+                f"Collected {hh_col_run.get('jobs_collected', 0)} jobs"
+                if hh_col_run and hh_col_run.get("status") == "success"
+                else hh_col_run.get("error_message") or ""
+            )
+            if hh_col_run
+            else "",
+            "run_id": hh_col_run["id"] if hh_col_run else "",
+        },
+        {
+            "kind": "hh_raise",
+            "label": "Headhunter Resume Raise",
+            "description": "Click 'Поднять в поиске' to bump resume visibility",
+            "run_at": r_hh_run_at,
+            "repeat_hours": r_hh_repeat or "",
+            "next_run": get_next_run_label(r_hh_cron),
+            "status": hh_raise_run["status"] if hh_raise_run else "—",
+            "message": (
+                f"Raised {hh_raise_run.get('resumes_raised', 0)} times"
+                if hh_raise_run and hh_raise_run.get("status") == "success"
+                else hh_raise_run.get("error_message") or ""
+            )
+            if hh_raise_run
+            else "",
+            "run_id": hh_raise_run["id"] if hh_raise_run else "",
+        },
+        {
+            "kind": "hh_refresh",
+            "label": "Headhunter Activity Refresh",
+            "description": "Simulate activity visits to keep score at 100%",
+            "run_at": ref_hh_run_at,
+            "repeat_hours": ref_hh_repeat or "",
+            "next_run": get_next_run_label(ref_hh_cron),
+            "status": hh_ref_run["status"] if hh_ref_run else "—",
+            "message": (
+                f"Visited {hh_ref_run.get('pages_visited', 0)} pages"
+                if hh_ref_run and hh_ref_run.get("status") == "success"
+                else hh_ref_run.get("error_message") or ""
+            )
+            if hh_ref_run
+            else "",
+            "run_id": hh_ref_run["id"] if hh_ref_run else "",
         },
     ]
 
@@ -211,10 +283,12 @@ async def api_status() -> dict[str, Any]:
         model=model,
     )
     tg_ok, tg_msg = await check_telegram_authenticated()
+    hh_ok, hh_msg = await check_hh_authenticated(HH_COOKIES_PATH)
 
     return {
         "ai": {"ok": ai_ok, "message": ai_msg},
         "telegram": {"ok": tg_ok, "message": tg_msg},
+        "hh": {"ok": hh_ok, "message": hh_msg},
     }
 
 
@@ -272,10 +346,105 @@ async def run_pipeline_in_background(run_id: int) -> None:
             await db.commit()
 
 
+async def run_hh_collection_in_background(run_id: int) -> None:
+    """Run Headhunter job collection in background."""
+    from jobstack.headhunter.fetch import fetch_vacancies
+    from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
+
+    try:
+        vacancies = await fetch_vacancies(
+            HH_COOKIES_PATH,
+            ["product manager", "project manager", "marketing"],
+            limit_per_query=2,
+        )
+        conn = get_connection(DB_PATH)
+        try:
+            save_raw_jobs(conn, vacancies)
+            save_normalized_ads(conn, vacancies)
+        finally:
+            conn.close()
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_collection_runs SET completed_at = ?, status = 'success', "
+                "jobs_collected = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), len(vacancies), run_id),
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_collection_runs SET completed_at = ?, status = 'failed', "
+                "error_message = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
+            )
+            await db.commit()
+
+
+async def run_hh_raise_in_background(run_id: int) -> None:
+    """Run Headhunter resume raise in background."""
+    import importlib
+
+    raise_mod = importlib.import_module("jobstack.headhunter.raise")
+    raise_resumes = raise_mod.raise_resumes
+
+    try:
+        raised = await raise_resumes(HH_COOKIES_PATH)
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_raise_runs SET completed_at = ?, status = 'success', "
+                "resumes_raised = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), raised, run_id),
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_raise_runs SET completed_at = ?, status = 'failed', "
+                "error_message = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
+            )
+            await db.commit()
+
+
+async def run_hh_refresh_in_background(run_id: int) -> None:
+    """Run Headhunter activity refresh in background."""
+    from jobstack.headhunter.refresh import run_activity
+
+    try:
+        conn = get_connection(DB_PATH)
+        try:
+            visited = await run_activity(
+                conn, HH_COOKIES_PATH, max_visits=5, spread_minutes=1
+            )
+        finally:
+            conn.close()
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_refresh_runs SET completed_at = ?, status = 'success', "
+                "pages_visited = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), visited, run_id),
+            )
+            await db.commit()
+    except Exception as exc:  # noqa: BLE001
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE hh_refresh_runs SET completed_at = ?, status = 'failed', "
+                "error_message = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
+            )
+            await db.commit()
+
+
 @app.post("/admin/schedule/{kind}")
 async def update_schedule(kind: str, body: ScheduleUpdate) -> dict[str, Any]:
     """Update job schedule and return next run time."""
-    if kind not in ("collection", "pipeline"):
+    if kind not in (
+        "collection",
+        "pipeline",
+        "hh_collection",
+        "hh_raise",
+        "hh_refresh",
+    ):
         raise HTTPException(status_code=400, detail="Invalid job kind")
 
     col_run_at = f"{kind}_run_at"
@@ -298,17 +467,26 @@ async def update_schedule(kind: str, body: ScheduleUpdate) -> dict[str, Any]:
     }
 
 
+RUNNERS = {
+    "collection": run_collection_in_background,
+    "pipeline": run_pipeline_in_background,
+    "hh_collection": run_hh_collection_in_background,
+    "hh_raise": run_hh_raise_in_background,
+    "hh_refresh": run_hh_refresh_in_background,
+}
+
+
 @app.post("/admin/run/{kind}")
 async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
     """Start manual job run in the background."""
-    if kind not in ("collection", "pipeline"):
+    runner = RUNNERS.get(kind)
+    if not runner:
         raise HTTPException(status_code=400, detail="Invalid job kind")
 
     now = datetime.now(timezone.utc).isoformat()
     table = f"{kind}_runs"
 
     async with aiosqlite.connect(DB_PATH) as db:
-        # User_id is dummy 1 for single-user context in pipeline_runs
         if kind == "pipeline":
             cursor = await db.execute(
                 f"INSERT INTO {table} (user_id, started_at, status) "
@@ -325,46 +503,46 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
         if run_id is None:
             raise HTTPException(status_code=500, detail="Failed to insert run log")
 
-    if kind == "collection":
-        background_tasks.add_task(run_collection_in_background, run_id)
-    else:
-        background_tasks.add_task(run_pipeline_in_background, run_id)
+    background_tasks.add_task(runner, run_id)
 
-    return {"status": "running", "run_id": run_id, "message": "Job started..."}
+    return {
+        "status": "running",
+        "run_id": run_id,
+        "message": "Job started...",
+    }
 
 
 @app.get("/admin/run-status/{run_id}")
 async def run_status(run_id: int) -> dict[str, Any]:
-    """Get status of a specific run by looking up both run tables."""
+    """Get status of a specific run by looking up all run tables."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
 
-        # Try collection first
-        async with db.execute(
-            "SELECT * FROM collection_runs WHERE id = ?;", (run_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                r = dict(row)
-                msg = (
-                    f"Collected {r.get('posts_collected', 0)} posts"
-                    if r["status"] == "success"
-                    else r.get("error_message") or ""
-                )
-                return {"status": r["status"], "run_id": r["id"], "message": msg}
-
-        # Try pipeline next
-        async with db.execute(
-            "SELECT * FROM pipeline_runs WHERE id = ?;", (run_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                r = dict(row)
-                msg = (
-                    f"Processed {r.get('ads_processed', 0)} ads"
-                    if r["status"] == "success"
-                    else r.get("error_message") or ""
-                )
-                return {"status": r["status"], "run_id": r["id"], "message": msg}
+        for table, key, fmt in (
+            ("collection_runs", "posts_collected", "Collected {} posts"),
+            ("pipeline_runs", "ads_processed", "Processed {} ads"),
+            ("hh_collection_runs", "jobs_collected", "Collected {} jobs"),
+            ("hh_raise_runs", "resumes_raised", "Raised {} times"),
+            ("hh_refresh_runs", "pages_visited", "Visited {} pages"),
+        ):
+            try:
+                async with db.execute(
+                    f"SELECT * FROM {table} WHERE id = ?;", (run_id,)
+                ) as cursor:
+                    row = await cursor.fetchone()
+                    if row:
+                        r = dict(row)
+                        msg = (
+                            fmt.format(r.get(key, 0))
+                            if r["status"] == "success"
+                            else r.get("error_message") or ""
+                        )
+                        return {
+                            "status": r["status"],
+                            "run_id": r["id"],
+                            "message": msg,
+                        }
+            except Exception:  # noqa: BLE001
+                pass
 
     raise HTTPException(status_code=404, detail="Run ID not found")

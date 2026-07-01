@@ -44,6 +44,15 @@
         </div>
         <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
       </div>
+
+      <!-- Headhunter Status Check -->
+      <div class="status-card" id="card-hh">
+        <div class="status-header">
+          <span class="status-title">Headhunter Auth</span>
+          <span class="status-badge checking" id="badge-hh">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-hh">Checking Headhunter session cookies...</div>
+      </div>
     </div>
 
     <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
@@ -187,11 +196,15 @@
     const msgAi = document.getElementById('msg-ai');
     const badgeTg = document.getElementById('badge-tg');
     const msgTg = document.getElementById('msg-tg');
+    const badgeHh = document.getElementById('badge-hh');
+    const msgHh = document.getElementById('msg-hh');
 
     badgeAi.className = "status-badge checking";
     badgeAi.innerText = "Checking...";
     badgeTg.className = "status-badge checking";
     badgeTg.innerText = "Checking...";
+    badgeHh.className = "status-badge checking";
+    badgeHh.innerText = "Checking...";
 
     try {
       const response = await fetch('/api/status');
@@ -216,6 +229,16 @@
         badgeTg.innerText = "OFFLINE";
         msgTg.innerText = data.telegram.message;
       }
+
+      if (data.hh.ok) {
+        badgeHh.className = "status-badge ok";
+        badgeHh.innerText = "AUTHORIZED";
+        msgHh.innerText = "Headhunter session is active.";
+      } else {
+        badgeHh.className = "status-badge error";
+        badgeHh.innerText = "OFFLINE";
+        msgHh.innerText = data.hh.message;
+      }
     } catch (err) {
       badgeAi.className = "status-badge error";
       badgeAi.innerText = "ERROR";
@@ -223,6 +246,9 @@
       badgeTg.className = "status-badge error";
       badgeTg.innerText = "ERROR";
       msgTg.innerText = "Failed to fetch status updates.";
+      badgeHh.className = "status-badge error";
+      badgeHh.innerText = "ERROR";
+      msgHh.innerText = "Failed to fetch status updates.";
     }
   }
 

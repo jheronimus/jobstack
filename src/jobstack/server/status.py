@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from pathlib import Path
 
 from telethon import TelegramClient
 
 from jobstack.agent.prompt import execute_prompt
+from jobstack.headhunter.auth import check_hh_auth
 from jobstack.settings import (
     TELEGRAM_API_HASH,
     TELEGRAM_API_ID,
@@ -75,3 +78,20 @@ async def check_telegram_authenticated() -> tuple[bool, str]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Telegram authentication check failed: %s", exc)
         return False, f"Telegram client connection error: {exc}"
+
+
+async def check_hh_authenticated(cookies_path: Path) -> tuple[bool, str]:
+    """
+    Check if the Headhunter cookies are authorized and session is valid.
+
+    Params:
+        cookies_path: Path to Headhunter cookies JSON.
+
+    Returns:
+        A tuple of (is_authenticated, message/error details).
+    """
+    try:
+        return await asyncio.to_thread(check_hh_auth, cookies_path, "https://hh.ru/")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("HH authentication check failed: %s", exc)
+        return False, str(exc)

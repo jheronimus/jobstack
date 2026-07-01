@@ -79,10 +79,12 @@ def test_save_settings() -> None:
 
 @patch("jobstack.server.app.check_ai_accessible", new_callable=AsyncMock)
 @patch("jobstack.server.app.check_telegram_authenticated", new_callable=AsyncMock)
-def test_api_status(mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
+@patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
+def test_api_status(mock_hh: AsyncMock, mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
     """Test that API status checks run and return expected JSON response."""
     mock_ai.return_value = (True, "Mock AI success")
     mock_tg.return_value = (False, "Mock TG unauthorized")
+    mock_hh.return_value = (True, "Mock HH success")
 
     from jobstack.server.app import app
 
@@ -95,6 +97,8 @@ def test_api_status(mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
     assert data["ai"]["message"] == "Mock AI success"
     assert data["telegram"]["ok"] is False
     assert data["telegram"]["message"] == "Mock TG unauthorized"
+    assert data["hh"]["ok"] is True
+    assert data["hh"]["message"] == "Mock HH success"
 
 
 @pytest.mark.anyio
