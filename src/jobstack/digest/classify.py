@@ -84,6 +84,7 @@ async def filter_and_classify_ads(
             content,
             timeout=180.0,
             max_tokens=max_tokens,
+            json_mode=True,
         )
 
     return await run_json_batches(

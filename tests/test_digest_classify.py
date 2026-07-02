@@ -53,11 +53,13 @@ def test_execute_prompt_api_call() -> None:
                 system_prompt="system context",
                 user_content="user message",
                 max_tokens=321,
+                json_mode=True,
             )
         assert result == "completions raw text response"
         request = mock_urlopen.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         assert payload["max_tokens"] == 321
+        assert payload["response_format"] == {"type": "json_object"}
 
     asyncio.run(run())
 

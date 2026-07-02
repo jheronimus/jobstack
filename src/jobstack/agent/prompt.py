@@ -24,6 +24,7 @@ async def execute_prompt(
     user_content: str,
     timeout: float = 60.0,
     max_tokens: int | None = None,
+    json_mode: bool = False,
 ) -> str:
     """
     Send prompt messages to the API gateway and retrieve the completions response.
@@ -50,6 +51,8 @@ async def execute_prompt(
     }
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     try:
         resp_text = await asyncio.to_thread(
             _post_request, url, payload, api_key, timeout
