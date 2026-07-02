@@ -446,8 +446,8 @@ def test_personal_tab_conditional() -> None:
             )
             await db.execute(
                 "INSERT INTO user_prefs "
-                "(telegram_id, custom_prompt, hh_search_queries_json) "
-                "VALUES (42, 'criteria', '[\"one\", \"two\"]');"
+                "(telegram_id, custom_prompt) "
+                "VALUES (42, 'criteria');"
             )
             await db.commit()
 
@@ -469,8 +469,6 @@ def test_personal_tab_conditional() -> None:
     assert response.status_code == 200
     assert "Me User" in response.text
     assert "criteria" in response.text
-    assert "one" in response.text
-    assert "two" in response.text
 
 
 def test_personal_save_and_stale_submit() -> None:
@@ -509,7 +507,6 @@ def test_personal_save_and_stale_submit() -> None:
         data={
             "telegram_id": "10",
             "custom_prompt": "new criteria",
-            "hh_search_queries": "  alpha  \n\n beta ",
         },
         follow_redirects=False,
     )
@@ -520,13 +517,11 @@ def test_personal_save_and_stale_submit() -> None:
             db.row_factory = aiosqlite.Row
             row = await (
                 await db.execute(
-                    "SELECT custom_prompt, hh_search_queries_json FROM user_prefs "
-                    "WHERE telegram_id = 10;"
+                    "SELECT custom_prompt FROM user_prefs WHERE telegram_id = 10;"
                 )
             ).fetchone()
             assert row is not None
             assert row["custom_prompt"] == "new criteria"
-            assert row["hh_search_queries_json"] == '["alpha", "beta"]'
 
     asyncio.run(verify())
 
@@ -544,7 +539,6 @@ def test_personal_save_and_stale_submit() -> None:
         data={
             "telegram_id": "10",
             "custom_prompt": "stale",
-            "hh_search_queries": "x",
         },
     )
     assert response.status_code == 409
@@ -618,3 +612,43 @@ def test_lifespan_starts_and_cancels_scheduler() -> None:
     asyncio.run(run())
     assert started
     assert cancelled
+
+
+def test_headhunter_save_queries() -> None:
+    """Test GET and POST on global Headhunter settings page."""
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+
+    # GET headhunter page
+    response = client.get("/admin/headhunter")
+    assert response.status_code == 200
+    assert "Headhunter Search Queries" in response.text
+
+    # POST to update headhunter settings
+    response = client.post(
+        "/admin/headhunter",
+        data={
+            "hh_search_queries": "  query_a  \n\n query_b ",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    async def verify() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            row = await (
+                await db.execute(
+                    "SELECT hh_search_queries_json FROM global_settings WHERE id = 1;"
+                )
+            ).fetchone()
+            assert row is not None
+            assert row["hh_search_queries_json"] == '["query_a", "query_b"]'
+
+    import asyncio
+
+    asyncio.run(verify())

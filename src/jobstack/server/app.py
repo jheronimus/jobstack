@@ -27,6 +27,9 @@ from jobstack.server.collection_schedule import (
     cron_expression,
     run_collection_scheduler,
 )
+from jobstack.server.headhunter import (
+    router as headhunter_router,
+)
 from jobstack.server.personal import (
     get_hh_cookies,
     get_me_user,
@@ -142,6 +145,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app.include_router(users_router)
 app.include_router(personal_router)
+app.include_router(headhunter_router)
 
 
 def cron_from_schedule(run_at: str, repeat_hours: int | None) -> str:
@@ -741,11 +745,17 @@ async def run_hh_collection_in_background(run_id: int) -> None:
 
     try:
         user_id = await _get_run_user("hh_collection_runs", run_id)
-        user = await get_personal_user_by_id(user_id)
         cookies = await get_hh_cookies(user_id)
+        settings = await get_settings()
+        try:
+            from jobstack.server.headhunter import parse_queries
+
+            queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
+        except ValueError:
+            queries = []
         vacancies = await fetch_vacancies(
             None,
-            user.hh_search_queries,
+            queries,
             limit_per_query=2,
             cookies=cookies,
         )
@@ -815,8 +825,14 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
 
     try:
         user_id = await _get_run_user("hh_refresh_runs", run_id)
-        user = await get_personal_user_by_id(user_id)
         cookies = await get_hh_cookies(user_id)
+        settings = await get_settings()
+        try:
+            from jobstack.server.headhunter import parse_queries
+
+            queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
+        except ValueError:
+            queries = []
         conn = get_connection(DB_PATH)
         try:
             visited = await run_activity(
@@ -825,7 +841,7 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
                 max_visits=5,
                 spread_minutes=1,
                 cookies=cookies,
-                search_queries=user.hh_search_queries,
+                search_queries=queries,
             )
         finally:
             conn.close()

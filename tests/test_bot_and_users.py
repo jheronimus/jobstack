@@ -126,8 +126,8 @@ async def test_personal_user_snapshot() -> None:
         )
         await db.execute(
             "INSERT INTO user_prefs "
-            "(telegram_id, custom_prompt, hh_search_queries_json) "
-            "VALUES (111, 'role criteria', '[\"query one\", \"query two\"]');"
+            "(telegram_id, custom_prompt) "
+            "VALUES (111, 'role criteria');"
         )
         await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
@@ -142,7 +142,6 @@ async def test_personal_user_snapshot() -> None:
         telegram_name="first",
         full_name="First User",
         custom_prompt="role criteria",
-        hh_search_queries=["query one", "query two"],
     )
     assert await get_optional_me_user() == user
 
@@ -152,30 +151,16 @@ async def test_personal_user_snapshot() -> None:
     with pytest.raises(ValueError, match="No Headhunter cookies set"):
         await get_hh_cookies(999)
 
-    # Malformed query JSON
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE user_prefs SET hh_search_queries_json = ? WHERE telegram_id = 111;",
-            ('{"invalid": "object"}',),
-        )
-        await db.commit()
-    with pytest.raises(ValueError, match="Stored HH search queries"):
-        await get_me_user()
-
     # Switch me
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE user_prefs SET hh_search_queries_json = ? WHERE telegram_id = 111;",
-            ('["query one", "query two"]',),
-        )
         await db.execute(
             "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
             "VALUES (222, 'second', 'Second User', 'approved', 0);"
         )
         await db.execute(
             "INSERT INTO user_prefs "
-            "(telegram_id, custom_prompt, hh_search_queries_json) "
-            "VALUES (222, 'other criteria', '[\"other query\"]');"
+            "(telegram_id, custom_prompt) "
+            "VALUES (222, 'other criteria');"
         )
         await db.execute("UPDATE users SET is_me = 0 WHERE telegram_id = 111;")
         await db.execute("UPDATE users SET is_me = 1 WHERE telegram_id = 222;")
@@ -183,7 +168,7 @@ async def test_personal_user_snapshot() -> None:
 
     switched = await get_me_user()
     assert switched.telegram_id == 222
-    assert switched.hh_search_queries == ["other query"]
+    assert switched.custom_prompt == "other criteria"
 
 
 @pytest.mark.anyio
@@ -435,8 +420,12 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
         )
         await db.execute(
             "INSERT INTO user_prefs "
-            "(telegram_id, custom_prompt, hh_search_queries_json) "
-            "VALUES (888, 'criteria', '[\"pm\", \"po\"]');"
+            "(telegram_id, custom_prompt) "
+            "VALUES (888, 'criteria');"
+        )
+        await db.execute(
+            "UPDATE global_settings SET hh_search_queries_json = ? WHERE id = 1;",
+            ('["pm", "po"]',),
         )
         await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
@@ -582,9 +571,7 @@ async def test_run_identity_is_durable() -> None:
             "INSERT INTO users (telegram_id, status, is_me) VALUES (10, 'approved', 1);"
         )
         await db.execute(
-            "INSERT INTO user_prefs "
-            "(telegram_id, custom_prompt, hh_search_queries_json) "
-            "VALUES (10, 'ten', '[\"ten-query\"]');"
+            "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (10, 'ten');"
         )
         await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
@@ -594,9 +581,7 @@ async def test_run_identity_is_durable() -> None:
             "INSERT INTO users (telegram_id, status, is_me) VALUES (20, 'approved', 0);"
         )
         await db.execute(
-            "INSERT INTO user_prefs "
-            "(telegram_id, custom_prompt, hh_search_queries_json) "
-            "VALUES (20, 'twenty', '[\"twenty-query\"]');"
+            "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (20, 'twenty');"
         )
         await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
@@ -605,6 +590,10 @@ async def test_run_identity_is_durable() -> None:
         await db.execute(
             "INSERT INTO hh_collection_runs (id, user_id, started_at, status) "
             "VALUES (1, 10, '2026', 'running');"
+        )
+        await db.execute(
+            "UPDATE global_settings SET hh_search_queries_json = ? WHERE id = 1;",
+            ('["ten-query"]',),
         )
         await db.commit()
 

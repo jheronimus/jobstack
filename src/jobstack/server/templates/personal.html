@@ -21,6 +21,7 @@
     <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Dashboard</a>
     <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
     <button class="tab-btn active" aria-current="true">Personal</button>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/headhunter" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Headhunter</a>
   </nav>
 
   <main class="tab-content active">
@@ -44,12 +45,6 @@
         <label for="custom_prompt">Personal role/domain criteria</label>
         <span id="custom-prompt-hint" class="status-message">Appended to the shared classifier prompt.</span>
         <textarea id="custom_prompt" name="custom_prompt" aria-describedby="custom-prompt-hint">{{ me_user.custom_prompt }}</textarea>
-      </div>
-
-      <div class="form-group">
-        <label for="hh_search_queries">Headhunter search queries</label>
-        <span id="queries-hint" class="status-message">One query per line. Empty lines are ignored.</span>
-        <textarea id="hh_search_queries" name="hh_search_queries" aria-describedby="queries-hint">{{ me_user.hh_search_queries | join('\n') }}</textarea>
       </div>
 
       <div class="btn-container">

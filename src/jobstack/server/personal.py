@@ -31,7 +31,6 @@ class PersonalUser:
     telegram_name: str | None
     full_name: str | None
     custom_prompt: str
-    hh_search_queries: list[str]
 
 
 async def _approved_me_rows() -> list[aiosqlite.Row]:
@@ -41,7 +40,7 @@ async def _approved_me_rows() -> list[aiosqlite.Row]:
         async with db.execute(
             """
             SELECT u.telegram_id, u.telegram_name, u.full_name,
-                   p.custom_prompt, p.hh_search_queries_json
+                   p.custom_prompt
             FROM users u
             LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
             WHERE u.is_me = 1 AND u.status = 'approved';
@@ -51,25 +50,14 @@ async def _approved_me_rows() -> list[aiosqlite.Row]:
     return list(rows)
 
 
-def _personal_values(row: aiosqlite.Row, queries: list[str]) -> dict[str, Any]:
+def _personal_values(row: aiosqlite.Row) -> dict[str, Any]:
     """Build keyword arguments for PersonalUser from a database row."""
     return {
         "telegram_id": int(row["telegram_id"]),
         "telegram_name": row["telegram_name"],
         "full_name": row["full_name"],
         "custom_prompt": row["custom_prompt"] or "",
-        "hh_search_queries": queries,
     }
-
-
-def _parse_queries(raw: str | None) -> list[str]:
-    """Parse and validate stored HH search query JSON."""
-    queries = json.loads(raw or "[]")
-    if not isinstance(queries, list) or not all(
-        isinstance(query, str) and query.strip() for query in queries
-    ):
-        raise ValueError("Stored HH search queries must be non-empty strings.")
-    return queries
 
 
 async def _user_row(telegram_id: int) -> aiosqlite.Row | None:
@@ -79,7 +67,7 @@ async def _user_row(telegram_id: int) -> aiosqlite.Row | None:
         async with db.execute(
             """
             SELECT u.telegram_id, u.telegram_name, u.full_name,
-                   p.custom_prompt, p.hh_search_queries_json
+                   p.custom_prompt
             FROM users u
             LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
             WHERE u.telegram_id = ?;
@@ -95,8 +83,7 @@ async def get_personal_user_by_id(telegram_id: int) -> PersonalUser:
     row = await _user_row(telegram_id)
     if row is None:
         raise ValueError(f"User {telegram_id} not found.")
-    queries = _parse_queries(row["hh_search_queries_json"])
-    return PersonalUser(**_personal_values(row, queries))
+    return PersonalUser(**_personal_values(row))
 
 
 async def get_me_user() -> PersonalUser:
@@ -104,8 +91,7 @@ async def get_me_user() -> PersonalUser:
     rows = await _approved_me_rows()
     if len(rows) != 1:
         raise ValueError(f"Expected one approved me user; found {len(rows)}.")
-    queries = _parse_queries(rows[0]["hh_search_queries_json"])
-    return PersonalUser(**_personal_values(rows[0], queries))
+    return PersonalUser(**_personal_values(rows[0]))
 
 
 async def get_optional_me_user() -> PersonalUser | None:
@@ -115,8 +101,7 @@ async def get_optional_me_user() -> PersonalUser | None:
         return None
     if len(rows) > 1:
         raise ValueError(f"Expected one approved me user; found {len(rows)}.")
-    queries = _parse_queries(rows[0]["hh_search_queries_json"])
-    return PersonalUser(**_personal_values(rows[0], queries))
+    return PersonalUser(**_personal_values(rows[0]))
 
 
 async def _hh_cookie_json(user_id: int) -> str:
@@ -145,7 +130,6 @@ async def get_hh_cookies(user_id: int) -> list[dict[str, Any]]:
 async def update_current_me_preferences(
     telegram_id: int,
     custom_prompt: str,
-    hh_search_queries: list[str],
 ) -> None:
     """Upsert preferences for the current me user; reject stale submissions."""
     async with aiosqlite.connect(DB_PATH) as db:
@@ -161,16 +145,14 @@ async def update_current_me_preferences(
             )
         await db.execute(
             """
-            INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json)
-            VALUES (?, ?, ?)
+            INSERT INTO user_prefs (telegram_id, custom_prompt)
+            VALUES (?, ?)
             ON CONFLICT(telegram_id) DO UPDATE SET
-                custom_prompt = excluded.custom_prompt,
-                hh_search_queries_json = excluded.hh_search_queries_json;
+                custom_prompt = excluded.custom_prompt;
             """,
             (
                 telegram_id,
                 custom_prompt,
-                json.dumps(hh_search_queries, ensure_ascii=False),
             ),
         )
         await db.commit()
@@ -192,11 +174,9 @@ async def save_personal(
     request: Request,
     telegram_id: int = Form(...),
     custom_prompt: str = Form(""),
-    hh_search_queries: str = Form(""),
 ) -> RedirectResponse:
     """Save personal preferences for the current me user."""
-    queries = [line.strip() for line in hh_search_queries.splitlines() if line.strip()]
-    await update_current_me_preferences(telegram_id, custom_prompt.strip(), queries)
+    await update_current_me_preferences(telegram_id, custom_prompt.strip())
     return RedirectResponse(
         f"{request.scope.get('root_path', '')}/admin/personal", status_code=303
     )

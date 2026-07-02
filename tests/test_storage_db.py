@@ -88,18 +88,13 @@ def test_run_migrations(tmp_path: Any) -> None:
     conn.close()
 
 
-def test_user_prefs_default_queries(tmp_path: Any) -> None:
-    """Test that user_prefs.hh_search_queries_json defaults to []."""
+def test_global_settings_default_queries(tmp_path: Any) -> None:
+    """Test that global_settings.hh_search_queries_json defaults to []."""
     db_file = tmp_path / "defaults.db"
     conn = get_connection(db_file)
     run_migrations(conn)
-    conn.execute(
-        "INSERT INTO users (telegram_id, status, is_me) VALUES (1, 'approved', 1);"
-    )
-    conn.execute("INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (1, '');")
-    conn.commit()
     row = conn.execute(
-        "SELECT hh_search_queries_json FROM user_prefs WHERE telegram_id = 1;"
+        "SELECT hh_search_queries_json FROM global_settings WHERE id = 1;"
     ).fetchone()
     assert row is not None
     assert row[0] == "[]"

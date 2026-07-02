@@ -58,7 +58,8 @@ _MIGRATIONS: list[str] = [
         hh_raise_run_at TEXT NOT NULL DEFAULT '07:00',
         hh_raise_repeat_hours INTEGER,
         hh_refresh_run_at TEXT NOT NULL DEFAULT '12:00',
-        hh_refresh_repeat_hours INTEGER
+        hh_refresh_repeat_hours INTEGER,
+        hh_search_queries_json TEXT NOT NULL DEFAULT '[]'
     );
     """,
     """
@@ -135,8 +136,7 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS user_prefs (
         telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
-        custom_prompt TEXT NOT NULL,
-        hh_search_queries_json TEXT NOT NULL DEFAULT '[]'
+        custom_prompt TEXT NOT NULL
     );
     """,
     """
@@ -239,11 +239,13 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
             pipeline_run_at, pipeline_repeat_hours,
             hh_collection_run_at, hh_collection_repeat_hours,
             hh_raise_run_at, hh_raise_repeat_hours,
-            hh_refresh_run_at, hh_refresh_repeat_hours
+            hh_refresh_run_at, hh_refresh_repeat_hours,
+            hh_search_queries_json
         ) VALUES (
             1, 'https://api.openai.com/v1', '', 'gpt-4o-mini', ?, ?,
             '00:05', 1, '10:00', NULL,
-            '08:00', NULL, '07:00', NULL, '12:00', NULL
+            '08:00', NULL, '07:00', NULL, '12:00', NULL,
+            '[]'
         );
         """,
         (filter_prompt, classify_prompt),
@@ -277,6 +279,7 @@ def run_migrations(conn: sqlite3.Connection) -> None:
                 ("hh_raise_repeat_hours", "INTEGER"),
                 ("hh_refresh_run_at", "TEXT NOT NULL DEFAULT '12:00'"),
                 ("hh_refresh_repeat_hours", "INTEGER"),
+                ("hh_search_queries_json", "TEXT NOT NULL DEFAULT '[]'"),
             ]
             for name, defn in cols:
                 if name not in columns:
@@ -294,22 +297,61 @@ def run_migrations(conn: sqlite3.Connection) -> None:
                 "WHERE source = 'telegram' AND source_fingerprint IS NULL"
             )
 
-        _migrate_user_prefs_queries(conn)
+        _migrate_hh_queries_to_global(conn)
         _migrate_hh_run_user_id(conn)
 
         seed_global_settings(conn)
 
 
-def _migrate_user_prefs_queries(conn: sqlite3.Connection) -> None:
-    """Add hh_search_queries_json to existing user_prefs tables."""
+def _migrate_hh_queries_to_global(conn: sqlite3.Connection) -> None:
+    """Move hh_search_queries_json from user_prefs to global_settings."""
     cursor = conn.cursor()
-    cursor.execute("PRAGMA table_info(user_prefs);")
-    columns = {row[1] for row in cursor.fetchall()}
-    if columns and "hh_search_queries_json" not in columns:
+
+    # 1. Ensure global_settings has the column
+    cursor.execute("PRAGMA table_info(global_settings);")
+    global_cols = {row[1] for row in cursor.fetchall()}
+    if "hh_search_queries_json" not in global_cols:
         conn.execute(
-            "ALTER TABLE user_prefs ADD COLUMN "
+            "ALTER TABLE global_settings ADD COLUMN "
             "hh_search_queries_json TEXT NOT NULL DEFAULT '[]';"
         )
+
+    # 2. If user_prefs still has hh_search_queries_json, migrate the data
+    cursor.execute("PRAGMA table_info(user_prefs);")
+    prefs_cols = {row[1] for row in cursor.fetchall()}
+    if "hh_search_queries_json" in prefs_cols:
+        cursor.execute(
+            "SELECT hh_search_queries_json FROM global_settings WHERE id = 1;"
+        )
+        global_row = cursor.fetchone()
+
+        # If global settings has default '[]', let's migrate from user_prefs
+        if not global_row or global_row[0] == "[]":
+            # Select the queries from approved me user first, otherwise any user
+            cursor.execute("""
+                SELECT p.hh_search_queries_json
+                FROM user_prefs p
+                JOIN users u ON p.telegram_id = u.telegram_id
+                WHERE u.is_me = 1 AND u.status = 'approved'
+                LIMIT 1;
+            """)
+            row = cursor.fetchone()
+            if not row:
+                cursor.execute("SELECT hh_search_queries_json FROM user_prefs LIMIT 1;")
+                row = cursor.fetchone()
+
+            if row and row[0] and row[0] != "[]":
+                conn.execute(
+                    "UPDATE global_settings SET hh_search_queries_json = ? "
+                    "WHERE id = 1;",
+                    (row[0],),
+                )
+
+        # Drop the column from user_prefs to keep the database clean
+        try:
+            conn.execute("ALTER TABLE user_prefs DROP COLUMN hh_search_queries_json;")
+        except sqlite3.OperationalError:
+            pass
 
 
 def _migrate_hh_run_user_id(conn: sqlite3.Connection) -> None:
