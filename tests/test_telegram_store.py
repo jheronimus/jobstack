@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from jobstack.storage.db import get_connection, run_migrations
@@ -12,6 +13,7 @@ from jobstack.telegram.store import (
     detect_work_mode,
     load_channel_checkpoints,
     parse_salary,
+    prune_retained_data,
     save_channel_checkpoints,
     save_normalized_ads,
     save_raw_posts,
@@ -118,6 +120,98 @@ def test_load_and_save_channel_checkpoints(tmp_path: Any) -> None:
     save_channel_checkpoints(conn, {10: 100}, "2026-07-02T14:00:00+00:00")
     assert load_channel_checkpoints(conn) == {10: 124, 20: 456}
 
+    conn.close()
+
+
+def test_prune_retained_data(tmp_path: Any) -> None:
+    """Prune only large records strictly older than their retention boundary."""
+    conn = get_connection(tmp_path / "retention.db")
+    run_migrations(conn)
+    now = datetime(2026, 7, 10, 12, tzinfo=timezone.utc)
+    raw_cutoff = now - timedelta(days=7)
+    ad_cutoff = now - timedelta(days=90)
+    attempt_cutoff = now - timedelta(days=30)
+
+    for message_id, fetched_at in enumerate(
+        (
+            raw_cutoff - timedelta(seconds=1),
+            raw_cutoff,
+            raw_cutoff + timedelta(seconds=1),
+        ),
+        start=1,
+    ):
+        conn.execute(
+            "INSERT INTO raw_telegram_posts VALUES (?, ?, 'HR', '{}', ?, ?);",
+            (1, message_id, fetched_at.isoformat(), f"raw-{message_id}"),
+        )
+    for fingerprint, added_at in (
+        ("old-ad", ad_cutoff - timedelta(seconds=1)),
+        ("boundary-ad", ad_cutoff),
+        ("new-ad", ad_cutoff + timedelta(seconds=1)),
+    ):
+        conn.execute(
+            """INSERT INTO ads (
+                fingerprint, source, published_at, added_at, updated_at,
+                body, work_mode, contacts
+            ) VALUES (?, 'telegram', ?, ?, ?, 'body', 'unclear', '[]');""",
+            (fingerprint, added_at.isoformat(), added_at.isoformat(), now.isoformat()),
+        )
+    for attempt, created_at in enumerate(
+        (
+            attempt_cutoff - timedelta(seconds=1),
+            attempt_cutoff,
+            attempt_cutoff + timedelta(seconds=1),
+        ),
+        start=1,
+    ):
+        conn.execute(
+            """INSERT INTO ai_attempts (
+                run_id, stage, batch_id, attempt, fingerprints_json, item_count,
+                input_tokens, reserved_output_tokens, duration_ms, action, outcome,
+                repaired_fields_json, created_at
+            ) VALUES (1, 'normalize', ?, ?, '[]', 0, 0, 0, 0,
+                      'none', 'success', '[]', ?);""",
+            (f"batch-{attempt}", attempt, created_at.isoformat()),
+        )
+    conn.execute(
+        "INSERT INTO telegram_channel_checkpoints VALUES (1, 99, ?);",
+        (now.isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO collection_runs (started_at, status) VALUES (?, 'success');",
+        (now.isoformat(),),
+    )
+    conn.execute(
+        "INSERT INTO users (telegram_id, status, is_me) VALUES (1, 'approved', 1);"
+    )
+    conn.execute(
+        "INSERT INTO digests (telegram_id, created_at, digest_text) VALUES (1, ?, 'digest');",
+        (now.isoformat(),),
+    )
+    conn.commit()
+
+    prune_retained_data(conn, now)
+
+    assert [
+        row[0]
+        for row in conn.execute(
+            "SELECT message_id FROM raw_telegram_posts ORDER BY message_id"
+        )
+    ] == [2, 3]
+    assert [
+        row[0]
+        for row in conn.execute("SELECT fingerprint FROM ads ORDER BY fingerprint")
+    ] == ["boundary-ad", "new-ad"]
+    assert [
+        row[0]
+        for row in conn.execute("SELECT attempt FROM ai_attempts ORDER BY attempt")
+    ] == [2, 3]
+    assert (
+        conn.execute("SELECT COUNT(*) FROM telegram_channel_checkpoints").fetchone()[0]
+        == 1
+    )
+    assert conn.execute("SELECT COUNT(*) FROM collection_runs").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0] == 1
     conn.close()
 
 

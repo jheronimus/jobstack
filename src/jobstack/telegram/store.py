@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 _EMAIL_RE = re.compile(r"[\w\.-]+@[\w\.-]+\.\w+")
@@ -57,6 +57,23 @@ def save_channel_checkpoints(
                 > telegram_channel_checkpoints.last_message_id;
             """,
             rows,
+        )
+
+
+def prune_retained_data(conn: sqlite3.Connection, now: datetime) -> None:
+    """Delete large persisted records older than their retention windows."""
+    raw_cutoff = (now - timedelta(days=7)).isoformat()
+    ad_cutoff = (now - timedelta(days=90)).isoformat()
+    attempt_cutoff = (now - timedelta(days=30)).isoformat()
+    with conn:
+        conn.execute(
+            "DELETE FROM raw_telegram_posts WHERE fetched_at < ?;",
+            (raw_cutoff,),
+        )
+        conn.execute("DELETE FROM ads WHERE added_at < ?;", (ad_cutoff,))
+        conn.execute(
+            "DELETE FROM ai_attempts WHERE created_at < ?;",
+            (attempt_cutoff,),
         )
 
 
