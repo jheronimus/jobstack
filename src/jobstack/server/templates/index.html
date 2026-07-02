@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css">
+  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css?v=2">
   {% macro render_job_table(jobs) %}
   <div class="table-responsive" style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; box-shadow: var(--shadow-md);">
     <table class="run-log-table" style="margin-top: 0;">
@@ -89,29 +89,37 @@
   <!-- TAB: DASHBOARD -->
   <div id="dashboard-tab" class="tab-content{% if active_tab == 'dashboard' %} active{% endif %}">
 
-    <div class="status-bar">
+    <div class="status-grid">
       <!-- AI Status Check -->
-      <div class="status-item" id="card-ai">
-        <span class="status-label">AI Gateway:</span>
-        <span class="status-badge checking" id="badge-ai">Checking...</span>
-        <span class="status-detail" id="msg-ai" style="display: none;"></span>
+      <div class="status-card" id="card-ai">
+        <div class="status-header">
+          <span class="status-title">AI Gateway</span>
+          <span class="status-badge checking" id="badge-ai">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-ai">Connecting to OpenAI endpoint...</div>
       </div>
 
       <!-- Telegram Status Check -->
-      <div class="status-item" id="card-tg">
-        <span class="status-label">Telegram Auth:</span>
-        <span class="status-badge checking" id="badge-tg">Checking...</span>
-        <span class="status-detail" id="msg-tg" style="display: none;"></span>
+      <div class="status-card" id="card-tg">
+        <div class="status-header">
+          <span class="status-title">Telegram Auth</span>
+          <span class="status-badge checking" id="badge-tg">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
       </div>
 
       <!-- Headhunter Status Check -->
-      <div class="status-item" id="card-hh">
-        <span class="status-label">Headhunter Auth:</span>
-        <span class="status-badge checking" id="badge-hh">Checking...</span>
-        <span class="status-detail" id="msg-hh" style="display: none;"></span>
+      <div class="status-card" id="card-hh">
+        <div class="status-header">
+          <span class="status-title">Headhunter Auth</span>
+          <span class="status-badge checking" id="badge-hh">Checking...</span>
+        </div>
+        <div class="status-message" id="msg-hh">Checking Headhunter session cookies...</div>
       </div>
+    </div>
 
-      <button class="btn btn-secondary btn-sm" onclick="checkStatus(); checkPersonalStatus();" style="margin-left: auto;">Refresh</button>
+    <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
+      <button class="btn btn-secondary" onclick="checkStatus(); checkPersonalStatus();">Refresh Status</button>
     </div>
 
     {{ render_job_table(shared_jobs) }}
@@ -229,33 +237,29 @@
       if (data.ai.ok) {
         badgeAi.className = "status-badge ok";
         badgeAi.innerText = "ONLINE";
-        msgAi.style.display = "none";
+        msgAi.innerText = "AI gateway is fully reachable and authorized.";
       } else {
         badgeAi.className = "status-badge error";
         badgeAi.innerText = "ERROR";
         msgAi.innerText = data.ai.message;
-        msgAi.style.display = "inline";
       }
 
       if (data.telegram.ok) {
         badgeTg.className = "status-badge ok";
         badgeTg.innerText = "AUTHORIZED";
-        msgTg.style.display = "none";
+        msgTg.innerText = "Telethon client is authenticated and ready.";
       } else {
         badgeTg.className = "status-badge error";
         badgeTg.innerText = "OFFLINE";
         msgTg.innerText = data.telegram.message;
-        msgTg.style.display = "inline";
       }
     } catch (err) {
       badgeAi.className = "status-badge error";
       badgeAi.innerText = "ERROR";
       msgAi.innerText = "Failed to fetch status updates.";
-      msgAi.style.display = "inline";
       badgeTg.className = "status-badge error";
       badgeTg.innerText = "ERROR";
       msgTg.innerText = "Failed to fetch status updates.";
-      msgTg.style.display = "inline";
     }
   }
 
@@ -274,18 +278,16 @@
       if (data.hh.ok) {
         badgeHh.className = "status-badge ok";
         badgeHh.innerText = "AUTHORIZED";
-        msgHh.style.display = "none";
+        msgHh.innerText = "Headhunter session is active.";
       } else {
         badgeHh.className = "status-badge error";
         badgeHh.innerText = "OFFLINE";
         msgHh.innerText = data.hh.message;
-        msgHh.style.display = "inline";
       }
     } catch (err) {
       badgeHh.className = "status-badge error";
       badgeHh.innerText = "ERROR";
       msgHh.innerText = "Failed to fetch personal status.";
-      msgHh.style.display = "inline";
     }
   }
 
