@@ -70,9 +70,9 @@ async def filter_and_classify_ads(
     user_content = f"Vacancies to classify:\n{jobs_json}"
     try:
         raw_resp = await execute_prompt(api_key, base_url, model, prompt, user_content)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.error("AI classification execution failed: %s", exc)
-        return []
+        raise
 
     return _parse_classification_response(raw_resp, [j["fingerprint"] for j in passed])
 
