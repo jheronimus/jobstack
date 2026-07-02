@@ -561,3 +561,60 @@ def test_personal_save_and_stale_submit() -> None:
             assert row["custom_prompt"] == "new criteria"
 
     asyncio.run(verify_stale())
+
+
+def test_update_schedule_sets_collection_event() -> None:
+    """POSTing a collection schedule update sets COLLECTION_SCHEDULE_CHANGED."""
+    from jobstack.server.app import COLLECTION_SCHEDULE_CHANGED, app
+
+    COLLECTION_SCHEDULE_CHANGED.clear()
+    client = TestClient(app)
+    client.post(
+        "/admin/schedule/collection",
+        json={"run_at": "01:05", "repeat_hours": 1},
+    )
+    assert COLLECTION_SCHEDULE_CHANGED.is_set()
+
+
+def test_update_schedule_hh_does_not_set_collection_event() -> None:
+    """POSTing an HH schedule update does NOT set COLLECTION_SCHEDULE_CHANGED."""
+    from jobstack.server.app import COLLECTION_SCHEDULE_CHANGED, app
+
+    COLLECTION_SCHEDULE_CHANGED.clear()
+    client = TestClient(app)
+    client.post(
+        "/admin/schedule/hh_collection", json={"run_at": "08:00", "repeat_hours": None}
+    )
+    assert not COLLECTION_SCHEDULE_CHANGED.is_set()
+
+
+def test_lifespan_starts_and_cancels_scheduler() -> None:
+    """Lifespan starts the collection scheduler task and cancels it on exit."""
+    import asyncio
+
+    started = False
+    cancelled = False
+
+    async def fake_scheduler(*args: object, **kwargs: object) -> None:
+        nonlocal started, cancelled
+        started = True
+        try:
+            await asyncio.sleep(9999)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    async def run() -> None:
+        import jobstack.server.app as app_mod
+
+        original = app_mod.run_collection_scheduler
+        app_mod.run_collection_scheduler = fake_scheduler
+        try:
+            async with app_mod.lifespan(app_mod.app):
+                await asyncio.sleep(0)  # yield so create_task runs fake_scheduler
+        finally:
+            app_mod.run_collection_scheduler = original
+
+    asyncio.run(run())
+    assert started
+    assert cancelled

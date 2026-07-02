@@ -23,6 +23,10 @@ from pydantic import BaseModel
 
 from jobstack.agent.attempts import AttemptEvent, record_attempt
 from jobstack.agent.batch import ContextBudget
+from jobstack.server.collection_schedule import (
+    cron_expression,
+    run_collection_scheduler,
+)
 from jobstack.server.personal import (
     get_hh_cookies,
     get_me_user,
@@ -59,10 +63,42 @@ STATIC_DIR = SERVER_DIR / "static"
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
+# Process-local lock shared by manual and scheduled Telegram collection.
+COLLECTION_LOCK = asyncio.Lock()
+# Signalled when the collection schedule row changes; causes the scheduler
+# to recalculate the next occurrence without waiting for the old deadline.
+COLLECTION_SCHEDULE_CHANGED = asyncio.Event()
+
 
 class ScheduleUpdate(BaseModel):
     run_at: str
     repeat_hours: int | None = None
+
+
+async def _start_bot_task(app: FastAPI) -> asyncio.Task[None] | None:
+    """Create and return the Telegram Bot polling task if configured."""
+    if not TELEGRAM_BOT_TOKEN:
+        return None
+    from aiogram import Bot, Dispatcher
+
+    from jobstack.bot.auth import AuthMiddleware
+    from jobstack.bot.setup import router as bot_router
+
+    bot = Bot(token=TELEGRAM_BOT_TOKEN)
+    dp = Dispatcher()
+    dp.message.middleware(AuthMiddleware())
+    dp.include_router(bot_router)
+    app.state.bot = bot
+
+    async def run_bot() -> None:
+        try:
+            await dp.start_polling(bot)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Telegram Bot polling failed: %s", exc)
+
+    task = asyncio.create_task(run_bot())
+    logger.info("Telegram Bot started concurrently.")
+    return task
 
 
 @asynccontextmanager
@@ -74,32 +110,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     finally:
         conn.close()
 
-    bot_task = None
-    if TELEGRAM_BOT_TOKEN:
-        from aiogram import Bot, Dispatcher
-
-        from jobstack.bot.auth import AuthMiddleware
-        from jobstack.bot.setup import router as bot_router
-
-        bot = Bot(token=TELEGRAM_BOT_TOKEN)
-        dp = Dispatcher()
-        dp.message.middleware(AuthMiddleware())
-        dp.include_router(bot_router)
-
-        app.state.bot = bot
-
-        async def run_bot() -> None:
-            try:
-                await dp.start_polling(bot)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Telegram Bot polling failed: %s", exc)
-
-        bot_task = asyncio.create_task(run_bot())
-        logger.info("Telegram Bot started concurrently.")
+    bot_task = await _start_bot_task(app)
+    collection_scheduler_task = asyncio.create_task(
+        run_collection_scheduler(
+            DB_PATH, run_collection_in_background, COLLECTION_SCHEDULE_CHANGED
+        )
+    )
 
     try:
         yield
     finally:
+        collection_scheduler_task.cancel()
+        try:
+            await collection_scheduler_task
+        except asyncio.CancelledError:
+            pass
         if bot_task:
             bot_task.cancel()
             try:
@@ -120,20 +145,8 @@ app.include_router(personal_router)
 
 
 def cron_from_schedule(run_at: str, repeat_hours: int | None) -> str:
-    """Generate cron expression from time of day and repeat hours."""
-    try:
-        time_str = run_at.replace(".", ":")
-        hour, minute = (int(part) for part in time_str.split(":"))
-        hours = [hour]
-        if repeat_hours is not None and repeat_hours > 0:
-            next_hour = hour + repeat_hours
-            while next_hour <= 23:
-                hours.append(next_hour)
-                next_hour += repeat_hours
-        hours_str = ",".join(str(h) for h in hours)
-        return f"{minute} {hours_str} * * *"
-    except Exception:  # noqa: BLE001
-        return "0 9 * * *"
+    """Compatibility alias for cron_expression (used by dashboard tests)."""
+    return cron_expression(run_at, repeat_hours)
 
 
 def get_next_run_label(cron_expr: str) -> str:
@@ -385,7 +398,26 @@ async def api_personal_status() -> dict[str, Any]:
     return {"hh": {"ok": hh_ok, "message": hh_msg}}
 
 
+async def _mark_collection_skipped(run_id: int) -> None:
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE collection_runs SET completed_at = ?, status = 'skipped', "
+            "error_message = 'Collection already running' WHERE id = ?;",
+            (datetime.now(timezone.utc).isoformat(), run_id),
+        )
+        await db.commit()
+
+
 async def run_collection_in_background(run_id: int) -> None:
+    """Public entry point: skip if another collection is running, else run."""
+    if COLLECTION_LOCK.locked():
+        await _mark_collection_skipped(run_id)
+        return
+    async with COLLECTION_LOCK:
+        await _run_collection(run_id)
+
+
+async def _run_collection(run_id: int) -> None:
     """Collect, AI-filter, normalize, and persist Telegram vacancies."""
     try:
         from jobstack.telegram.fetch import fetch_jobs
@@ -836,6 +868,9 @@ async def update_schedule(kind: str, body: ScheduleUpdate) -> dict[str, Any]:
             (body.run_at, body.repeat_hours),
         )
         await db.commit()
+
+    if kind == "collection":
+        COLLECTION_SCHEDULE_CHANGED.set()
 
     cron_expr = cron_from_schedule(body.run_at, body.repeat_hours)
     return {

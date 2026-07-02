@@ -758,3 +758,35 @@ async def test_pipeline_uses_current_window_and_persists_one_digest(
         ).fetchone()
         assert status is not None and status[0] == "success"
     assert "Digest pipeline summary" in caplog.text
+
+
+@pytest.mark.anyio
+async def test_collection_overlap_guard() -> None:
+    """run_collection_in_background marks the row skipped when the lock is held."""
+    from jobstack.server.app import COLLECTION_LOCK, run_collection_in_background
+    from jobstack.settings import DB_PATH
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO collection_runs (id, started_at, status) "
+            "VALUES (1, '2026', 'running');"
+        )
+        await db.commit()
+
+    with patch("jobstack.telegram.fetch.fetch_jobs") as fetch_mock:
+        async with COLLECTION_LOCK:
+            await run_collection_in_background(1)
+
+    fetch_mock.assert_not_called()
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (
+            await db.execute(
+                "SELECT status, completed_at, error_message "
+                "FROM collection_runs WHERE id = 1;"
+            )
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "skipped"
+    assert row[1] is not None
+    assert row[2] == "Collection already running"
