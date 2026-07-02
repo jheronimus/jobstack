@@ -57,6 +57,12 @@ def test_run_migrations(tmp_path: Any) -> None:
     )
     assert cursor.fetchone() is not None
 
+    checkpoint_columns = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(telegram_channel_checkpoints);")
+    }
+    assert checkpoint_columns == {"channel_id", "last_message_id", "updated_at"}
+
     cursor.execute("PRAGMA table_info(ai_attempts);")
     columns = {row[1] for row in cursor.fetchall()}
     assert columns == {
