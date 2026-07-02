@@ -185,7 +185,8 @@ def test_prune_retained_data(tmp_path: Any) -> None:
         "INSERT INTO users (telegram_id, status, is_me) VALUES (1, 'approved', 1);"
     )
     conn.execute(
-        "INSERT INTO digests (telegram_id, created_at, digest_text) VALUES (1, ?, 'digest');",
+        "INSERT INTO digests (telegram_id, created_at, digest_text) "
+        "VALUES (1, ?, 'digest');",
         (now.isoformat(),),
     )
     conn.commit()

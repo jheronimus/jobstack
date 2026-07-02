@@ -9,7 +9,7 @@ import os
 import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +47,6 @@ from jobstack.settings import (
     TELEGRAM_API_ID,
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_SESSION_PATH,
-    TELEGRAM_TEST_CHANNEL_LIMIT,
 )
 from jobstack.storage.db import get_connection, run_migrations
 
@@ -391,22 +390,30 @@ async def run_collection_in_background(run_id: int) -> None:
     try:
         from jobstack.telegram.fetch import fetch_jobs
         from jobstack.telegram.filter import filter_raw_telegram_posts
-        from jobstack.telegram.store import save_normalized_ads, save_raw_posts
+        from jobstack.telegram.store import (
+            load_channel_checkpoints,
+            prune_retained_data,
+            save_channel_checkpoints,
+            save_normalized_ads,
+            save_raw_posts,
+        )
 
         settings = await get_settings()
-        posts = await fetch_jobs(
-            session_path=TELEGRAM_SESSION_PATH,
-            api_id=TELEGRAM_API_ID,
-            api_hash=TELEGRAM_API_HASH,
-            folder_name="HR",
-            limit_per_channel=5,
-            limit_channels=TELEGRAM_TEST_CHANNEL_LIMIT,
-        )
         conn = get_connection(DB_PATH)
         try:
-            save_raw_posts(conn, posts)
+            checkpoints = load_channel_checkpoints(conn)
+            started_at = datetime.now(timezone.utc)
+            result = await fetch_jobs(
+                session_path=TELEGRAM_SESSION_PATH,
+                api_id=TELEGRAM_API_ID,
+                api_hash=TELEGRAM_API_HASH,
+                checkpoints=checkpoints,
+                bootstrap_since=started_at - timedelta(hours=24),
+                folder_name="HR",
+            )
+            save_raw_posts(conn, result.posts)
             normalized = await filter_raw_telegram_posts(
-                posts,
+                result.posts,
                 settings["openai_api_key"],
                 settings["openai_endpoint"],
                 settings["openai_model"],
@@ -416,15 +423,28 @@ async def run_collection_in_background(run_id: int) -> None:
                 budget=_context_budget(),
             )
             save_normalized_ads(conn, normalized)
+            completed_at = datetime.now(timezone.utc)
+            save_channel_checkpoints(
+                conn,
+                result.checkpoints,
+                completed_at.isoformat(),
+            )
             source_count = len({item.get("source_fingerprint") for item in normalized})
             logger.info(
-                "Telegram collection summary run_id=%s fetched=%s "
-                "normalized=%s rejected=%s",
+                "Telegram collection summary run_id=%s channels=%s "
+                "succeeded=%s failed=%s fetched=%s normalized=%s rejected=%s",
                 run_id,
-                len(posts),
+                result.discovered_channels,
+                len(result.checkpoints),
+                len(result.failed_channels),
+                len(result.posts),
                 len(normalized),
-                max(0, len(posts) - source_count),
+                max(0, len(result.posts) - source_count),
             )
+            if result.failed_channels:
+                failed = ", ".join(str(item) for item in result.failed_channels)
+                raise RuntimeError(f"Telegram channels failed: {failed}")
+            prune_retained_data(conn, completed_at)
         finally:
             conn.close()
         async with aiosqlite.connect(DB_PATH) as db:
@@ -434,7 +454,7 @@ async def run_collection_in_background(run_id: int) -> None:
                     completed_at = ?, status = 'success', posts_collected = ?
                 WHERE id = ?;
                 """,
-                (datetime.now(timezone.utc).isoformat(), len(posts), run_id),
+                (datetime.now(timezone.utc).isoformat(), len(result.posts), run_id),
             )
             await db.commit()
     except Exception as exc:  # noqa: BLE001

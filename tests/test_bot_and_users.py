@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -470,7 +471,7 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
 
     app.state.bot = AsyncMock()
 
-    # 1. Real collection uses the bounded fetch and AI normalization path.
+    # 1. Real collection uses incremental fetch and AI normalization.
     raw_post = {
         "channel_id": 1,
         "message_id": 1,
@@ -490,19 +491,44 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
         "work_mode": "remote",
         "url": raw_post["url"],
     }
+    from jobstack.telegram.fetch import FetchResult
+
+    started = datetime.now(timezone.utc)
     with (
-        patch("jobstack.telegram.fetch.fetch_jobs", return_value=[raw_post]) as fetch,
+        patch(
+            "jobstack.telegram.fetch.fetch_jobs",
+            return_value=FetchResult([raw_post], {1: 1}, 1, []),
+        ) as fetch,
         patch(
             "jobstack.telegram.filter.filter_raw_telegram_posts",
             return_value=[normalized],
         ) as normalize,
     ):
         await run_collection_in_background(1)
-    assert fetch.call_args.kwargs["limit_channels"] == 20
+    ended = datetime.now(timezone.utc)
+    assert "limit_channels" not in fetch.call_args.kwargs
+    assert "limit_per_channel" not in fetch.call_args.kwargs
+    assert fetch.call_args.kwargs["checkpoints"] == {}
+    cutoff = fetch.call_args.kwargs["bootstrap_since"]
+    assert started - timedelta(hours=24) <= cutoff <= ended - timedelta(hours=24)
     normalize.assert_awaited_once()
     assert normalize.call_args.kwargs["budget"].context_tokens == 512_000
     assert normalize.call_args.kwargs["budget"].safety_ratio == 0.85
     assert "Telegram collection summary" in caplog.text
+    async with aiosqlite.connect(DB_PATH) as db:
+        checkpoint = await (
+            await db.execute(
+                "SELECT last_message_id FROM telegram_channel_checkpoints "
+                "WHERE channel_id = 1;"
+            )
+        ).fetchone()
+        collection = await (
+            await db.execute(
+                "SELECT status, posts_collected FROM collection_runs WHERE id = 1;"
+            )
+        ).fetchone()
+    assert checkpoint == (1,)
+    assert collection == ("success", 1)
 
     # 2. Pipeline failure is visible and sends no fallback digest.
     with patch(
@@ -597,6 +623,74 @@ async def test_run_identity_is_durable() -> None:
     )
     assert passed_queries == ["ten-query"]
     assert fetch.call_args.kwargs["cookies"] == [{"name": "ten-cookie"}]
+
+
+@pytest.mark.anyio
+async def test_collection_runner_preserves_progress_on_channel_failure() -> None:
+    """Persist successful channels but fail the run when another channel fails."""
+    from jobstack.server.app import run_collection_in_background
+    from jobstack.settings import DB_PATH
+    from jobstack.telegram.fetch import FetchResult
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO collection_runs (id, started_at, status) "
+            "VALUES (1, '2026-07-02T12:00:00+00:00', 'running');"
+        )
+        await db.commit()
+
+    raw_post = {
+        "channel_id": 10,
+        "message_id": 9,
+        "folder": "HR",
+        "published_at": "2026-07-02T12:00:00+00:00",
+        "text": "Product Manager",
+        "url": "https://t.me/jobs/9",
+    }
+    normalized = {
+        "fingerprint": "normalized-fp",
+        "source_fingerprint": "raw-fp",
+        "source": "telegram",
+        "title": "Product Manager",
+        "body": raw_post["text"],
+        "published_at": raw_post["published_at"],
+        "work_mode": "unclear",
+        "url": raw_post["url"],
+    }
+    with (
+        patch(
+            "jobstack.telegram.fetch.fetch_jobs",
+            return_value=FetchResult([raw_post], {10: 9}, 2, [20]),
+        ),
+        patch(
+            "jobstack.telegram.filter.filter_raw_telegram_posts",
+            return_value=[normalized],
+        ),
+        patch("jobstack.telegram.store.prune_retained_data") as prune,
+    ):
+        await run_collection_in_background(1)
+
+    prune.assert_not_called()
+    async with aiosqlite.connect(DB_PATH) as db:
+        checkpoint = await (
+            await db.execute(
+                "SELECT last_message_id FROM telegram_channel_checkpoints "
+                "WHERE channel_id = 10;"
+            )
+        ).fetchone()
+        run = await (
+            await db.execute(
+                "SELECT status, error_message FROM collection_runs WHERE id = 1;"
+            )
+        ).fetchone()
+        raw_count = await (
+            await db.execute("SELECT COUNT(*) FROM raw_telegram_posts;")
+        ).fetchone()
+        ad_count = await (await db.execute("SELECT COUNT(*) FROM ads;")).fetchone()
+    assert checkpoint == (9,)
+    assert run is not None and run[0] == "failed" and "20" in run[1]
+    assert raw_count == (1,)
+    assert ad_count == (1,)
 
 
 @pytest.mark.anyio
