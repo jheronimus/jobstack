@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -90,7 +91,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await app.state.bot.session.close()
 
 
-app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan)
+root_path = os.getenv("JOBSTACK_ROOT_PATH", "")
+app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan, root_path=root_path)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app.include_router(users_router)
@@ -276,6 +278,7 @@ async def index_page(request: Request) -> HTMLResponse:
 
 @app.post("/settings")
 async def save_settings(
+    request: Request,
     openai_endpoint: str = Form(...),
     openai_api_key: str = Form(""),
     openai_model: str = Form(...),
@@ -303,7 +306,9 @@ async def save_settings(
             ),
         )
         await db.commit()
-    return RedirectResponse(url="/", status_code=303)
+    return RedirectResponse(
+        url=f"{request.scope.get('root_path', '')}/", status_code=303
+    )
 
 
 @app.get("/api/status")

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css">
   <style>
     .badge-status {
       display: inline-block;
@@ -42,7 +42,7 @@
   </header>
 
   <nav class="tabs">
-    <a href="/" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Dashboard</a>
+    <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Dashboard</a>
     <button class="tab-btn active">Users</button>
   </nav>
 
@@ -76,7 +76,7 @@
             </td>
             <td>
               <span class="badge-status badge-{{ u.status }}">{{ u.status }}</span>
-              <form action="/admin/users/{{ u.telegram_id }}/status" method="post" style="margin-top: 0.5rem; display: flex; gap: 0.25rem;">
+              <form action="{{ request.scope.get('root_path', '') }}/admin/users/{{ u.telegram_id }}/status" method="post" style="margin-top: 0.5rem; display: flex; gap: 0.25rem;">
                 <select name="status" style="padding: 0.25rem; font-size: 0.8rem; border-radius: 0.25rem; border: 1px solid var(--border-color); background: var(--input-bg); color: var(--text-color);">
                   <option value="pending" {% if u.status == 'pending' %}selected{% endif %}>Pending</option>
                   <option value="approved" {% if u.status == 'approved' %}selected{% endif %}>Approve</option>
@@ -89,7 +89,7 @@
               {% if u.is_me %}
               <span class="badge-me">👉 Current Me</span>
               {% elif u.status == 'approved' %}
-              <form action="/admin/users/{{ u.telegram_id }}/set-me" method="post">
+              <form action="{{ request.scope.get('root_path', '') }}/admin/users/{{ u.telegram_id }}/set-me" method="post">
                 <button type="submit" class="btn btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.8rem;">Make Me</button>
               </form>
               {% else %}
@@ -111,7 +111,7 @@
               {% endif %}
             </td>
             <td>
-              <form action="/admin/users/{{ u.telegram_id }}/delete" method="post" onsubmit="return confirm('Are you sure you want to delete this user?');">
+              <form action="{{ request.scope.get('root_path', '') }}/admin/users/{{ u.telegram_id }}/delete" method="post" onsubmit="return confirm('Are you sure you want to delete this user?');">
                 <button type="submit" class="btn btn-secondary" style="color: rgb(239, 68, 68); border-color: rgba(239, 68, 68, 0.2); padding: 0.25rem 0.5rem; font-size: 0.8rem;">Delete</button>
               </form>
             </td>

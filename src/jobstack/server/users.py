@@ -46,7 +46,9 @@ async def list_users(request: Request) -> HTMLResponse:
 
 
 @router.post("/{telegram_id}/status")
-async def update_status(telegram_id: int, status: str = Form(...)) -> RedirectResponse:
+async def update_status(
+    request: Request, telegram_id: int, status: str = Form(...)
+) -> RedirectResponse:
     """Update a user's status."""
     if status not in ("approved", "blocked", "pending"):
         status = "pending"
@@ -64,11 +66,13 @@ async def update_status(telegram_id: int, status: str = Form(...)) -> RedirectRe
             )
         await db.commit()
 
-    return RedirectResponse(url="/admin/users", status_code=303)
+    return RedirectResponse(
+        url=f"{request.scope.get('root_path', '')}/admin/users", status_code=303
+    )
 
 
 @router.post("/{telegram_id}/set-me")
-async def set_me(telegram_id: int) -> RedirectResponse:
+async def set_me(request: Request, telegram_id: int) -> RedirectResponse:
     """Designate a user as 'me'."""
     async with aiosqlite.connect(DB_PATH) as db:
         async with db.execute(
@@ -84,14 +88,18 @@ async def set_me(telegram_id: int) -> RedirectResponse:
             )
             await db.commit()
 
-    return RedirectResponse(url="/admin/users", status_code=303)
+    return RedirectResponse(
+        url=f"{request.scope.get('root_path', '')}/admin/users", status_code=303
+    )
 
 
 @router.post("/{telegram_id}/delete")
-async def delete_user(telegram_id: int) -> RedirectResponse:
+async def delete_user(request: Request, telegram_id: int) -> RedirectResponse:
     """Delete a user."""
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("DELETE FROM users WHERE telegram_id = ?;", (telegram_id,))
         await db.commit()
 
-    return RedirectResponse(url="/admin/users", status_code=303)
+    return RedirectResponse(
+        url=f"{request.scope.get('root_path', '')}/admin/users", status_code=303
+    )

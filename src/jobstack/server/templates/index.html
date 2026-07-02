@@ -7,7 +7,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css">
+  <script>
+    const ROOT_PATH = "{{ request.scope.get('root_path', '') }}";
+  </script>
 </head>
 <body>
 
@@ -20,7 +23,7 @@
   <nav class="tabs">
     <button class="tab-btn active" onclick="switchTab(event, 'dashboard-tab')">Dashboard</button>
     <button class="tab-btn" onclick="switchTab(event, 'settings-tab')">AI Settings</button>
-    <a href="/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
   </nav>
 
 
@@ -112,9 +115,8 @@
     </div>
   </div>
 
-  <!-- TAB: AI SETTINGS -->
   <div id="settings-tab" class="tab-content">
-    <form action="/settings" method="post">
+    <form action="{{ request.scope.get('root_path', '') }}/settings" method="post">
       <div class="form-group">
         <label for="openai_endpoint">OpenAI Base URL / Endpoint</label>
         <input type="text" id="openai_endpoint" name="openai_endpoint" value="{{ settings.openai_endpoint }}" required>
@@ -209,7 +211,7 @@
     badgeHh.innerText = "Checking...";
 
     try {
-      const response = await fetch('/api/status');
+      const response = await fetch(`${ROOT_PATH}/api/status`);
       const data = await response.json();
 
       if (data.ai.ok) {
@@ -329,7 +331,7 @@
     errorEl.innerText = '';
 
     try {
-      const response = await fetch(`/admin/schedule/${kind}`, {
+      const response = await fetch(`${ROOT_PATH}/admin/schedule/${kind}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ run_at: runAt, repeat_hours: repeatHours })
@@ -365,7 +367,7 @@
     statusMsg.innerText = 'Executing manual run...';
 
     try {
-      const response = await fetch(`/admin/run/${kind}`, { method: 'POST' });
+      const response = await fetch(`${ROOT_PATH}/admin/run/${kind}`, { method: 'POST' });
       const data = await response.json();
 
       if (response.ok && data.status === 'running') {
@@ -393,7 +395,7 @@
 
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`/admin/run-status/${runId}`);
+        const response = await fetch(`${ROOT_PATH}/admin/run-status/${runId}`);
         const data = await response.json();
 
         if (response.ok) {
