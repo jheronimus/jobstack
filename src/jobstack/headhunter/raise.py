@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +19,22 @@ from selenium.webdriver.common.by import By
 from jobstack.headhunter.auth import is_unauthenticated, make_hh_session
 
 
+@dataclass(frozen=True)
+class RaiseResult:
+    """Observable outcome of a resume raise run."""
+
+    discovered: int
+    actionable: int
+    raised: int
+
+
 async def raise_resumes(
     cookies_path: Path | None,
     target_url: str = "https://hh.ru/applicant/my_resumes",
     raise_window_minutes: int = 30,
     retry_delay_seconds: int = 60,
     cookies: list[dict[str, Any]] | None = None,
-) -> int:
+) -> RaiseResult:
     """
     Run the CV raise process in a background thread.
 
@@ -35,7 +45,7 @@ async def raise_resumes(
         retry_delay_seconds: Wait delay before retrying.
         cookies: Optional list of parsed cookie dictionaries.
     Returns:
-        Count of successfully clicked updates.
+        RaiseResult with discovered, actionable, and raised counts.
     """
     if cookies is None:
         if not cookies_path:
@@ -56,7 +66,7 @@ def _raise_resumes_sync(
     target_url: str,
     raise_window_minutes: int,
     retry_delay_seconds: int,
-) -> int:
+) -> RaiseResult:
     """Synchronous CV raise driver execution."""
     with make_hh_session(cookies, target_url) as driver:
         try:
@@ -73,27 +83,56 @@ def _click_buttons(
     driver: webdriver.Firefox,
     window_minutes: int,
     retry_delay: int,
-) -> int:
+) -> RaiseResult:
     """Iterate and click actionable raise buttons within the time window."""
     start = time.monotonic()
     clicked = 0
     stuck: set[str] = set()
+    clicked_keys: set[str] = set()
     limit = window_minutes * 60
+
+    discovered = 0
+    actionable = 0
+
     while limit == 0 or (time.monotonic() - start) < limit:
         buttons = _find_buttons(driver, stuck)
-        if not buttons:
+        discovered += len(buttons)
+        actionable += sum(1 for btn in buttons if _is_actionable(btn))
+        available = [btn for btn in buttons if _is_actionable(btn)]
+        if not available:
             break
-        btn = buttons[0]
+        btn = available[0]
         key = _button_key(btn)
         if _click_and_verify(driver, btn, key, retry_delay):
             clicked += 1
+            clicked_keys.add(key)
+            _reload_and_rediscover(driver, target_url=driver.current_url)
+            # After reload, skip any button whose stable key we already raised.
+            stuck.update(clicked_keys)
         else:
             stuck.add(key)
-    return clicked
+    return RaiseResult(discovered=discovered, actionable=actionable, raised=clicked)
+
+
+def _is_actionable(button: Any) -> bool:
+    """Return True when the button looks clickable."""
+    try:
+        return button.is_displayed() and button.is_enabled()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _reload_and_rediscover(driver: webdriver.Firefox, target_url: str) -> None:
+    """Reload the page and let it settle so rediscovery sees current state."""
+    try:
+        driver.get(target_url)
+    except Exception:  # noqa: BLE001
+        driver.execute_script("window.stop();")
+    time.sleep(2)
 
 
 def _find_buttons(driver: webdriver.Firefox, stuck: set[str]) -> list[Any]:
-    """Find all visible and enabled resume update buttons."""
+    """Find all visible resume update buttons, including cooldown ones."""
     xpaths = (
         '//*[contains(@data-qa, "resume-update-button")]',
         '//button[normalize-space(.)="Поднять в поиске"]',
@@ -101,10 +140,9 @@ def _find_buttons(driver: webdriver.Firefox, stuck: set[str]) -> list[Any]:
     found = []
     for xpath in xpaths:
         for el in driver.find_elements(By.XPATH, xpath):
-            if el.is_displayed() and el.is_enabled():
-                key = _button_key(el)
-                if key not in stuck:
-                    found.append(el)
+            key = _button_key(el)
+            if key not in stuck and el.is_displayed():
+                found.append(el)
     return found
 
 
@@ -127,7 +165,7 @@ def _click_and_verify(
     retry_delay: int,
 ) -> bool:
     """Attempt clicking the button, fallback to scroll + retry if failed."""
-    _ = retry_delay  # unused currently, click state settles using sleep
+    _ = retry_delay
     _ = key
     try:
         btn.click()

@@ -733,10 +733,13 @@ async def run_hh_raise_in_background(run_id: int) -> None:
         user_id = await _get_run_user("hh_raise_runs", run_id)
         cookies = await get_hh_cookies(user_id)
         raise_result = await raise_resumes(None, cookies=cookies)
-        raised = (
-            raise_result.raised
-            if hasattr(raise_result, "raised")
-            else int(raise_result)
+        raised = raise_result.raised
+        logger.info(
+            "HH raise summary run_id=%s discovered=%s actionable=%s raised=%s",
+            run_id,
+            raise_result.discovered,
+            raise_result.actionable,
+            raised,
         )
 
         async with aiosqlite.connect(DB_PATH) as db:

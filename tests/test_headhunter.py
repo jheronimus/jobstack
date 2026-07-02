@@ -181,9 +181,97 @@ async def test_raise_resumes(tmp_path: Path) -> None:
         driver.find_elements.side_effect = mock_find_elements
         mock_session.return_value.__enter__.return_value = driver
 
-        clicked = await raise_resumes(cookies_path, raise_window_minutes=1)
-        assert clicked == 1
+        result = await raise_resumes(cookies_path, raise_window_minutes=1)
+        RaiseResult = raise_mod.RaiseResult
+        assert result == RaiseResult(discovered=1, actionable=1, raised=1)
         btn.click.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_raise_resumes_multiple_controls(tmp_path: Path) -> None:
+    """Assert raise_resumes clicks every actionable control with a unique key."""
+    import importlib
+
+    raise_mod = importlib.import_module("jobstack.headhunter.raise")
+    raise_resumes = raise_mod.raise_resumes
+    RaiseResult = raise_mod.RaiseResult
+
+    cookies_path = tmp_path / "cookies.json"
+    cookies_path.write_text(json.dumps([{"name": "a", "value": "b"}]))
+
+    def make_btn(qa_id: str) -> MagicMock:
+        btn = MagicMock()
+        btn.is_displayed.return_value = True
+        btn.is_enabled.return_value = True
+        resume = MagicMock()
+        resume.get_attribute.side_effect = lambda k: qa_id if k == "data-qa-id" else None  # noqa: E501
+        btn.find_element.return_value = resume
+        return btn
+
+    btn1 = make_btn("111")
+    btn2 = make_btn("222")
+
+    with patch("jobstack.headhunter.raise.make_hh_session") as mock_session:
+        driver = MagicMock()
+        driver.current_url = "https://hh.ru/applicant/my_resumes"
+        driver.find_elements.return_value = []
+
+        calls: list[int] = []
+
+        def mock_find_elements(by: Any, selector: Any) -> list[Any]:
+            qa = '//*[contains(@data-qa, "resume-update-button")]'
+            if selector != qa:
+                return []
+            if len(calls) == 0:
+                calls.append(1)
+                return [btn1, btn2]
+            if len(calls) == 1:
+                calls.append(2)
+                # After first click and reload only the second remains actionable.
+                return [btn2]
+            return []
+
+        driver.find_elements.side_effect = mock_find_elements
+        mock_session.return_value.__enter__.return_value = driver
+
+        result = await raise_resumes(cookies_path, raise_window_minutes=1)
+        assert result.raised == 2
+        btn1.click.assert_called_once()
+        assert btn2.click.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_raise_resumes_cooldown_only(tmp_path: Path) -> None:
+    """Assert raise_resumes returns zero when controls are not actionable."""
+    import importlib
+
+    raise_mod = importlib.import_module("jobstack.headhunter.raise")
+    raise_resumes = raise_mod.raise_resumes
+
+    cookies_path = tmp_path / "cookies.json"
+    cookies_path.write_text(json.dumps([{"name": "a", "value": "b"}]))
+
+    btn = MagicMock()
+    btn.is_displayed.return_value = True
+    btn.is_enabled.return_value = False  # cooldown state
+
+    with patch("jobstack.headhunter.raise.make_hh_session") as mock_session:
+        driver = MagicMock()
+        driver.current_url = "https://hh.ru/applicant/my_resumes"
+        driver.find_elements.return_value = []
+
+        qa = '//*[contains(@data-qa, "resume-update-button")]'
+
+        def mock_find_elements(by: Any, selector: Any) -> list[Any]:
+            return [btn] if selector == qa else []
+
+        driver.find_elements.side_effect = mock_find_elements
+        mock_session.return_value.__enter__.return_value = driver
+
+        result = await raise_resumes(cookies_path, raise_window_minutes=1)
+        RaiseResult = raise_mod.RaiseResult
+        assert result == RaiseResult(discovered=1, actionable=0, raised=0)
+        btn.click.assert_not_called()
 
 
 def test_parse_activity_percent() -> None:
