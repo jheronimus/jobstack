@@ -28,7 +28,13 @@ from jobstack.server.status import (
     check_hh_authenticated,
     check_telegram_authenticated,
 )
-from jobstack.server.personal import get_optional_me_user, router as personal_router
+from jobstack.server.personal import (
+    get_hh_cookies,
+    get_me_user,
+    get_optional_me_user,
+    get_personal_user_by_id,
+    router as personal_router,
+)
 from jobstack.server.users import router as users_router
 from jobstack.settings import (
     DB_PATH,
@@ -42,8 +48,6 @@ from jobstack.settings import (
     TELEGRAM_TEST_CHANNEL_LIMIT,
 )
 from jobstack.storage.db import get_connection, run_migrations
-
-HH_COOKIES_PATH = Path(__file__).parents[3] / "preseed" / "hh_cookies.json"
 
 logger = logging.getLogger(__name__)
 
@@ -167,129 +171,147 @@ async def get_latest_run(table: str) -> dict[str, Any] | None:
             return None
 
 
+async def get_latest_run_for_user(
+    table: str, user_id: int
+) -> dict[str, Any] | None:
+    """Retrieve the latest personal run log for the specified user."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        try:
+            async with db.execute(
+                f"SELECT * FROM {table} WHERE user_id = ? ORDER BY id DESC LIMIT 1;",
+                (user_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def _job_row(
+    kind: str,
+    label: str,
+    description: str,
+    run_at: str,
+    repeat_hours: int | None,
+    run: dict[str, Any] | None,
+    success_key: str,
+    success_fmt: str,
+) -> dict[str, Any]:
+    """Build a scheduler job row dictionary from a run log."""
+    return {
+        "kind": kind,
+        "label": label,
+        "description": description,
+        "run_at": run_at,
+        "repeat_hours": repeat_hours or "",
+        "next_run": get_next_run_label(cron_from_schedule(run_at, repeat_hours)),
+        "status": run["status"] if run else "—",
+        "message": (
+            success_fmt.format(run.get(success_key, 0))
+            if run and run.get("status") == "success"
+            else run.get("error_message") or ""
+        )
+        if run
+        else "",
+        "run_id": run["id"] if run else "",
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index_page(request: Request) -> HTMLResponse:
-    """Render index dashboard page with scheduler jobs table."""
+    """Render index dashboard with shared and personal scheduler tables."""
     settings = await get_settings()
     me_user = await get_optional_me_user()
-    col_run = await get_latest_run("collection_runs")
-    pip_run = await get_latest_run("pipeline_runs")
-    hh_col_run = await get_latest_run("hh_collection_runs")
-    hh_raise_run = await get_latest_run("hh_raise_runs")
-    hh_ref_run = await get_latest_run("hh_refresh_runs")
 
     c_run_at = settings.get("collection_run_at", "09:00")
     c_repeat = settings.get("collection_repeat_hours")
-    c_cron = cron_from_schedule(c_run_at, c_repeat)
+    col_run = await get_latest_run("collection_runs")
 
-    p_run_at = settings.get("pipeline_run_at", "10:00")
-    p_repeat = settings.get("pipeline_repeat_hours")
-    p_cron = cron_from_schedule(p_run_at, p_repeat)
-
-    c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
-    c_hh_repeat = settings.get("hh_collection_repeat_hours")
-    c_hh_cron = cron_from_schedule(c_hh_run_at, c_hh_repeat)
-
-    r_hh_run_at = settings.get("hh_raise_run_at", "07:00")
-    r_hh_repeat = settings.get("hh_raise_repeat_hours")
-    r_hh_cron = cron_from_schedule(r_hh_run_at, r_hh_repeat)
-
-    ref_hh_run_at = settings.get("hh_refresh_run_at", "12:00")
-    ref_hh_repeat = settings.get("hh_refresh_repeat_hours")
-    ref_hh_cron = cron_from_schedule(ref_hh_run_at, ref_hh_repeat)
-
-    jobs = [
-        {
-            "kind": "collection",
-            "label": "Telegram Collection",
-            "description": "Fetch raw job posts from configured Telegram channels",
-            "run_at": c_run_at,
-            "repeat_hours": c_repeat or "",
-            "next_run": get_next_run_label(c_cron),
-            "status": col_run["status"] if col_run else "—",
-            "message": (
-                f"Collected {col_run.get('posts_collected', 0)} posts"
-                if col_run and col_run.get("status") == "success"
-                else col_run.get("error_message") or ""
-            )
-            if col_run
-            else "",
-            "run_id": col_run["id"] if col_run else "",
-        },
-        {
-            "kind": "pipeline",
-            "label": "Digest Pipeline",
-            "description": "Classify new posts and deliver daily digest",
-            "run_at": p_run_at,
-            "repeat_hours": p_repeat or "",
-            "next_run": get_next_run_label(p_cron),
-            "status": pip_run["status"] if pip_run else "—",
-            "message": (
-                f"Processed {pip_run.get('ads_processed', 0)} ads"
-                if pip_run and pip_run.get("status") == "success"
-                else pip_run.get("error_message") or ""
-            )
-            if pip_run
-            else "",
-            "run_id": pip_run["id"] if pip_run else "",
-        },
-        {
-            "kind": "hh_collection",
-            "label": "Headhunter Collection",
-            "description": "Fetch raw jobs from Headhunter search queries",
-            "run_at": c_hh_run_at,
-            "repeat_hours": c_hh_repeat or "",
-            "next_run": get_next_run_label(c_hh_cron),
-            "status": hh_col_run["status"] if hh_col_run else "—",
-            "message": (
-                f"Collected {hh_col_run.get('jobs_collected', 0)} jobs"
-                if hh_col_run and hh_col_run.get("status") == "success"
-                else hh_col_run.get("error_message") or ""
-            )
-            if hh_col_run
-            else "",
-            "run_id": hh_col_run["id"] if hh_col_run else "",
-        },
-        {
-            "kind": "hh_raise",
-            "label": "Headhunter Resume Raise",
-            "description": "Click 'Поднять в поиске' to bump resume visibility",
-            "run_at": r_hh_run_at,
-            "repeat_hours": r_hh_repeat or "",
-            "next_run": get_next_run_label(r_hh_cron),
-            "status": hh_raise_run["status"] if hh_raise_run else "—",
-            "message": (
-                f"Raised {hh_raise_run.get('resumes_raised', 0)} times"
-                if hh_raise_run and hh_raise_run.get("status") == "success"
-                else hh_raise_run.get("error_message") or ""
-            )
-            if hh_raise_run
-            else "",
-            "run_id": hh_raise_run["id"] if hh_raise_run else "",
-        },
-        {
-            "kind": "hh_refresh",
-            "label": "Headhunter Activity Refresh",
-            "description": "Simulate activity visits to keep score at 100%",
-            "run_at": ref_hh_run_at,
-            "repeat_hours": ref_hh_repeat or "",
-            "next_run": get_next_run_label(ref_hh_cron),
-            "status": hh_ref_run["status"] if hh_ref_run else "—",
-            "message": (
-                f"Visited {hh_ref_run.get('pages_visited', 0)} pages"
-                if hh_ref_run and hh_ref_run.get("status") == "success"
-                else hh_ref_run.get("error_message") or ""
-            )
-            if hh_ref_run
-            else "",
-            "run_id": hh_ref_run["id"] if hh_ref_run else "",
-        },
+    shared_jobs = [
+        _job_row(
+            "collection",
+            "Telegram Collection",
+            "Fetch raw job posts from configured Telegram channels",
+            c_run_at,
+            c_repeat,
+            col_run,
+            "posts_collected",
+            "Collected {} posts",
+        ),
     ]
+
+    me_jobs: list[dict[str, Any]] = []
+    if me_user:
+        user_id = me_user.telegram_id
+        p_run_at = settings.get("pipeline_run_at", "10:00")
+        p_repeat = settings.get("pipeline_repeat_hours")
+        pip_run = await get_latest_run_for_user("pipeline_runs", user_id)
+
+        c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
+        c_hh_repeat = settings.get("hh_collection_repeat_hours")
+        hh_col_run = await get_latest_run_for_user("hh_collection_runs", user_id)
+
+        r_hh_run_at = settings.get("hh_raise_run_at", "07:00")
+        r_hh_repeat = settings.get("hh_raise_repeat_hours")
+        hh_raise_run = await get_latest_run_for_user("hh_raise_runs", user_id)
+
+        ref_hh_run_at = settings.get("hh_refresh_run_at", "12:00")
+        ref_hh_repeat = settings.get("hh_refresh_repeat_hours")
+        hh_ref_run = await get_latest_run_for_user("hh_refresh_runs", user_id)
+
+        me_jobs = [
+            _job_row(
+                "pipeline",
+                "Digest Pipeline",
+                "Classify new posts and deliver daily digest",
+                p_run_at,
+                p_repeat,
+                pip_run,
+                "ads_processed",
+                "Processed {} ads",
+            ),
+            _job_row(
+                "hh_collection",
+                "Headhunter Collection",
+                "Fetch raw jobs from Headhunter search queries",
+                c_hh_run_at,
+                c_hh_repeat,
+                hh_col_run,
+                "jobs_collected",
+                "Collected {} jobs",
+            ),
+            _job_row(
+                "hh_raise",
+                "Headhunter Resume Raise",
+                "Click 'Поднять в поиске' to bump resume visibility",
+                r_hh_run_at,
+                r_hh_repeat,
+                hh_raise_run,
+                "resumes_raised",
+                "Raised {} times",
+            ),
+            _job_row(
+                "hh_refresh",
+                "Headhunter Activity Refresh",
+                "Simulate activity visits to keep score at 100%",
+                ref_hh_run_at,
+                ref_hh_repeat,
+                hh_ref_run,
+                "pages_visited",
+                "Visited {} pages",
+            ),
+        ]
 
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"settings": settings, "jobs": jobs, "me_user": me_user},
+        context={
+            "settings": settings,
+            "shared_jobs": shared_jobs,
+            "me_jobs": me_jobs,
+            "me_user": me_user,
+        },
     )
 
 
@@ -330,7 +352,7 @@ async def save_settings(
 
 @app.get("/api/status")
 async def api_status() -> dict[str, Any]:
-    """Check and return status for external service integrations."""
+    """Check and return status for shared external service integrations."""
     settings = await get_settings()
     api_key = settings.get("openai_api_key", "")
     base_url = settings.get("openai_endpoint", "https://api.openai.com/v1")
@@ -342,13 +364,26 @@ async def api_status() -> dict[str, Any]:
         model=model,
     )
     tg_ok, tg_msg = await check_telegram_authenticated()
-    hh_ok, hh_msg = await check_hh_authenticated(HH_COOKIES_PATH)
 
     return {
         "ai": {"ok": ai_ok, "message": ai_msg},
         "telegram": {"ok": tg_ok, "message": tg_msg},
-        "hh": {"ok": hh_ok, "message": hh_msg},
     }
+
+
+@app.get("/api/personal-status")
+async def api_personal_status() -> dict[str, Any]:
+    """Check and return Headhunter status for the selected me user."""
+    try:
+        user = await get_me_user()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        cookies = await get_hh_cookies(user.telegram_id)
+    except ValueError as exc:
+        return {"hh": {"ok": False, "message": str(exc)}}
+    hh_ok, hh_msg = await check_hh_authenticated(cookies)
+    return {"hh": {"ok": hh_ok, "message": hh_msg}}
 
 
 async def run_collection_in_background(run_id: int) -> None:
@@ -418,7 +453,10 @@ async def run_collection_in_background(run_id: int) -> None:
 async def run_pipeline_in_background(run_id: int) -> None:
     """Run digest classification pipeline and deliver via bot."""
     try:
-        telegram_id, custom_prompt = await _get_me_user()
+        user_id = await _get_run_user("pipeline_runs", run_id)
+        user = await get_personal_user_by_id(user_id)
+        telegram_id = user.telegram_id
+        custom_prompt = user.custom_prompt
         settings = await get_settings()
         if not settings:
             raise ValueError("Global settings not found.")
@@ -626,17 +664,38 @@ def _context_budget() -> ContextBudget:
     )
 
 
+PERSONAL_RUN_TABLES = frozenset(
+    {"pipeline_runs", "hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"}
+)
+
+
+async def _get_run_user(table: str, run_id: int) -> int:
+    """Return the captured user_id for a personal run row."""
+    if table not in PERSONAL_RUN_TABLES:
+        raise ValueError("Invalid personal run table.")
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (
+            await db.execute(
+                f"SELECT user_id FROM {table} WHERE id = ?;", (run_id,)
+            )
+        ).fetchone()
+    if row is None or row[0] is None:
+        raise ValueError(f"Personal run {run_id} has no user.")
+    return int(row[0])
+
+
 async def run_hh_collection_in_background(run_id: int) -> None:
     """Run Headhunter job collection in background."""
     from jobstack.headhunter.fetch import fetch_vacancies
     from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
 
     try:
-        telegram_id, _ = await _get_me_user()
-        cookies = await _get_hh_cookies(telegram_id)
+        user_id = await _get_run_user("hh_collection_runs", run_id)
+        user = await get_personal_user_by_id(user_id)
+        cookies = await get_hh_cookies(user_id)
         vacancies = await fetch_vacancies(
             None,
-            ["product manager", "project manager", "marketing"],
+            user.hh_search_queries,
             limit_per_query=2,
             cookies=cookies,
         )
@@ -671,9 +730,14 @@ async def run_hh_raise_in_background(run_id: int) -> None:
     raise_resumes = raise_mod.raise_resumes
 
     try:
-        telegram_id, _ = await _get_me_user()
-        cookies = await _get_hh_cookies(telegram_id)
-        raised = await raise_resumes(None, cookies=cookies)
+        user_id = await _get_run_user("hh_raise_runs", run_id)
+        cookies = await get_hh_cookies(user_id)
+        raise_result = await raise_resumes(None, cookies=cookies)
+        raised = (
+            raise_result.raised
+            if hasattr(raise_result, "raised")
+            else int(raise_result)
+        )
 
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
@@ -697,12 +761,18 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
     from jobstack.headhunter.refresh import run_activity
 
     try:
-        telegram_id, _ = await _get_me_user()
-        cookies = await _get_hh_cookies(telegram_id)
+        user_id = await _get_run_user("hh_refresh_runs", run_id)
+        user = await get_personal_user_by_id(user_id)
+        cookies = await get_hh_cookies(user_id)
         conn = get_connection(DB_PATH)
         try:
             visited = await run_activity(
-                conn, None, max_visits=5, spread_minutes=1, cookies=cookies
+                conn,
+                None,
+                max_visits=5,
+                spread_minutes=1,
+                cookies=cookies,
+                search_queries=user.hh_search_queries,
             )
         finally:
             conn.close()
@@ -721,40 +791,6 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
                 (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
             )
             await db.commit()
-
-
-async def _get_me_user() -> tuple[int, str]:
-    """Get active 'me' user telegram_id and custom_prompt. Raise ValueError if none."""
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            """
-            SELECT u.telegram_id, p.custom_prompt
-            FROM users u
-            LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
-            WHERE u.is_me = 1 AND u.status = 'approved';
-            """
-        ) as cursor:
-            row = await cursor.fetchone()
-    if not row:
-        raise ValueError("No approved 'me' user found.")
-    return row["telegram_id"], row["custom_prompt"] or ""
-
-
-async def _get_hh_cookies(telegram_id: int) -> list[dict[str, Any]]:
-    """Get Headhunter cookies for the specified user."""
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            "SELECT cookies_json FROM hh_sessions WHERE telegram_id = ?;",
-            (telegram_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-    if not row:
-        raise ValueError("No Headhunter cookies set.")
-    import json
-
-    return json.loads(row["cookies_json"])
 
 
 @app.post("/admin/schedule/{kind}")
@@ -805,27 +841,28 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
     if not runner:
         raise HTTPException(status_code=400, detail="Invalid job kind")
 
-    telegram_id = None
+    user_id = None
     if kind != "collection":
         try:
-            telegram_id, _ = await _get_me_user()
-        except ValueError:
-            telegram_id = 1
+            user = await get_me_user()
+            user_id = user.telegram_id
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     now = datetime.now(timezone.utc).isoformat()
     table = f"{kind}_runs"
 
     async with aiosqlite.connect(DB_PATH) as db:
-        if kind == "pipeline":
-            cursor = await db.execute(
-                f"INSERT INTO {table} (user_id, started_at, status) "
-                "VALUES (?, ?, 'running');",
-                (telegram_id, now),
-            )
-        else:
+        if kind == "collection":
             cursor = await db.execute(
                 f"INSERT INTO {table} (started_at, status) VALUES (?, 'running');",
                 (now,),
+            )
+        else:
+            cursor = await db.execute(
+                f"INSERT INTO {table} (user_id, started_at, status) "
+                "VALUES (?, ?, 'running');",
+                (user_id, now),
             )
         await db.commit()
         run_id = cursor.lastrowid

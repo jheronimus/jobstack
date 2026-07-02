@@ -71,11 +71,11 @@ def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
 @pytest.mark.anyio
 async def test_get_me_user_and_cookies() -> None:
     """Test db helpers for getting active 'me' user and their cookies."""
-    from jobstack.server.app import _get_hh_cookies, _get_me_user
+    from jobstack.server.personal import get_hh_cookies, get_me_user
     from jobstack.settings import DB_PATH
 
-    with pytest.raises(ValueError, match="No approved 'me' user found"):
-        await _get_me_user()
+    with pytest.raises(ValueError, match="Expected one approved me user"):
+        await get_me_user()
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -94,11 +94,11 @@ async def test_get_me_user_and_cookies() -> None:
         )
         await db.commit()
 
-    tg_id, custom_prompt = await _get_me_user()
-    assert tg_id == 123
-    assert custom_prompt == "custom append"
+    user = await get_me_user()
+    assert user.telegram_id == 123
+    assert user.custom_prompt == "custom append"
 
-    cookies = await _get_hh_cookies(123)
+    cookies = await get_hh_cookies(123)
     assert len(cookies) == 1
     assert cookies[0]["name"] == "test_cookie"
 
@@ -431,6 +431,10 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             "VALUES (888, 'me_user', 'Me User', 'approved', 1);"
         )
         await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "VALUES (888, 'criteria', '[\"pm\", \"po\"]');"
+        )
+        await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
             "VALUES (888, "
             '\'[{"name": "c", "value": "v"}]\', '
@@ -515,17 +519,79 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             assert "LLM error" in row["error_message"]
     app.state.bot.send_message.assert_not_called()
 
-    # 3. HH collection run
-    with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]):
+    # 3. HH collection run propagates stored queries
+    with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]) as fetch_hh:
         await run_hh_collection_in_background(1)
+    passed_queries = (
+        fetch_hh.call_args.kwargs.get("search_queries")
+        or fetch_hh.call_args.args[1]
+    )
+    assert passed_queries == ["pm", "po"]
 
     # 4. HH raise run
     with patch("jobstack.headhunter.raise.raise_resumes", return_value=1):
         await run_hh_raise_in_background(1)
 
-    # 5. HH refresh run
-    with patch("jobstack.headhunter.refresh.run_activity", return_value=3):
+    # 5. HH refresh run propagates stored queries
+    with patch(
+        "jobstack.headhunter.refresh.run_activity", return_value=3
+    ) as refresh_activity:
         await run_hh_refresh_in_background(1)
+    assert refresh_activity.call_args.kwargs["search_queries"] == ["pm", "po"]
+
+
+@pytest.mark.anyio
+async def test_run_identity_is_durable() -> None:
+    """Changing me after trigger does not redirect an in-flight run."""
+    from jobstack.server.app import run_hh_collection_in_background
+    from jobstack.settings import DB_PATH
+
+    # Seed two approved users with different cookies and queries
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, status, is_me) VALUES (10, 'approved', 1);"
+        )
+        await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "VALUES (10, 'ten', '[\"ten-query\"]');"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            "VALUES (10, '[{\"name\": \"ten-cookie\"}]', '2026-07-02T12:00:00Z');"
+        )
+        await db.execute(
+            "INSERT INTO users (telegram_id, status, is_me) VALUES (20, 'approved', 0);"
+        )
+        await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "VALUES (20, 'twenty', '[\"twenty-query\"]');"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            "VALUES (20, '[{\"name\": \"twenty-cookie\"}]', '2026-07-02T12:00:00Z');"
+        )
+        await db.execute(
+            "INSERT INTO hh_collection_runs (id, user_id, started_at, status) "
+            "VALUES (1, 10, '2026', 'running');"
+        )
+        await db.commit()
+
+    # Switch me to user 20 before the runner starts
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE users SET is_me = 0 WHERE telegram_id = 10;")
+        await db.execute("UPDATE users SET is_me = 1 WHERE telegram_id = 20;")
+        await db.commit()
+
+    with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]) as fetch:
+        await run_hh_collection_in_background(1)
+
+    # Runner must use user 10's queries and cookies, not the new me (20)
+    passed_queries = (
+        fetch.call_args.kwargs.get("search_queries")
+        or fetch.call_args.args[1]
+    )
+    assert passed_queries == ["ten-query"]
+    assert fetch.call_args.kwargs["cookies"] == [{"name": "ten-cookie"}]
 
 
 @pytest.mark.anyio

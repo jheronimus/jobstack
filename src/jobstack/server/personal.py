@@ -72,6 +72,33 @@ def _parse_queries(raw: str | None) -> list[str]:
     return queries
 
 
+async def _user_row(telegram_id: int) -> aiosqlite.Row | None:
+    """Return a single user row joined with preferences."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """
+            SELECT u.telegram_id, u.telegram_name, u.full_name,
+                   p.custom_prompt, p.hh_search_queries_json
+            FROM users u
+            LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
+            WHERE u.telegram_id = ?;
+            """,
+            (telegram_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return row
+
+
+async def get_personal_user_by_id(telegram_id: int) -> PersonalUser:
+    """Return a personal user snapshot by Telegram ID."""
+    row = await _user_row(telegram_id)
+    if row is None:
+        raise ValueError(f"User {telegram_id} not found.")
+    queries = _parse_queries(row["hh_search_queries_json"])
+    return PersonalUser(**_personal_values(row, queries))
+
+
 async def get_me_user() -> PersonalUser:
     """Return the sole approved me user snapshot."""
     rows = await _approved_me_rows()

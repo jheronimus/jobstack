@@ -80,18 +80,22 @@ async def check_telegram_authenticated() -> tuple[bool, str]:
         return False, f"Telegram client connection error: {exc}"
 
 
-async def check_hh_authenticated(cookies_path: Path) -> tuple[bool, str]:
+async def check_hh_authenticated(
+    cookies: list[dict[str, Any]] | None,
+) -> tuple[bool, str]:
     """
     Check if the Headhunter cookies are authorized and session is valid.
 
     Params:
-        cookies_path: Path to Headhunter cookies JSON.
+        cookies: Parsed Headhunter cookie list.
 
     Returns:
         A tuple of (is_authenticated, message/error details).
     """
+    if cookies is None:
+        return False, "No Headhunter cookies provided."
     try:
-        return await asyncio.to_thread(check_hh_auth, cookies_path, "https://hh.ru/")
+        return await asyncio.to_thread(check_hh_auth, cookies, "https://hh.ru/")
     except Exception as exc:  # noqa: BLE001
         logger.warning("HH authentication check failed: %s", exc)
         return False, str(exc)

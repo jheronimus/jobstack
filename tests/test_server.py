@@ -56,10 +56,9 @@ def test_save_settings() -> None:
 @patch("jobstack.server.app.check_telegram_authenticated", new_callable=AsyncMock)
 @patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
 def test_api_status(mock_hh: AsyncMock, mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
-    """Test that API status checks run and return expected JSON response."""
+    """Test that shared API status checks run and return expected JSON response."""
     mock_ai.return_value = (True, "Mock AI success")
     mock_tg.return_value = (False, "Mock TG unauthorized")
-    mock_hh.return_value = (True, "Mock HH success")
 
     from jobstack.server.app import app
 
@@ -72,8 +71,7 @@ def test_api_status(mock_hh: AsyncMock, mock_tg: AsyncMock, mock_ai: AsyncMock) 
     assert data["ai"]["message"] == "Mock AI success"
     assert data["telegram"]["ok"] is False
     assert data["telegram"]["message"] == "Mock TG unauthorized"
-    assert data["hh"]["ok"] is True
-    assert data["hh"]["message"] == "Mock HH success"
+    assert "hh" not in data
 
 
 @pytest.mark.anyio
@@ -221,7 +219,12 @@ def test_update_schedule() -> None:
 
 def test_trigger_run() -> None:
     """Test that POST /admin/run/{kind} creates run row and starts background task."""
+    import asyncio
+
+    import aiosqlite
+
     from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
 
     client = TestClient(app)
     response = client.post("/admin/run/collection")
@@ -229,6 +232,19 @@ def test_trigger_run() -> None:
     data = response.json()
     assert data["status"] == "running"
     assert "run_id" in data
+
+    # Personal jobs require an approved me user
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, status, is_me) VALUES (7, 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (7, '');"
+            )
+            await db.commit()
+
+    asyncio.run(seed())
 
     # Try pipeline
     response2 = client.post("/admin/run/pipeline")
@@ -267,6 +283,139 @@ def test_run_status() -> None:
     assert response2.status_code == 404
 
 
+def test_dashboard_split_shared_and_me() -> None:
+    """Dashboard shows only Telegram in shared and personal jobs only with me."""
+    import asyncio
+
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+
+    # Without me: only shared scheduler, no Me jobs or HH status
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Shared Scheduler" in response.text
+    assert "Telegram Collection" in response.text
+    assert "Headhunter Collection" not in response.text
+    assert "Digest Pipeline" not in response.text
+    assert "Me" in response.text
+
+    # With me: shared stays one row, Me has HH auth + 4 jobs
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, status, is_me) VALUES (5, 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (5, '');"
+            )
+            await db.execute(
+                "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+                "VALUES (5, '[]', '2026-07-02T12:00:00Z');"
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Headhunter Auth" in response.text
+    assert "Digest Pipeline" in response.text
+    assert "Headhunter Collection" in response.text
+    assert "Headhunter Resume Raise" in response.text
+    assert "Headhunter Activity Refresh" in response.text
+
+
+def test_personal_trigger_requires_me() -> None:
+    """Personal job triggers return 409 when no approved me user exists."""
+    from jobstack.server.app import app
+
+    client = TestClient(app)
+    for kind in ("pipeline", "hh_collection", "hh_raise", "hh_refresh"):
+        response = client.post(f"/admin/run/{kind}")
+        assert response.status_code == 409, kind
+
+
+def test_personal_runs_capture_user_id() -> None:
+    """Personal run rows capture the current me user_id."""
+    import asyncio
+
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, status, is_me) VALUES (6, 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (6, '');"
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+
+    client = TestClient(app)
+    for kind in ("pipeline", "hh_collection", "hh_raise", "hh_refresh"):
+        response = client.post(f"/admin/run/{kind}")
+        assert response.status_code == 200, kind
+        run_id = response.json()["run_id"]
+
+        async def verify() -> None:
+            async with aiosqlite.connect(DB_PATH) as db:
+                db.row_factory = aiosqlite.Row
+                row = await (
+                    await db.execute(
+                        f"SELECT user_id FROM {kind}_runs WHERE id = ?;", (run_id,)
+                    )
+                ).fetchone()
+                assert row is not None
+                assert row["user_id"] == 6
+
+        asyncio.run(verify())
+
+
+@patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
+def test_personal_status_loads_user_cookies(mock_hh: AsyncMock) -> None:
+    """Personal status loads selected user's cookies and passes them to HH checker."""
+    import asyncio
+
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, status, is_me) VALUES (9, 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+                "VALUES (9, '[{\"name\": \"hh_session\"}]', '2026-07-02T12:00:00Z');"
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+    mock_hh.return_value = (True, "Authenticated")
+
+    client = TestClient(app)
+    response = client.get("/api/personal-status")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["hh"]["ok"] is True
+    assert data["hh"]["message"] == "Authenticated"
+
+    mock_hh.assert_awaited_once()
+    passed_cookies = mock_hh.call_args.args[0]
+    assert passed_cookies == [{"name": "hh_session"}]
+
+
 def test_personal_tab_conditional() -> None:
     """Personal tab appears only when an approved me user exists."""
     import aiosqlite
@@ -279,7 +428,7 @@ def test_personal_tab_conditional() -> None:
     # No me: no Personal tab, /admin/personal 404
     response = client.get("/")
     assert response.status_code == 200
-    assert "Personal" not in response.text
+    assert "/admin/personal" not in response.text
     assert client.get("/admin/personal").status_code == 404
 
     # Seed approved me user

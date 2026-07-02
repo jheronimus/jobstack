@@ -8,6 +8,57 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css">
+  {% macro render_job_table(jobs) %}
+  <div style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; overflow: hidden; box-shadow: var(--shadow-md);">
+    <table class="run-log-table" style="margin-top: 0;">
+      <thead>
+        <tr>
+          <th>Job</th>
+          <th>Next Run</th>
+          <th>Run now</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for j in jobs %}
+        <tr>
+          <td>
+            <strong>{{ j.label }}</strong>
+            <div class="status-message">{{ j.description }}</div>
+          </td>
+          <td>
+            <button
+              type="button"
+              class="schedule-trigger"
+              data-kind="{{ j.kind }}"
+              data-label="{{ j.label }}"
+              data-run-at="{{ j.run_at }}"
+              data-repeat-hours="{{ j.repeat_hours }}"
+              onclick="openSchedule(this)"
+            >{{ j.next_run }}</button>
+          </td>
+          <td>
+            <span class="status-message" data-running-label="{{ j.kind }}" style="display: none; color: var(--accent-blue);">Running...</span>
+            <button
+              type="button"
+              class="btn btn-secondary run-now"
+              data-kind="{{ j.kind }}"
+              onclick="triggerRun(this)"
+            >▶ Run now</button>
+          </td>
+          <td>
+            <span class="status-badge {% if j.status == 'success' %}ok{% elif j.status == 'failed' %}error{% elif j.status == 'running' %}checking{% else %}error{% endif %}" data-status-for="{{ j.kind }}" data-run-id="{{ j.run_id }}">
+              {{ j.status }}
+            </span>
+            <div class="status-message" data-message-for="{{ j.kind }}">{{ j.message }}</div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endmacro %}
+
   <script>
     const ROOT_PATH = "{{ request.scope.get('root_path', '') }}";
   </script>
@@ -32,7 +83,7 @@
 
   <!-- TAB: DASHBOARD -->
   <div id="dashboard-tab" class="tab-content active">
-    
+
     <h2 class="section-title">Component Status</h2>
     <div class="status-grid">
       <!-- AI Status Check -->
@@ -52,8 +103,18 @@
         </div>
         <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
       </div>
+    </div>
 
-      <!-- Headhunter Status Check -->
+    <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
+      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
+    </div>
+
+    <h2 class="section-title">Shared Scheduler</h2>
+    {{ render_job_table(shared_jobs) }}
+
+    {% if me_user %}
+    <h2 class="section-title" style="margin-top: 2rem;">Me</h2>
+    <div class="status-grid" style="margin-bottom: 1.5rem;">
       <div class="status-card" id="card-hh">
         <div class="status-header">
           <span class="status-title">Headhunter Auth</span>
@@ -62,60 +123,17 @@
         <div class="status-message" id="msg-hh">Checking Headhunter session cookies...</div>
       </div>
     </div>
-
-    <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
-      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
+    {{ render_job_table(me_jobs) }}
+    {% else %}
+    <div class="status-card">
+      <div class="status-header">
+        <span class="status-title">Me</span>
+      </div>
+      <div class="status-message">
+        No approved user is selected. Go to <a href="{{ request.scope.get('root_path', '') }}/admin/users">Users</a> and designate an approved user as Me to enable Headhunter jobs and the digest pipeline.
+      </div>
     </div>
-
-    <h2 class="section-title">Scheduler</h2>
-    <div style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; overflow: hidden; box-shadow: var(--shadow-md);">
-      <table class="run-log-table" style="margin-top: 0;">
-        <thead>
-          <tr>
-            <th>Job</th>
-            <th>Next Run</th>
-            <th>Run now</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for j in jobs %}
-          <tr>
-            <td>
-              <strong>{{ j.label }}</strong>
-              <div class="status-message">{{ j.description }}</div>
-            </td>
-            <td>
-              <button
-                type="button"
-                class="schedule-trigger"
-                data-kind="{{ j.kind }}"
-                data-label="{{ j.label }}"
-                data-run-at="{{ j.run_at }}"
-                data-repeat-hours="{{ j.repeat_hours }}"
-                onclick="openSchedule(this)"
-              >{{ j.next_run }}</button>
-            </td>
-            <td>
-              <span class="status-message" data-running-label="{{ j.kind }}" style="display: none; color: var(--accent-blue);">Running...</span>
-              <button
-                type="button"
-                class="btn btn-secondary run-now"
-                data-kind="{{ j.kind }}"
-                onclick="triggerRun(this)"
-              >▶ Run now</button>
-            </td>
-            <td>
-              <span class="status-badge {% if j.status == 'success' %}ok{% elif j.status == 'failed' %}error{% elif j.status == 'running' %}checking{% else %}error{% endif %}" data-status-for="{{ j.kind }}" data-run-id="{{ j.run_id }}">
-                {{ j.status }}
-              </span>
-              <div class="status-message" data-message-for="{{ j.kind }}">{{ j.message }}</div>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    {% endif %}
   </div>
 
   <div id="settings-tab" class="tab-content">
@@ -203,15 +221,11 @@
     const msgAi = document.getElementById('msg-ai');
     const badgeTg = document.getElementById('badge-tg');
     const msgTg = document.getElementById('msg-tg');
-    const badgeHh = document.getElementById('badge-hh');
-    const msgHh = document.getElementById('msg-hh');
 
     badgeAi.className = "status-badge checking";
     badgeAi.innerText = "Checking...";
     badgeTg.className = "status-badge checking";
     badgeTg.innerText = "Checking...";
-    badgeHh.className = "status-badge checking";
-    badgeHh.innerText = "Checking...";
 
     try {
       const response = await fetch(`${ROOT_PATH}/api/status`);
@@ -236,6 +250,27 @@
         badgeTg.innerText = "OFFLINE";
         msgTg.innerText = data.telegram.message;
       }
+    } catch (err) {
+      badgeAi.className = "status-badge error";
+      badgeAi.innerText = "ERROR";
+      msgAi.innerText = "Failed to fetch status updates.";
+      badgeTg.className = "status-badge error";
+      badgeTg.innerText = "ERROR";
+      msgTg.innerText = "Failed to fetch status updates.";
+    }
+  }
+
+  async function checkPersonalStatus() {
+    const badgeHh = document.getElementById('badge-hh');
+    const msgHh = document.getElementById('msg-hh');
+    if (!badgeHh || !msgHh) return;
+
+    badgeHh.className = "status-badge checking";
+    badgeHh.innerText = "Checking...";
+
+    try {
+      const response = await fetch(`${ROOT_PATH}/api/personal-status`);
+      const data = await response.json();
 
       if (data.hh.ok) {
         badgeHh.className = "status-badge ok";
@@ -247,15 +282,9 @@
         msgHh.innerText = data.hh.message;
       }
     } catch (err) {
-      badgeAi.className = "status-badge error";
-      badgeAi.innerText = "ERROR";
-      msgAi.innerText = "Failed to fetch status updates.";
-      badgeTg.className = "status-badge error";
-      badgeTg.innerText = "ERROR";
-      msgTg.innerText = "Failed to fetch status updates.";
       badgeHh.className = "status-badge error";
       badgeHh.innerText = "ERROR";
-      msgHh.innerText = "Failed to fetch status updates.";
+      msgHh.innerText = "Failed to fetch personal status.";
     }
   }
 
@@ -438,6 +467,7 @@
   // Poll existing running jobs on page load
   window.addEventListener('DOMContentLoaded', () => {
     checkStatus();
+    checkPersonalStatus();
 
     document.querySelectorAll('[data-status-for]').forEach(badge => {
       const status = badge.innerText.trim();
