@@ -165,7 +165,9 @@ async def personal_page(request: Request) -> HTMLResponse:
     if user is None:
         raise HTTPException(404, "No approved me user.")
     return templates.TemplateResponse(
-        request=request, name="personal.html", context={"me_user": user}
+        request=request,
+        name="personal.html",
+        context={"me_user": user, "active_tab": "personal"},
     )
 
 

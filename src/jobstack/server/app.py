@@ -235,10 +235,12 @@ def _job_row(
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index_page(request: Request) -> HTMLResponse:
+async def index_page(request: Request, tab: str = "dashboard") -> HTMLResponse:
     """Render index dashboard with shared and personal scheduler tables."""
     settings = await get_settings()
     me_user = await get_optional_me_user()
+
+    active_tab = "settings" if tab == "settings" else "dashboard"
 
     c_run_at = settings.get("collection_run_at", "09:00")
     c_repeat = settings.get("collection_repeat_hours")
@@ -327,6 +329,7 @@ async def index_page(request: Request) -> HTMLResponse:
             "shared_jobs": shared_jobs,
             "me_jobs": me_jobs,
             "me_user": me_user,
+            "active_tab": active_tab,
         },
     )
 
@@ -362,7 +365,7 @@ async def save_settings(
         )
         await db.commit()
     return RedirectResponse(
-        url=f"{request.scope.get('root_path', '')}/", status_code=303
+        url=f"{request.scope.get('root_path', '')}/?tab=settings", status_code=303
     )
 
 

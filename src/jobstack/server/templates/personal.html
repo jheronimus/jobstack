@@ -18,10 +18,13 @@
   </header>
 
   <nav class="tabs" aria-label="Primary">
-    <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Dashboard</a>
-    <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
-    <button class="tab-btn active" aria-current="true">Personal</button>
-    <a href="{{ request.scope.get('root_path', '') }}/admin/headhunter" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Headhunter</a>
+    <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn{% if active_tab == 'dashboard' %} active{% endif %}" {% if active_tab == 'dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+    <a href="{{ request.scope.get('root_path', '') }}/?tab=settings" class="tab-btn{% if active_tab == 'settings' %} active{% endif %}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>AI Settings</a>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn{% if active_tab == 'users' %} active{% endif %}" {% if active_tab == 'users' %}aria-current="page"{% endif %}>Users</a>
+    {% if me_user %}
+    <a href="{{ request.scope.get('root_path', '') }}/admin/personal" class="tab-btn{% if active_tab == 'personal' %} active{% endif %}" {% if active_tab == 'personal' %}aria-current="page"{% endif %}>Personal</a>
+    {% endif %}
+    <a href="{{ request.scope.get('root_path', '') }}/admin/headhunter" class="tab-btn{% if active_tab == 'headhunter' %} active{% endif %}" {% if active_tab == 'headhunter' %}aria-current="page"{% endif %}>Headhunter</a>
   </nav>
 
   <main class="tab-content active">

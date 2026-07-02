@@ -36,7 +36,7 @@ body {
 }
 
 .container {
-  max-width: 800px;
+  max-width: 1000px;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -88,6 +88,10 @@ header .version {
   border-radius: 0.5rem 0.5rem 0 0;
   transition: all var(--transition-speed) ease;
   position: relative;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .tab-btn:hover {
@@ -130,6 +134,61 @@ header .version {
   }
 }
 
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  background-color: var(--panel-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1.25rem;
+  margin-bottom: 2rem;
+  box-shadow: var(--shadow-md);
+}
+
+.status-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.status-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.status-detail {
+  font-size: 0.8rem;
+  color: var(--danger-color);
+  margin-left: 0.25rem;
+}
+
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.btn-sm {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+  border-radius: 0.25rem;
+}
+
+@media (max-width: 600px) {
+  .status-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .status-bar .btn {
+    margin-left: 0 !important;
+    text-align: center;
+    width: 100%;
+  }
+}
+
 .status-card {
   background-color: rgba(30, 41, 59, 0.4);
   border: 1px solid var(--border-color);
@@ -168,6 +227,7 @@ header .version {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  white-space: nowrap;
 }
 
 .status-badge.checking {
@@ -188,7 +248,6 @@ header .version {
 .status-message {
   font-size: 0.875rem;
   color: var(--text-secondary);
-  word-break: break-all;
 }
 
 /* Schedule Card */
@@ -239,6 +298,11 @@ header .version {
   padding: 0.75rem;
   text-align: left;
   border-bottom: 1px solid var(--border-color);
+}
+
+.run-log-table td:nth-child(2),
+.run-log-table td:nth-child(3) {
+  white-space: nowrap;
 }
 
 .run-log-table th {
@@ -335,6 +399,7 @@ header .version {
   font-size: 0.85rem;
   cursor: pointer;
   transition: all var(--transition-speed) ease;
+  white-space: nowrap;
 }
 
 .schedule-trigger:hover {

@@ -298,11 +298,10 @@ def test_dashboard_split_shared_and_me() -> None:
     # Without me: only shared scheduler, no Me jobs or HH status
     response = client.get("/")
     assert response.status_code == 200
-    assert "Shared Scheduler" in response.text
     assert "Telegram Collection" in response.text
     assert "Headhunter Collection" in response.text
     assert "Digest Pipeline" not in response.text
-    assert "Me" in response.text
+    assert "Personal jobs" in response.text
 
     # With me: shared stays one row, Me has HH auth + 4 jobs
     async def seed() -> None:

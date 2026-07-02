@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ request.scope.get('root_path', '') }}/static/style.css">
   {% macro render_job_table(jobs) %}
-  <div style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; overflow: hidden; box-shadow: var(--shadow-md);">
+  <div class="table-responsive" style="background-color: var(--panel-bg); border: 1px solid var(--border-color); border-radius: 0.5rem; box-shadow: var(--shadow-md);">
     <table class="run-log-table" style="margin-top: 0;">
       <thead>
         <tr>
@@ -76,63 +76,53 @@
   </header>
 
   <nav class="tabs" aria-label="Primary">
-    <button class="tab-btn active" onclick="switchTab(event, 'dashboard-tab')" aria-current="true">Dashboard</button>
-    <button class="tab-btn" onclick="switchTab(event, 'settings-tab')">AI Settings</button>
-    <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
+    <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn{% if active_tab == 'dashboard' %} active{% endif %}" {% if active_tab == 'dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+    <a href="{{ request.scope.get('root_path', '') }}/?tab=settings" class="tab-btn{% if active_tab == 'settings' %} active{% endif %}" {% if active_tab == 'settings' %}aria-current="page"{% endif %}>AI Settings</a>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn{% if active_tab == 'users' %} active{% endif %}" {% if active_tab == 'users' %}aria-current="page"{% endif %}>Users</a>
     {% if me_user %}
-    <a href="{{ request.scope.get('root_path', '') }}/admin/personal" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Personal</a>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/personal" class="tab-btn{% if active_tab == 'personal' %} active{% endif %}" {% if active_tab == 'personal' %}aria-current="page"{% endif %}>Personal</a>
     {% endif %}
-    <a href="{{ request.scope.get('root_path', '') }}/admin/headhunter" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Headhunter</a>
+    <a href="{{ request.scope.get('root_path', '') }}/admin/headhunter" class="tab-btn{% if active_tab == 'headhunter' %} active{% endif %}" {% if active_tab == 'headhunter' %}aria-current="page"{% endif %}>Headhunter</a>
   </nav>
 
 
   <!-- TAB: DASHBOARD -->
-  <div id="dashboard-tab" class="tab-content active">
+  <div id="dashboard-tab" class="tab-content{% if active_tab == 'dashboard' %} active{% endif %}">
 
-    <h2 class="section-title">Component Status</h2>
-    <div class="status-grid">
+    <div class="status-bar">
       <!-- AI Status Check -->
-      <div class="status-card" id="card-ai">
-        <div class="status-header">
-          <span class="status-title">AI Gateway</span>
-          <span class="status-badge checking" id="badge-ai">Checking...</span>
-        </div>
-        <div class="status-message" id="msg-ai">Connecting to OpenAI endpoint...</div>
+      <div class="status-item" id="card-ai">
+        <span class="status-label">AI Gateway:</span>
+        <span class="status-badge checking" id="badge-ai">Checking...</span>
+        <span class="status-detail" id="msg-ai" style="display: none;"></span>
       </div>
 
       <!-- Telegram Status Check -->
-      <div class="status-card" id="card-tg">
-        <div class="status-header">
-          <span class="status-title">Telegram Auth</span>
-          <span class="status-badge checking" id="badge-tg">Checking...</span>
-        </div>
-        <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
+      <div class="status-item" id="card-tg">
+        <span class="status-label">Telegram Auth:</span>
+        <span class="status-badge checking" id="badge-tg">Checking...</span>
+        <span class="status-detail" id="msg-tg" style="display: none;"></span>
       </div>
 
       <!-- Headhunter Status Check -->
-      <div class="status-card" id="card-hh">
-        <div class="status-header">
-          <span class="status-title">Headhunter Auth</span>
-          <span class="status-badge checking" id="badge-hh">Checking...</span>
-        </div>
-        <div class="status-message" id="msg-hh">Checking Headhunter session cookies...</div>
+      <div class="status-item" id="card-hh">
+        <span class="status-label">Headhunter Auth:</span>
+        <span class="status-badge checking" id="badge-hh">Checking...</span>
+        <span class="status-detail" id="msg-hh" style="display: none;"></span>
       </div>
+
+      <button class="btn btn-secondary btn-sm" onclick="checkStatus(); checkPersonalStatus();" style="margin-left: auto;">Refresh</button>
     </div>
 
-    <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
-      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
-    </div>
-
-    <h2 class="section-title">Shared Scheduler</h2>
     {{ render_job_table(shared_jobs) }}
 
     {% if me_user %}
-    <h2 class="section-title" style="margin-top: 2rem;">Me</h2>
+    <h2 class="section-title" style="margin-top: 2rem;">{% if me_user.telegram_name %}@{{ me_user.telegram_name }}{% else %}{{ me_user.full_name }}{% endif %} jobs</h2>
     {{ render_job_table(me_jobs) }}
     {% else %}
     <div class="status-card">
       <div class="status-header">
-        <span class="status-title">Me</span>
+        <span class="status-title">Personal jobs</span>
       </div>
       <div class="status-message">
         No approved user is selected. Go to <a href="{{ request.scope.get('root_path', '') }}/admin/users">Users</a> and designate an approved user as Me to enable Headhunter jobs and the digest pipeline.
@@ -141,7 +131,7 @@
     {% endif %}
   </div>
 
-  <div id="settings-tab" class="tab-content">
+  <div id="settings-tab" class="tab-content{% if active_tab == 'settings' %} active{% endif %}">
     <form action="{{ request.scope.get('root_path', '') }}/settings" method="post">
       <div class="form-group">
         <label for="openai_endpoint">OpenAI Base URL / Endpoint</label>
@@ -239,29 +229,33 @@
       if (data.ai.ok) {
         badgeAi.className = "status-badge ok";
         badgeAi.innerText = "ONLINE";
-        msgAi.innerText = "AI gateway is fully reachable and authorized.";
+        msgAi.style.display = "none";
       } else {
         badgeAi.className = "status-badge error";
         badgeAi.innerText = "ERROR";
         msgAi.innerText = data.ai.message;
+        msgAi.style.display = "inline";
       }
 
       if (data.telegram.ok) {
         badgeTg.className = "status-badge ok";
         badgeTg.innerText = "AUTHORIZED";
-        msgTg.innerText = "Telethon client is authenticated and ready.";
+        msgTg.style.display = "none";
       } else {
         badgeTg.className = "status-badge error";
         badgeTg.innerText = "OFFLINE";
         msgTg.innerText = data.telegram.message;
+        msgTg.style.display = "inline";
       }
     } catch (err) {
       badgeAi.className = "status-badge error";
       badgeAi.innerText = "ERROR";
       msgAi.innerText = "Failed to fetch status updates.";
+      msgAi.style.display = "inline";
       badgeTg.className = "status-badge error";
       badgeTg.innerText = "ERROR";
       msgTg.innerText = "Failed to fetch status updates.";
+      msgTg.style.display = "inline";
     }
   }
 
@@ -280,16 +274,18 @@
       if (data.hh.ok) {
         badgeHh.className = "status-badge ok";
         badgeHh.innerText = "AUTHORIZED";
-        msgHh.innerText = "Headhunter session is active.";
+        msgHh.style.display = "none";
       } else {
         badgeHh.className = "status-badge error";
         badgeHh.innerText = "OFFLINE";
         msgHh.innerText = data.hh.message;
+        msgHh.style.display = "inline";
       }
     } catch (err) {
       badgeHh.className = "status-badge error";
       badgeHh.innerText = "ERROR";
       msgHh.innerText = "Failed to fetch personal status.";
+      msgHh.style.display = "inline";
     }
   }
 

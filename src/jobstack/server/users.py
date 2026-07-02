@@ -43,7 +43,7 @@ async def list_users(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="users.html",
-        context={"users": users, "me_user": me_user},
+        context={"users": users, "me_user": me_user, "active_tab": "users"},
     )
 
 

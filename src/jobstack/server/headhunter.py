@@ -54,7 +54,11 @@ async def headhunter_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="headhunter.html",
-        context={"me_user": me_user, "hh_search_queries": queries},
+        context={
+            "me_user": me_user,
+            "hh_search_queries": queries,
+            "active_tab": "headhunter",
+        },
     )
 
 
