@@ -27,6 +27,9 @@
             <div class="status-message">{{ j.description }}</div>
           </td>
           <td>
+            {% if j.kind == 'collection' %}
+            <span style="color: var(--text-secondary); font-size: 0.9rem;">{{ j.next_run }}</span>
+            {% else %}
             <button
               type="button"
               class="schedule-trigger"
@@ -36,6 +39,7 @@
               data-repeat-hours="{{ j.repeat_hours }}"
               onclick="openSchedule(this)"
             >{{ j.next_run }}</button>
+            {% endif %}
           </td>
           <td>
             <span class="status-message" data-running-label="{{ j.kind }}" style="display: none; color: var(--accent-blue);">Running...</span>

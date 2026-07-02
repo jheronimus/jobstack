@@ -42,6 +42,10 @@ schedules, digests, and per-user pipeline state are keyed by `user_id`; queries
 and service entry points require that identity. Channels, global settings, and
 the collected ad pool are explicitly global.
 
+Telegram collection and normalization are explicitly global and not user-specific.
+Normalization must apply only generic, user-agnostic filters (e.g. removing
+non-jobs, promotional posts, spam) to produce a shared ad pool suitable for any user.
+
 Mutable per-user clients, sessions, or current-user state must not be global.
 The current deployment executes one user through `run_for_user(user_id)`.
 Onboarding, authorization hardening, quotas, concurrent fan-out, and load tests

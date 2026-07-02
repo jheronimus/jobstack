@@ -87,10 +87,6 @@ detail pages for JSON-LD parsing. The HH API is not used.
 Future features `hh_raise` (bump resume in search results) and `hh_refresh`
 (maintain fresh cookies) also use the same Playwright session.
 
-## Multi-user model
+## Multi-User model
 
-Jobstack is structurally multi-user but currently executes one enabled user.
-User-owned queries and services require `user_id`; global source data stays
-explicitly shared. The scheduler calls `run_for_user(user_id)` sequentially.
-Later it can call the same boundary for each due user with bounded concurrency.
-Onboarding, authorization hardening, quotas, and load testing are deferred.
+Jobstack is structurally multi-user but currently runs one user. User-owned config (HH sessions, queries) require `user_id`; Telegram channels, global settings, and the normalized ad pool are shared. Telegram collection and normalization are global and user-agnostic, using generic filters (removing promo, spam, non-jobs) to produce a shared ad pool for all users.

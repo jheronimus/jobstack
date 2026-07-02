@@ -1,21 +1,20 @@
 # Pipeline
 
-Three stages run in sequence. Global Telegram collection runs once per
-schedule. HH.ru collection and Stages 2–3 run through `run_for_user(user_id)`.
+Three stages run in sequence. Global Telegram collection runs hourly on its own scheduler, producing a shared, user-agnostic pool of normalized ads. HH.ru collection, classification, and digest delivery run per-user.
 
 ---
 
 ## Stage 1 — Collection and normalization
 
-**Input:** raw Telegram messages + HH.ru browser results since last checkpoint
+**Input:** raw Telegram messages (global, hourly) + HH.ru browser results (per user) since last checkpoint
 **Output:** `ads` table populated with structured, deduplicated job ads
 
-1. **Fetch Telegram globally** — Telethon collects each channel once.
+1. **Fetch Telegram globally (hourly)** — Telethon collects configured channels.
 2. **Fetch HH.ru per user** — Playwright searches with that user's browser
    session and search settings.
 3. **Dedup** — Telegram message IDs and HH vacancy IDs are checked against the
    shared `ads` table. Already-seen items are dropped.
-4. **Normalize** — Heuristic metadata extraction (work mode, salary, contacts).
+4. **Normalize** — For Telegram, the AI filter applies generic, user-agnostic rules to prune non-tech-role ads, promotions, spam, and non-jobs, then extracts heuristics (work mode, salary, contacts) to create a clean shared pool.
 5. **Persist** — Ads written to `ads` table; domain comes from the Telegram
    source folder or the HH.ru search settings.
 
@@ -70,15 +69,9 @@ Prompts are stored in `global_settings` and editable through the operator WebUI.
 
 ## Scheduler
 
-A `croniter` asyncio loop fires the pipeline on the configured cron schedule
-(stored in `global_settings`).
+FastAPI lifespan starts a dedicated Telegram collection scheduler. It reads settings, calculates the next UTC occurrence, sleeps (waking early on schedule-update event), and triggers a run. It runs at 5 minutes past every UTC hour.
 
-**Missed-run recovery:** on startup, if `pipeline_runs.last_run_at` shows the
-last due time was missed (process was down), Stage 1 runs immediately before
-the normal schedule resumes.
+User-specific jobs (HH collection, raise, refresh, and digest pipeline) run on their own configured schedules.
 
-The scheduler currently calls `run_for_user(user_id)` for one enabled user.
-Later it can enumerate due users without changing the per-user pipeline.
+**Overlap Guard:** Scheduled and manual Telegram collection share a process-local lock. If the lock is held, the incoming run is immediately skipped with a `skipped` status and logged.
 
-**Manual trigger:** WebUI sends an `asyncio.Event`; the scheduler runs the
-pipeline outside its normal schedule.
