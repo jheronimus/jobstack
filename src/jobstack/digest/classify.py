@@ -65,16 +65,28 @@ async def filter_and_classify_ads(
     if not passed:
         return []
 
-    input_jobs = [_normalize_job_for_prompt(j) for j in passed]
-    jobs_json = json.dumps(input_jobs, ensure_ascii=False)
-    user_content = f"Vacancies to classify:\n{jobs_json}"
-    try:
-        raw_resp = await execute_prompt(api_key, base_url, model, prompt, user_content)
-    except Exception as exc:
-        logger.error("AI classification execution failed: %s", exc)
-        raise
+    # Chunk passed ads into batches of 10 to avoid timeouts
+    batch_size = 10
+    results: list[dict[str, Any]] = []
 
-    return _parse_classification_response(raw_resp, [j["fingerprint"] for j in passed])
+    for i in range(0, len(passed), batch_size):
+        chunk = passed[i : i + batch_size]
+        input_jobs = [_normalize_job_for_prompt(j) for j in chunk]
+        jobs_json = json.dumps(input_jobs, ensure_ascii=False)
+        user_content = f"Vacancies to classify:\n{jobs_json}"
+        try:
+            raw_resp = await execute_prompt(
+                api_key, base_url, model, prompt, user_content
+            )
+            parsed_chunk = _parse_classification_response(
+                raw_resp, [j["fingerprint"] for j in chunk]
+            )
+            results.extend(parsed_chunk)
+        except Exception as exc:
+            logger.error("AI classification batch execution failed: %s", exc)
+            raise
+
+    return results
 
 
 def is_deterministically_rejected(title: str, body: str) -> bool:
