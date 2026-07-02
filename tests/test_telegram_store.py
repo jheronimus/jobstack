@@ -103,6 +103,7 @@ def test_save_normalized_ads(tmp_path: Any) -> None:
 
     posts = [
         {
+            "source_fingerprint": "raw-source-202",
             "channel_id": 2,
             "message_id": 202,
             "folder": "HR",
@@ -121,14 +122,21 @@ def test_save_normalized_ads(tmp_path: Any) -> None:
     row = cursor.fetchone()
     assert row is not None
     assert row["source"] == "telegram"
+    assert row["source_fingerprint"] == "raw-source-202"
     assert row["work_mode"] == "remote"
     assert "@hr_manager" in json.loads(row["contacts"])
     assert json.loads(row["salary"])["from_amount"] == 1500
     assert row["added_at"] == row["updated_at"]
 
-    # Re-run same ad to test conflict resolution (updates updated_at)
+    # Re-run the same source after AI normalization and refresh structured fields.
+    posts[0]["title"] = "Senior Product Manager"
+    posts[0]["employer"] = "Acme"
     save_normalized_ads(conn, posts)
     cursor.execute("SELECT COUNT(*) FROM ads;")
     assert cursor.fetchone()[0] == 1
+    cursor.execute("SELECT title, employer FROM ads;")
+    refreshed = cursor.fetchone()
+    assert refreshed["title"] == "Senior Product Manager"
+    assert refreshed["employer"] == "Acme"
 
     conn.close()

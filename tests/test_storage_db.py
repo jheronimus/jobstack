@@ -36,12 +36,22 @@ def test_run_migrations(tmp_path: Any) -> None:
     )
     assert cursor.fetchone() is not None
 
+    conn.execute(
+        "INSERT INTO ads (fingerprint, source, published_at, added_at, updated_at, "
+        "body, work_mode, contacts) VALUES "
+        "('legacy', 'telegram', '2026', '2026', '2026', 'body', 'remote', '[]')"
+    )
+    conn.commit()
+
     # Idempotence check (second run shouldn't raise)
     run_migrations(conn)
+    legacy = conn.execute(
+        "SELECT source_fingerprint FROM ads WHERE fingerprint='legacy'"
+    ).fetchone()
+    assert legacy[0] == "legacy"
 
     cursor.execute(
-        "SELECT name FROM sqlite_master "
-        "WHERE type='table' AND name='ai_attempts';"
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='ai_attempts';"
     )
     assert cursor.fetchone() is not None
 

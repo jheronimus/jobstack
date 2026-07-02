@@ -12,6 +12,7 @@ import re
 import sqlite3
 from typing import Any
 
+from jobstack.agent.batch import ContextBudget, run_json_batches
 from jobstack.agent.prompt import execute_prompt
 
 logger = logging.getLogger(__name__)
@@ -35,11 +36,16 @@ _VACANCY_SIGNAL_RE = re.compile(
 
 
 async def filter_and_classify_ads(
-    conn: sqlite3.Connection,
+    ads: list[dict[str, Any]],
     api_key: str,
     base_url: str,
     model: str,
     prompt: str,
+    *,
+    run_id: int,
+    attempt_conn: sqlite3.Connection,
+    custom_prompt: str = "",
+    budget: ContextBudget | None = None,
 ) -> list[dict[str, Any]]:
     """
     Load ads from DB, filter out garbage deterministically, and run AI classification.
@@ -54,7 +60,6 @@ async def filter_and_classify_ads(
     Returns:
         List of classification result dictionaries.
     """
-    ads = _load_ads_from_db(conn)
     if not ads:
         return []
     passed = [
@@ -65,33 +70,38 @@ async def filter_and_classify_ads(
     if not passed:
         return []
 
-    # Chunk passed ads into batches of 5 to avoid timeouts
-    batch_size = 5
-    results: list[dict[str, Any]] = []
+    def serialize(batch: list[dict[str, Any]]) -> str:
+        jobs = [_normalize_job_for_prompt(job) for job in batch]
+        return "Вакансии для классификации:\n" + json.dumps(jobs, ensure_ascii=False)
 
-    for i in range(0, len(passed), batch_size):
-        chunk = passed[i : i + batch_size]
-        input_jobs = [_normalize_job_for_prompt(j) for j in chunk]
-        jobs_json = json.dumps(input_jobs, ensure_ascii=False)
-        user_content = f"Vacancies to classify:\n{jobs_json}"
-        try:
-            raw_resp = await execute_prompt(
-                api_key,
-                base_url,
-                model,
-                prompt,
-                user_content,
-                timeout=180.0,
-            )
-            parsed_chunk = _parse_classification_response(
-                raw_resp, [j["fingerprint"] for j in chunk]
-            )
-            results.extend(parsed_chunk)
-        except Exception as exc:
-            logger.error("AI classification batch execution failed: %s", exc)
-            raise
+    async def execute(content: str, max_tokens: int) -> str:
+        system_prompt = f"{prompt}\n\n{custom_prompt}".strip()
+        return await execute_prompt(
+            api_key,
+            base_url,
+            model,
+            system_prompt,
+            content,
+            timeout=180.0,
+            max_tokens=max_tokens,
+        )
 
-    return results
+    return await run_json_batches(
+        passed,
+        system_prompt=prompt,
+        custom_prompt=custom_prompt,
+        serialize=serialize,
+        reserve_output=lambda count: max(512, count * 220),
+        execute=execute,
+        parse=lambda raw, batch: _parse_classification_response(
+            raw, [str(job["fingerprint"]) for job in batch]
+        ),
+        fingerprint=lambda job: str(job["fingerprint"]),
+        budget=budget or ContextBudget(),
+        run_id=run_id,
+        stage="classify",
+        attempt_conn=attempt_conn,
+    )
 
 
 def is_deterministically_rejected(title: str, body: str) -> bool:
@@ -104,14 +114,6 @@ def is_deterministically_rejected(title: str, body: str) -> bool:
     if _NON_JOB_SIGNAL_RE.search(text) and not _VACANCY_SIGNAL_RE.search(text):
         return True
     return False
-
-
-def _load_ads_from_db(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Load all stored ads from the database."""
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM ads;")
-    rows = cursor.fetchall()
-    return [dict(row) for row in rows]
 
 
 def _normalize_job_for_prompt(job: dict[str, Any]) -> dict[str, Any]:
@@ -145,40 +147,42 @@ def _parse_classification_response(
     if not isinstance(items, list):
         raise ValueError("Model response must contain an 'items' list.")
 
-    return _align_and_fill_items(items, expected_fps)
+    return _validate_items(items, expected_fps)
 
 
-def _align_and_fill_items(
-    items: list[Any], expected_fps: list[str]
-) -> list[dict[str, Any]]:
-    """Map model results back to expected fingerprints, filling defaults for missing."""
+def _validate_items(items: list[Any], expected_fps: list[str]) -> list[dict[str, Any]]:
+    """Require one structurally valid classification per expected fingerprint."""
     expected = set(expected_fps)
-    results = []
-    seen = set()
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for item in items:
         if not isinstance(item, dict):
-            continue
+            raise ValueError("Each classification item must be an object.")
         fp = item.get("fingerprint")
-        if fp in expected and fp not in seen:
-            seen.add(fp)
-            results.append(item)
-
-    missing = expected - seen
-    if missing:
-        logger.warning("Model classification omitted fingerprints: %s", missing)
-        for fp in missing:
-            results.append(
-                {
-                    "fingerprint": fp,
-                    "fit": "reject",
-                    "track": "other",
-                    "score": 0,
-                    "reasons": ["omitted by model"],
-                    "risks": ["omitted by model"],
-                    "industry": "other",
-                }
-            )
+        if not isinstance(fp, str) or fp not in expected or fp in seen:
+            raise ValueError("Classification fingerprints do not match the request.")
+        _validate_classification_item(item)
+        seen.add(fp)
+        results.append(item)
+    if seen != expected:
+        raise ValueError("Model omitted one or more classification fingerprints.")
     return results
+
+
+def _validate_classification_item(item: dict[str, Any]) -> None:
+    fit = item.get("fit")
+    if fit not in {"strong", "moderate", "weak", "reject"}:
+        raise ValueError("Classification fit is invalid.")
+    score = item.get("score")
+    if not isinstance(score, int) or isinstance(score, bool) or not 0 <= score <= 100:
+        raise ValueError("Classification score must be an integer from 0 to 100.")
+    reasons = item.get("reasons")
+    if fit != "reject" and (
+        not isinstance(reasons, list)
+        or not reasons
+        or not all(isinstance(reason, str) and reason.strip() for reason in reasons)
+    ):
+        raise ValueError("Accepted classifications require factual reasons.")
 
 
 def _strip_json_code_fence(text: str) -> str:

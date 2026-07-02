@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -278,19 +279,10 @@ async def test_bot_setup_handlers() -> None:
 
 @pytest.mark.anyio
 async def test_digest_delivery_compilation() -> None:
-    """Test digest compilation formatting and splitting logic."""
+    """Deliver exactly one validated digest and return its persisted text."""
     from aiogram import Bot
 
     from jobstack.bot.delivery import send_digest
-    from jobstack.digest.create import _assemble_sections as _assemble_digest_messages
-
-    s1 = ["Entry A"]
-    s2: list[str] = []
-    s3 = ["Entry C"]
-
-    msgs = _assemble_digest_messages(s1, s2, s3)
-    assert len(msgs) == 1
-    assert "🔥 Рекомендую" in msgs[0]
 
     # Test delivery trigger
     mock_bot = AsyncMock(spec=Bot)
@@ -298,6 +290,7 @@ async def test_digest_delivery_compilation() -> None:
         {
             "fingerprint": "fp1",
             "title": "Job A",
+            "employer": "Acme",
             "url": "http://link",
             "body": "text",
             "work_mode": "remote",
@@ -305,15 +298,34 @@ async def test_digest_delivery_compilation() -> None:
     ]
     classifications = [{"fingerprint": "fp1", "fit": "strong", "reasons": ["great"]}]
 
-    await send_digest(mock_bot, 123, ads, classifications)
+    digest = await send_digest(mock_bot, 123, ads, classifications)
     mock_bot.send_message.assert_called_once()
+    assert "Job A" in digest
+    assert mock_bot.send_message.call_args.kwargs["text"] == digest
 
 
 @pytest.mark.anyio
-async def test_background_runners() -> None:
+async def test_digest_delivery_does_not_fallback_after_validation_error() -> None:
+    """Invalid output fails visibly rather than dumping source ads."""
+    from jobstack.bot.delivery import send_digest
+    from jobstack.digest.validate import DigestValidationError
+
+    mock_bot = AsyncMock()
+    with patch(
+        "jobstack.bot.delivery.assemble_digest",
+        return_value=("<strong>bad</strong>", []),
+    ):
+        with pytest.raises(DigestValidationError):
+            await send_digest(mock_bot, 123, [], [])
+    mock_bot.send_message.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     """Test the modified background runner functions executing for 'me' user."""
     from jobstack.server.app import (
         app,
+        run_collection_in_background,
         run_hh_collection_in_background,
         run_hh_raise_in_background,
         run_hh_refresh_in_background,
@@ -321,8 +333,14 @@ async def test_background_runners() -> None:
     )
     from jobstack.settings import DB_PATH
 
+    caplog.set_level(logging.INFO)
+
     # Seed 'me' user and cookies
     async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO collection_runs (id, started_at, status) "
+            "VALUES (1, '2026', 'running');"
+        )
         await db.execute(
             "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
             "VALUES (888, 'me_user', 'Me User', 'approved', 1);"
@@ -360,32 +378,133 @@ async def test_background_runners() -> None:
 
     app.state.bot = AsyncMock()
 
-    # 1. Pipeline run (classification fails -> fallback)
+    # 1. Real collection uses the bounded fetch and AI normalization path.
+    raw_post = {
+        "channel_id": 1,
+        "message_id": 1,
+        "folder": "HR",
+        "published_at": "2026-07-02T12:00:00Z",
+        "text": "Ищем Product Manager в Acme",
+        "url": "https://t.me/jobs/1",
+    }
+    normalized = {
+        "fingerprint": "normalized-fp",
+        "source_fingerprint": "raw-fp",
+        "source": "telegram",
+        "title": "Product Manager",
+        "employer": "Acme",
+        "body": raw_post["text"],
+        "published_at": raw_post["published_at"],
+        "work_mode": "remote",
+        "url": raw_post["url"],
+    }
+    with (
+        patch("jobstack.telegram.fetch.fetch_jobs", return_value=[raw_post]) as fetch,
+        patch(
+            "jobstack.telegram.filter.filter_raw_telegram_posts",
+            return_value=[normalized],
+        ) as normalize,
+    ):
+        await run_collection_in_background(1)
+    assert fetch.call_args.kwargs["limit_channels"] == 20
+    normalize.assert_awaited_once()
+    assert normalize.call_args.kwargs["budget"].context_tokens == 512_000
+    assert normalize.call_args.kwargs["budget"].safety_ratio == 0.85
+    assert "Telegram collection summary" in caplog.text
+
+    # 2. Pipeline failure is visible and sends no fallback digest.
     with patch(
         "jobstack.digest.classify.filter_and_classify_ads",
         side_effect=Exception("LLM error"),
     ):
         await run_pipeline_in_background(1)
 
-    # Verify run succeeded with fallbacks
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-            "SELECT status, ads_processed FROM pipeline_runs WHERE id = 1;"
+            "SELECT status, error_message FROM pipeline_runs WHERE id = 1;"
         ) as cursor:
             row = await cursor.fetchone()
             assert row is not None
-            assert row["status"] == "success"
-            assert row["ads_processed"] == 1
+            assert row["status"] == "failed"
+            assert "LLM error" in row["error_message"]
+    app.state.bot.send_message.assert_not_called()
 
-    # 2. HH collection run
+    # 3. HH collection run
     with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]):
         await run_hh_collection_in_background(1)
 
-    # 3. HH raise run
+    # 4. HH raise run
     with patch("jobstack.headhunter.raise.raise_resumes", return_value=1):
         await run_hh_raise_in_background(1)
 
-    # 4. HH refresh run
+    # 5. HH refresh run
     with patch("jobstack.headhunter.refresh.run_activity", return_value=3):
         await run_hh_refresh_in_background(1)
+
+
+@pytest.mark.anyio
+async def test_pipeline_uses_current_window_and_persists_one_digest(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Successful compilation excludes ads already covered by a prior run."""
+    from jobstack.server.app import app, run_pipeline_in_background
+    from jobstack.settings import DB_PATH
+
+    caplog.set_level(logging.INFO)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, status, is_me) VALUES (888, 'approved', 1)"
+        )
+        await db.execute(
+            "INSERT INTO pipeline_runs "
+            "(id, user_id, started_at, completed_at, status) "
+            "VALUES (1, 888, '2026-07-02T09:00:00Z', "
+            "'2026-07-02T09:01:00Z', 'success')"
+        )
+        await db.execute(
+            "INSERT INTO pipeline_runs (id, user_id, started_at, status) "
+            "VALUES (2, 888, '2026-07-02T10:00:00Z', 'running')"
+        )
+        for fp, added_at in (
+            ("old", "2026-07-02T08:00:00Z"),
+            ("new", "2026-07-02T09:30:00Z"),
+        ):
+            await db.execute(
+                "INSERT INTO ads (fingerprint, source, title, published_at, "
+                "added_at, updated_at, body, employer, work_mode, contacts, url) "
+                "VALUES (?, 'telegram', 'Product Manager', ?, ?, ?, 'Body', "
+                "'Acme', 'remote', '[]', 'https://t.me/jobs/1')",
+                (fp, added_at, added_at, added_at),
+            )
+        await db.commit()
+
+    classifications = [
+        {
+            "fingerprint": "new",
+            "fit": "strong",
+            "score": 95,
+            "reasons": ["Подходит"],
+        }
+    ]
+    app.state.bot = AsyncMock()
+    with patch(
+        "jobstack.digest.classify.filter_and_classify_ads",
+        return_value=classifications,
+    ) as classify:
+        await run_pipeline_in_background(2)
+
+    classified_ads = classify.call_args.args[0]
+    assert [ad["fingerprint"] for ad in classified_ads] == ["new"]
+    assert classify.call_args.kwargs["budget"].context_tokens == 512_000
+    app.state.bot.send_message.assert_awaited_once()
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (await db.execute("SELECT digest_text FROM digests")).fetchone()
+        assert row is not None
+        assert "Product Manager" in row[0]
+        status = await (
+            await db.execute("SELECT status FROM pipeline_runs WHERE id=2")
+        ).fetchone()
+        assert status is not None and status[0] == "success"
+    assert "Digest pipeline summary" in caplog.text

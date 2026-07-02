@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from jobstack.agent.batch import ContextBudget, make_batches, run_json_batches
+from jobstack.agent.batch import (
+    ContextBudget,
+    estimate_request_tokens,
+    estimate_tokens,
+    make_batches,
+    run_json_batches,
+)
 from jobstack.storage.db import get_connection, run_migrations
 
 
@@ -31,11 +37,17 @@ def test_budget_counts_prompts_and_reserved_output() -> None:
         )
 
 
+def test_request_estimate_includes_chat_envelope() -> None:
+    estimated = estimate_request_tokens("system", "custom", "content")
+
+    assert estimated > sum(
+        estimate_tokens(value) for value in ("system", "custom", "content")
+    )
+
+
 def test_make_batches_uses_largest_ordered_batch() -> None:
-    records = [
-        {"fingerprint": str(i), "text": "данные" * 8} for i in range(3)
-    ]
-    budget = ContextBudget(context_tokens=250, safety_ratio=1.0)
+    records = [{"fingerprint": str(i), "text": "данные" * 8} for i in range(3)]
+    budget = ContextBudget(context_tokens=300, safety_ratio=1.0)
 
     batches = make_batches(
         records,
@@ -131,8 +143,7 @@ def test_run_json_batches_subdivides_failed_batch(tmp_path: Any) -> None:
     assert [item["fingerprint"] for item in result] == ["a", "b"]
     assert calls == [["a", "b"], ["a", "b"], ["a"], ["b"]]
     actions = [
-        row[0]
-        for row in conn.execute("SELECT action FROM ai_attempts ORDER BY id")
+        row[0] for row in conn.execute("SELECT action FROM ai_attempts ORDER BY id")
     ]
     assert actions == ["repeat", "subdivide", "complete", "complete"]
     conn.close()

@@ -71,14 +71,28 @@ def save_normalized_ads(
     now = datetime.now(timezone.utc).isoformat()
     query = """
     INSERT INTO ads (
-        fingerprint, source, title, published_at, added_at, updated_at,
+        fingerprint, source_fingerprint, source, title,
+        published_at, added_at, updated_at,
         body, channel, employer, location, work_mode, salary, contacts, url
     ) VALUES (
-        :fingerprint, :source, :title, :published_at, :added_at, :updated_at,
+        :fingerprint, :source_fingerprint, :source, :title,
+        :published_at, :added_at, :updated_at,
         :body, :channel, :employer, :location, :work_mode, :salary, :contacts, :url
     )
     ON CONFLICT(fingerprint) DO UPDATE SET
-        updated_at = excluded.updated_at
+        source_fingerprint = excluded.source_fingerprint,
+        source = excluded.source,
+        title = excluded.title,
+        published_at = excluded.published_at,
+        updated_at = excluded.updated_at,
+        body = excluded.body,
+        channel = excluded.channel,
+        employer = excluded.employer,
+        location = excluded.location,
+        work_mode = excluded.work_mode,
+        salary = excluded.salary,
+        contacts = excluded.contacts,
+        url = excluded.url
     """
     rows = [_build_ad_row(p, now) for p in posts]
     with conn:
@@ -105,8 +119,10 @@ def _build_ad_row(post: dict[str, Any], now: str) -> dict[str, Any]:
     )
     work_mode = post.get("work_mode") or post.get("mode") or detect_work_mode(text)
 
+    fingerprint = post.get("fingerprint") or _compute_fingerprint(text)
     return {
-        "fingerprint": post.get("fingerprint") or _compute_fingerprint(text),
+        "fingerprint": fingerprint,
+        "source_fingerprint": post.get("source_fingerprint") or fingerprint,
         "source": post.get("source") or "telegram",
         "title": post.get("title"),
         "published_at": post.get("published_at") or now,

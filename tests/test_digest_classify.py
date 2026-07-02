@@ -52,8 +52,12 @@ def test_execute_prompt_api_call() -> None:
                 model="minimax-m3",
                 system_prompt="system context",
                 user_content="user message",
+                max_tokens=321,
             )
         assert result == "completions raw text response"
+        request = mock_urlopen.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        assert payload["max_tokens"] == 321
 
     asyncio.run(run())
 
@@ -101,18 +105,24 @@ def test_filter_and_classify_ads(tmp_path: Any) -> None:
     )
 
     async def run() -> None:
+        ads = [dict(row) for row in conn.execute("SELECT * FROM ads;").fetchall()]
         with patch("jobstack.digest.classify.execute_prompt") as mock_execute:
             mock_execute.return_value = mock_raw_completions
             results = await filter_and_classify_ads(
-                conn,
+                ads,
                 api_key="test-key",
                 base_url="https://api.opencode.ai/v1",
                 model="minimax-m3",
                 prompt="system prompt",
+                custom_prompt="предпочтения пользователя",
+                run_id=10,
+                attempt_conn=conn,
             )
         assert len(results) == 1
         assert results[0]["fit"] == "strong"
         assert results[0]["score"] == 95
+        assert mock_execute.call_count == 1
+        assert "предпочтения пользователя" in mock_execute.call_args.args[3]
 
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM ads;")
@@ -120,6 +130,61 @@ def test_filter_and_classify_ads(tmp_path: Any) -> None:
         assert len(rows) == 2
         assert "fit" not in rows[0].keys()
         assert "score" not in rows[0].keys()
+
+    try:
+        asyncio.run(run())
+    finally:
+        conn.close()
+
+
+def test_classification_retries_omitted_fingerprint(tmp_path: Any) -> None:
+    """An incomplete model response is retried instead of becoming a fake reject."""
+    conn = get_connection(tmp_path / "attempts.db")
+    run_migrations(conn)
+    ads = [
+        {
+            "fingerprint": "fp1",
+            "source": "telegram",
+            "title": "Product Manager",
+            "body": "Ищем Product Manager для медиапродукта",
+            "work_mode": "remote",
+        }
+    ]
+    complete = json.dumps(
+        {
+            "items": [
+                {
+                    "fingerprint": "fp1",
+                    "fit": "strong",
+                    "track": "product",
+                    "score": 93,
+                    "reasons": ["Медиапродукт соответствует профилю"],
+                    "risks": [],
+                }
+            ]
+        }
+    )
+
+    async def run() -> None:
+        with patch(
+            "jobstack.digest.classify.execute_prompt",
+            side_effect=['{"items": []}', complete],
+        ) as mock_execute:
+            results = await filter_and_classify_ads(
+                ads,
+                "key",
+                "https://example.test/v1",
+                "minimax-m3",
+                "prompt",
+                run_id=11,
+                attempt_conn=conn,
+            )
+        assert results[0]["fingerprint"] == "fp1"
+        assert mock_execute.call_count == 2
+        actions = [
+            row[0] for row in conn.execute("SELECT action FROM ai_attempts ORDER BY id")
+        ]
+        assert actions == ["repeat", "complete"]
 
     try:
         asyncio.run(run())

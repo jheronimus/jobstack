@@ -23,6 +23,7 @@ async def execute_prompt(
     system_prompt: str,
     user_content: str,
     timeout: float = 60.0,
+    max_tokens: int | None = None,
 ) -> str:
     """
     Send prompt messages to the API gateway and retrieve the completions response.
@@ -47,6 +48,8 @@ async def execute_prompt(
         ],
         "temperature": 0.0,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
     try:
         resp_text = await asyncio.to_thread(
             _post_request, url, payload, api_key, timeout

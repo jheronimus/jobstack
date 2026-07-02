@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -19,13 +21,24 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from jobstack.agent.attempts import AttemptEvent, record_attempt
+from jobstack.agent.batch import ContextBudget
 from jobstack.server.status import (
     check_ai_accessible,
     check_hh_authenticated,
     check_telegram_authenticated,
 )
 from jobstack.server.users import router as users_router
-from jobstack.settings import DB_PATH, TELEGRAM_BOT_TOKEN
+from jobstack.settings import (
+    DB_PATH,
+    LLM_CONTEXT_SAFETY_RATIO,
+    LLM_CONTEXT_TOKENS,
+    TELEGRAM_API_HASH,
+    TELEGRAM_API_ID,
+    TELEGRAM_BOT_TOKEN,
+    TELEGRAM_SESSION_PATH,
+    TELEGRAM_TEST_CHANNEL_LIMIT,
+)
 from jobstack.storage.db import get_connection, run_migrations
 
 HH_COOKIES_PATH = Path(__file__).parents[3] / "preseed" / "hh_cookies.json"
@@ -335,17 +348,54 @@ async def api_status() -> dict[str, Any]:
 
 
 async def run_collection_in_background(run_id: int) -> None:
-    """Simulate collection job in background."""
+    """Collect, AI-filter, normalize, and persist Telegram vacancies."""
     try:
-        await asyncio.sleep(3.0)
+        from jobstack.telegram.fetch import fetch_jobs
+        from jobstack.telegram.filter import filter_raw_telegram_posts
+        from jobstack.telegram.store import save_normalized_ads, save_raw_posts
+
+        settings = await get_settings()
+        posts = await fetch_jobs(
+            session_path=TELEGRAM_SESSION_PATH,
+            api_id=TELEGRAM_API_ID,
+            api_hash=TELEGRAM_API_HASH,
+            folder_name="HR",
+            limit_per_channel=5,
+            limit_channels=TELEGRAM_TEST_CHANNEL_LIMIT,
+        )
+        conn = get_connection(DB_PATH)
+        try:
+            save_raw_posts(conn, posts)
+            normalized = await filter_raw_telegram_posts(
+                posts,
+                settings["openai_api_key"],
+                settings["openai_endpoint"],
+                settings["openai_model"],
+                settings["filter_prompt"],
+                run_id=run_id,
+                attempt_conn=conn,
+                budget=_context_budget(),
+            )
+            save_normalized_ads(conn, normalized)
+            source_count = len({item.get("source_fingerprint") for item in normalized})
+            logger.info(
+                "Telegram collection summary run_id=%s fetched=%s "
+                "normalized=%s rejected=%s",
+                run_id,
+                len(posts),
+                len(normalized),
+                max(0, len(posts) - source_count),
+            )
+        finally:
+            conn.close()
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
                 """
                 UPDATE collection_runs SET
-                    completed_at = ?, status = 'success', posts_collected = 12
+                    completed_at = ?, status = 'success', posts_collected = ?
                 WHERE id = ?;
                 """,
-                (datetime.now(timezone.utc).isoformat(), run_id),
+                (datetime.now(timezone.utc).isoformat(), len(posts), run_id),
             )
             await db.commit()
     except Exception as exc:  # noqa: BLE001
@@ -365,45 +415,66 @@ async def run_pipeline_in_background(run_id: int) -> None:
     """Run digest classification pipeline and deliver via bot."""
     try:
         telegram_id, custom_prompt = await _get_me_user()
-        async with aiosqlite.connect(DB_PATH) as db:
-            db.row_factory = aiosqlite.Row
-            async with db.execute(
-                "SELECT * FROM global_settings WHERE id = 1;"
-            ) as cursor:
-                gs = await cursor.fetchone()
-            async with db.execute("SELECT * FROM ads;") as cursor:
-                ads_rows = await cursor.fetchall()
-                ads = [dict(r) for r in ads_rows]
-
-        if not gs:
+        settings = await get_settings()
+        if not settings:
             raise ValueError("Global settings not found.")
-
-        system_prompt = f"{gs['classify_prompt']}\n\n{custom_prompt}".strip()
         from jobstack.digest.classify import filter_and_classify_ads
 
         conn = get_connection(DB_PATH)
         try:
+            ads = _load_pending_ads(conn, run_id)
             classifications = await filter_and_classify_ads(
-                conn,
-                gs["openai_api_key"],
-                gs["openai_endpoint"],
-                gs["openai_model"],
-                system_prompt,
+                ads,
+                settings["openai_api_key"],
+                settings["openai_endpoint"],
+                settings["openai_model"],
+                settings["classify_prompt"],
+                custom_prompt=custom_prompt,
+                run_id=run_id,
+                attempt_conn=conn,
+                budget=_context_budget(),
             )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Classification failed, falling back to all ads: %s", exc)
-            classifications = [
-                {"fingerprint": ad["fingerprint"], "fit": "fallback"} for ad in ads
-            ]
+            if ads and not classifications:
+                raise RuntimeError("AI returned no classifications for pending ads.")
+            ads = await _repair_digest_ads(ads, classifications, settings, run_id, conn)
+            repair_counts = {
+                str(row[0]): int(row[1])
+                for row in conn.execute(
+                    "SELECT action, COUNT(*) FROM ai_attempts "
+                    "WHERE run_id = ? AND stage = 'repair_validation' "
+                    "GROUP BY action",
+                    (run_id,),
+                )
+            }
         finally:
             conn.close()
 
         from jobstack.bot.delivery import send_digest
 
         bot = app.state.bot
-        await send_digest(bot, telegram_id, ads, classifications)
+        digest_text = await send_digest(bot, telegram_id, ads, classifications)
+        section_counts = {
+            fit: sum(1 for item in classifications if item.get("fit") == fit)
+            for fit in ("strong", "moderate", "weak", "reject")
+        }
+        logger.info(
+            "Digest pipeline summary run_id=%s pending=%s classified=%s "
+            "sections=%s repaired=%s omitted_invalid=%s chars=%s",
+            run_id,
+            len(ads),
+            len(classifications),
+            section_counts,
+            repair_counts.get("repair", 0),
+            repair_counts.get("omit", 0),
+            len(digest_text),
+        )
 
         async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO digests (telegram_id, created_at, digest_text) "
+                "VALUES (?, ?, ?)",
+                (telegram_id, datetime.now(timezone.utc).isoformat(), digest_text),
+            )
             await db.execute(
                 "UPDATE pipeline_runs SET completed_at = ?, status = 'success', "
                 "ads_processed = ? WHERE id = ?;",
@@ -419,6 +490,132 @@ async def run_pipeline_in_background(run_id: int) -> None:
                 (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
             )
             await db.commit()
+
+
+def _load_pending_ads(conn: sqlite3.Connection, run_id: int) -> list[dict[str, Any]]:
+    """Load ads added after the prior successful digest and before this run."""
+    rows = conn.execute(
+        """
+        SELECT * FROM ads
+        WHERE added_at > COALESCE((
+            SELECT MAX(completed_at) FROM pipeline_runs
+            WHERE status = 'success' AND id < ?
+        ), '')
+        AND added_at <= (
+            SELECT started_at FROM pipeline_runs WHERE id = ?
+        )
+        ORDER BY added_at, fingerprint
+        """,
+        (run_id, run_id),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+async def _repair_digest_ads(
+    ads: list[dict[str, Any]],
+    classifications: list[dict[str, Any]],
+    settings: dict[str, Any],
+    run_id: int,
+    conn: sqlite3.Connection,
+) -> list[dict[str, Any]]:
+    """Repair accepted malformed Telegram ads once and omit terminal failures."""
+    from jobstack.digest.validate import repair_ad, validate_ad
+    from jobstack.telegram.filter import filter_raw_telegram_posts
+
+    accepted = {
+        str(item["fingerprint"])
+        for item in classifications
+        if item.get("fit") in {"strong", "moderate", "weak"}
+    }
+    result: list[dict[str, Any]] = []
+    for ad in ads:
+        fingerprint = str(ad["fingerprint"])
+        errors = validate_ad(ad)
+        if fingerprint not in accepted or not errors:
+            result.append(ad)
+            continue
+        raw = _load_raw_post(conn, ad)
+        if raw is None:
+            _record_repair_result(conn, run_id, fingerprint, errors, False)
+            continue
+
+        source_fp = str(ad.get("source_fingerprint") or "")
+
+        async def normalize(
+            raw_post: dict[str, object], _source_fp: str = source_fp
+        ) -> list[dict[str, Any]]:
+            payload = {**raw_post, "fingerprint": _source_fp}
+            return await filter_raw_telegram_posts(
+                [payload],
+                settings["openai_api_key"],
+                settings["openai_endpoint"],
+                settings["openai_model"],
+                settings["filter_prompt"],
+                run_id=run_id,
+                attempt_conn=conn,
+                budget=_context_budget(),
+                stage="repair",
+            )
+
+        repaired, fields = await repair_ad(ad, raw, normalize)
+        _record_repair_result(
+            conn,
+            run_id,
+            fingerprint,
+            fields or errors,
+            repaired is not None,
+        )
+        if repaired is not None:
+            result.append(repaired)
+    return result
+
+
+def _load_raw_post(
+    conn: sqlite3.Connection, ad: dict[str, Any]
+) -> dict[str, object] | None:
+    source_fp = ad.get("source_fingerprint")
+    if ad.get("source") != "telegram" or not source_fp:
+        return None
+    row = conn.execute(
+        "SELECT payload_json FROM raw_telegram_posts WHERE fingerprint = ? "
+        "ORDER BY fetched_at DESC LIMIT 1",
+        (source_fp,),
+    ).fetchone()
+    if row is None:
+        return None
+    payload = json.loads(row[0])
+    return payload if isinstance(payload, dict) else None
+
+
+def _record_repair_result(
+    conn: sqlite3.Connection,
+    run_id: int,
+    fingerprint: str,
+    fields: list[str],
+    success: bool,
+) -> None:
+    record_attempt(
+        conn,
+        AttemptEvent(
+            run_id=run_id,
+            stage="repair_validation",
+            batch_id=f"repair-{fingerprint}",
+            attempt=1,
+            fingerprints=[fingerprint],
+            item_count=1,
+            input_tokens=0,
+            reserved_output_tokens=0,
+            duration_ms=0,
+            reason="malformed_fields",
+            action="repair" if success else "omit",
+            outcome="success" if success else "failed",
+            repaired_fields=fields if success else [],
+        ),
+    )
+
+
+def _context_budget() -> ContextBudget:
+    return ContextBudget(LLM_CONTEXT_TOKENS, LLM_CONTEXT_SAFETY_RATIO)
 
 
 async def run_hh_collection_in_background(run_id: int) -> None:

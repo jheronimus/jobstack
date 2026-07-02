@@ -1,174 +1,107 @@
-"""Digest generation and formatting logic.
-
-Extracts classified ads into structured sections matching docs/DIGEST.md.
-"""
+"""Ranked single-message digest rendering for Telegram HTML."""
 
 from __future__ import annotations
 
 import html
+import json
 from typing import Any
 
-MAX_MESSAGE_CHARACTERS = 4000
+from jobstack.digest.validate import validate_ad
+
+MAX_MESSAGE_CHARACTERS = 4096
+_SECTIONS = (
+    ("strong", "Рекомендую"),
+    ("moderate", "Можно рассмотреть"),
+    ("weak", "На всякий случай"),
+)
 
 
-def assemble_digest_messages(
-    ads: list[dict[str, Any]],
-    classifications: list[dict[str, Any]],
-) -> list[str]:
-    """Assemble sections into one or more Telegram message strings.
-
-    Params:
-        ads: List of raw/normalized ad dictionaries from DB.
-        classifications: List of classification choices matching ads.
-
-    Returns:
-        List of formatted message strings ready to send.
-    """
-    ad_map = {ad["fingerprint"]: ad for ad in ads}
-    s1, s2, s3 = _group_entries_by_fit(classifications, ad_map)
-    return _assemble_sections(s1, s2, s3)
-
-
-def create_fallback_digest(ads: list[dict[str, Any]]) -> list[str]:
-    """Generate a guaranteed-valid fallback digest containing all selected ads.
-
-    Params:
-        ads: List of raw/normalized ad dictionaries.
-
-    Returns:
-        List of formatted fallback message strings.
-    """
-    s3_entries = [_format_fallback_entry(ad) for ad in ads]
-    return _assemble_sections([], [], s3_entries)
-
-
-def _group_entries_by_fit(
-    classifications: list[dict[str, Any]],
-    ad_map: dict[str, dict[str, Any]],
-) -> tuple[list[str], list[str], list[str]]:
-    """Group entries into strong, moderate, and weak/fallback buckets."""
-    s1_entries: list[str] = []  # Recommend
-    s2_entries: list[str] = []  # Consider
-    s3_entries: list[str] = []  # Just in case
-
-    for c in classifications:
-        fp = c.get("fingerprint")
-        ad = ad_map.get(fp)  # type: ignore[arg-type]
-        if not ad:
+def assemble_digest(
+    ads: list[dict[str, Any]], classifications: list[dict[str, Any]]
+) -> tuple[str, list[str]]:
+    """Return one ranked message and fingerprints omitted by the size limit."""
+    ad_map = {str(ad["fingerprint"]): ad for ad in ads}
+    ranked = sorted(
+        classifications,
+        key=lambda item: (
+            _fit_order(str(item.get("fit"))),
+            -int(item.get("score") or 0),
+        ),
+    )
+    accepted: dict[str, list[str]] = {fit: [] for fit, _ in _SECTIONS}
+    omitted: list[str] = []
+    for classification in ranked:
+        fit = str(classification.get("fit"))
+        fingerprint = str(classification.get("fingerprint") or "")
+        ad = ad_map.get(fingerprint)
+        if fit not in accepted or ad is None or validate_ad(ad):
             continue
-
-        fit = c.get("fit", "reject")
-        if fit == "strong":
-            s1_entries.append(_format_normal_entry(ad, c))
-        elif fit == "moderate":
-            s2_entries.append(_format_normal_entry(ad, c))
-        elif fit == "weak":
-            s3_entries.append(_format_normal_entry(ad, c))
-        elif fit == "fallback":
-            s3_entries.append(_format_fallback_entry(ad))
-
-    return s1_entries, s2_entries, s3_entries
-
-
-def _get_meta_line(ad: dict[str, Any]) -> str:
-    """Compile meta-information line for an ad."""
-    meta_parts = []
-    if ad.get("salary"):
-        meta_parts.append(html.escape(ad["salary"]))
-    if ad.get("location"):
-        meta_parts.append(html.escape(ad["location"]))
-    if ad.get("work_mode") and ad["work_mode"] != "unclear":
-        meta_parts.append(html.escape(ad["work_mode"]))
-    return " · ".join(meta_parts)
-
-
-def _format_normal_entry(ad: dict[str, Any], classif: dict[str, Any]) -> str:
-    """Format normal vacancy entry."""
-    company = ad.get("employer")
-    title_line = f"<b>{html.escape(ad.get('title') or 'Без названия')}</b>"
-    if company:
-        title_line += f" — <i>{html.escape(company)}</i>"
-
-    meta_line = _get_meta_line(ad)
-
-    reasons = classif.get("reasons", [])
-    why_text = ""
-    if reasons:
-        why_text = f"Почему подходит: {html.escape(', '.join(reasons))}"
-
-    url = ad.get("url") or ""
-    link_line = f"<a href='{url}'>{url}</a>" if url else ""
-
-    parts = [title_line]
-    if meta_line:
-        parts.append(meta_line)
-    if why_text:
-        parts.append(why_text)
-    if link_line:
-        parts.append(link_line)
-
-    return "\n".join(parts)
-
-
-def _format_fallback_entry(ad: dict[str, Any]) -> str:
-    """Format fallback entry when LLM classification is absent."""
-    title = f"<b>{html.escape(ad.get('title') or 'Без названия')}</b>"
-    body = ad.get("body") or ""
-    excerpt = body[:200] + "..." if len(body) > 200 else body
-    original_text = f"Оригинальный текст: {html.escape(excerpt)}"
-    url = ad.get("url") or ""
-    link_line = f"<a href='{url}'>{url}</a>" if url else ""
-    return f"{title}\n{original_text}\n{link_line}"
-
-
-def _append_or_flush(
-    current_msg: list[str],
-    current_len: int,
-    text: str,
-    messages: list[str],
-    title: str,
-) -> tuple[list[str], int]:
-    """Append text to message, flushing to messages list if size exceeded."""
-    if current_len + len(text) > MAX_MESSAGE_CHARACTERS:
-        messages.append("".join(current_msg).strip())
-        header_cont = f"<b>🔥 {title} (продолжение)</b>\n\n"
-        return [header_cont, text], len(header_cont) + len(text)
-    current_msg.append(text)
-    return current_msg, current_len + len(text)
-
-
-def _assemble_sections(s1: list[str], s2: list[str], s3: list[str]) -> list[str]:
-    """Assemble sections into one or more Telegram message strings."""
-    messages: list[str] = []
-    current_msg: list[str] = []
-    current_len = 0
-
-    sections = [
-        ("Рекомендую", s1),
-        ("Можно рассмотреть", s2),
-        ("На всякий случай", s3),
-    ]
-
-    for title, entries in sections:
-        section_header = f"<b>🔥 {title}</b>\n\n"
-        if not entries:
-            section_header += "Нет подходящих вакансий.\n\n"
-            current_msg, current_len = _append_or_flush(
-                current_msg, current_len, section_header, messages, title
-            )
+        entry = _format_entry(ad, classification)
+        accepted[fit].append(entry)
+        candidate = _render_sections(accepted)
+        if len(candidate) <= MAX_MESSAGE_CHARACTERS:
             continue
+        accepted[fit].pop()
+        omitted.append(fingerprint)
+    return _render_sections(accepted), omitted
 
-        current_msg, current_len = _append_or_flush(
-            current_msg, current_len, section_header, messages, title
-        )
 
-        for entry in entries:
-            entry_text = entry + "\n\n"
-            current_msg, current_len = _append_or_flush(
-                current_msg, current_len, entry_text, messages, title
-            )
+def _fit_order(fit: str) -> int:
+    return {"strong": 0, "moderate": 1, "weak": 2}.get(fit, 3)
 
-    if current_msg:
-        messages.append("".join(current_msg).strip())
 
-    return messages
+def _format_entry(ad: dict[str, Any], classification: dict[str, Any]) -> str:
+    title = html.escape(str(ad["title"]))
+    employer = html.escape(str(ad["employer"]))
+    headline = f"<b>{title}</b> in <i>{employer}</i>"
+    optional = _optional_metadata(ad)
+    if optional:
+        headline += ", " + ", ".join(optional)
+    reasons = classification.get("reasons") or []
+    reason_line = "; ".join(_plain(str(reason)) for reason in reasons)
+    url = html.escape(str(ad["url"]), quote=True)
+    return (
+        f"{headline}\n\n{html.escape(reason_line)}\n"
+        f'<a href="{url}">Открыть вакансию</a>'
+    )
+
+
+def _optional_metadata(ad: dict[str, Any]) -> list[str]:
+    values: list[str] = []
+    mode = ad.get("work_mode")
+    if isinstance(mode, str) and mode and mode != "unclear":
+        values.append(html.escape(mode))
+    salary = _format_salary(ad.get("salary"))
+    if salary:
+        values.append(html.escape(salary))
+    return values
+
+
+def _format_salary(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return value
+    if not isinstance(parsed, dict):
+        return value
+    lower = parsed.get("from_amount") or parsed.get("from")
+    upper = parsed.get("to_amount") or parsed.get("to")
+    currency = parsed.get("currency") or ""
+    amount = "–".join(str(part) for part in (lower, upper) if part is not None)
+    return " ".join(part for part in (amount, str(currency)) if part)
+
+
+def _plain(value: str) -> str:
+    return value.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
+
+
+def _render_sections(entries: dict[str, list[str]]) -> str:
+    parts: list[str] = []
+    for fit, title in _SECTIONS:
+        parts.append(f"<b>🔥 {title}</b>")
+        section_entries = entries[fit]
+        body = "\n\n".join(section_entries)
+        parts.append(body if body else "Нет подходящих вакансий.")
+    return "\n\n".join(parts)

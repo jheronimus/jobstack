@@ -46,10 +46,12 @@ def save_normalized_ads(conn: sqlite3.Connection, jobs: list[dict[str, Any]]) ->
     """
     query = """
     INSERT INTO ads (
-        fingerprint, source, title, published_at, added_at, updated_at,
+        fingerprint, source_fingerprint, source, title,
+        published_at, added_at, updated_at,
         body, channel, employer, location, work_mode, salary, contacts, url
     ) VALUES (
-        :fingerprint, :source, :title, :published_at, :added_at, :updated_at,
+        :fingerprint, :source_fingerprint, :source, :title,
+        :published_at, :added_at, :updated_at,
         :body, :channel, :employer, :location, :work_mode, :salary, :contacts, :url
     )
     ON CONFLICT(fingerprint) DO UPDATE SET
@@ -97,6 +99,7 @@ def _build_ad_row(job: dict[str, Any], now: str) -> dict[str, Any]:
     pub_at = job.get("datePosted") or now
     return {
         "fingerprint": fingerprint,
+        "source_fingerprint": fingerprint,
         "source": "hh",
         "title": title,
         "published_at": pub_at,

@@ -8,9 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-_SECRET_RE = re.compile(
-    r"(?i)(authorization\s*:\s*(?:bearer\s+)?|api_key\s*=\s*)\S+"
-)
+_SECRET_RE = re.compile(r"(?i)(authorization\s*:\s*(?:bearer\s+)?|api_key\s*=\s*)\S+")
 _TEXT_LIMIT = 2000
 
 

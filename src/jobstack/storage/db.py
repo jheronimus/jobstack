@@ -24,6 +24,7 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS ads (
         fingerprint TEXT PRIMARY KEY,
+        source_fingerprint TEXT,
         source TEXT NOT NULL,
         title TEXT,
         published_at TEXT NOT NULL,
@@ -201,9 +202,9 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
     filter_prompt = ""
     classify_prompt = ""
 
-    project_root = Path(__file__).parent.parent.parent.parent
-    filter_path = project_root / "preseed" / "prompts" / "filter.txt"
-    classify_path = project_root / "preseed" / "prompts" / "classification.txt"
+    prompt_dir = Path(__file__).parent.parent / "agent" / "prompts"
+    filter_path = prompt_dir / "filter.txt"
+    classify_path = prompt_dir / "classification.txt"
 
     if filter_path.exists():
         filter_prompt = filter_path.read_text(encoding="utf-8")
@@ -263,5 +264,15 @@ def run_migrations(conn: sqlite3.Connection) -> None:
                     conn.execute(
                         f"ALTER TABLE global_settings ADD COLUMN {name} {defn};"
                     )
+
+        cursor.execute("PRAGMA table_info(ads);")
+        ad_columns = {row[1] for row in cursor.fetchall()}
+        if ad_columns and "source_fingerprint" not in ad_columns:
+            conn.execute("ALTER TABLE ads ADD COLUMN source_fingerprint TEXT;")
+        if ad_columns:
+            conn.execute(
+                "UPDATE ads SET source_fingerprint = fingerprint "
+                "WHERE source = 'telegram' AND source_fingerprint IS NULL"
+            )
 
         seed_global_settings(conn)
