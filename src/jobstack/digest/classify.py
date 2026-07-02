@@ -177,9 +177,22 @@ def _align_and_fill_items(
 
 
 def _strip_json_code_fence(text: str) -> str:
-    """Remove surrounding JSON markdown code fences if added by the model."""
-    if text.startswith("```json") and text.endswith("```"):
-        return text[7:-3].strip()
-    if text.startswith("```") and text.endswith("```"):
-        return text[3:-3].strip()
+    """Extract clean JSON by stripping thinking tags and markdown code fences."""
+    text = text.strip()
+
+    # Strip reasoning think tags
+    if "<think>" in text:
+        idx = text.find("</think>")
+        text = text[idx + 8 :].strip() if idx != -1 else text[text.find("{") :].strip()
+
+    # Remove markdown code block wraps
+    for prefix in ("```json", "```"):
+        if text.startswith(prefix) and text.endswith("```"):
+            text = text[len(prefix) : -3].strip()
+
+    # Locate boundaries of JSON object
+    first, last = text.find("{"), text.rfind("}")
+    if first != -1 and last != -1 and last > first:
+        text = text[first : last + 1].strip()
+
     return text

@@ -94,3 +94,15 @@ def test_create_fallback_digest() -> None:
     assert "Оригинальный текст:" in messages[0]
     assert "http://sales.co/jobs/2" in messages[0]
     validate_digest(messages)
+
+
+def test_strip_json_code_fence_with_thinking() -> None:
+    """Test that _strip_json_code_fence removes thinking tags and code fences."""
+    from jobstack.digest.classify import _strip_json_code_fence
+
+    raw = '<think>\nSome thinking here...\n</think>\n```json\n{\n  "items": []\n}\n```'
+    assert _strip_json_code_fence(raw) == '{\n  "items": []\n}'
+
+    # Test without closing tag
+    raw_no_close = '<think>\nSome thinking...\n{\n  "items": []\n}'
+    assert _strip_json_code_fence(raw_no_close) == '{\n  "items": []\n}'
