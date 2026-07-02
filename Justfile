@@ -16,12 +16,24 @@ fmt-check:
 typecheck:
     uv run mypy src tests
 
+# Scan for dead/unused code using Vulture
+dead-code:
+    uv run vulture
+
+# Scan for duplicate code blocks using Pylint similarities detector
+duplicate-check:
+    uv run pylint --disable=all --enable=duplicate-code --recursive=y src/
+
 # Run pytest with code coverage tracking
 test:
     uv run pytest --cov=src --cov-report=json --cov-report=term tests/
 
+# Verify code meets CRAP complexity score threshold
+crap-check:
+    uv run python scripts/crap_gate.py
+
 # Run all code quality checks in sequence
-verify: lint fmt-check typecheck test
+verify: lint fmt-check typecheck dead-code duplicate-check test crap-check
     @echo "All quality checks passed successfully!"
 
 # Setup local development environment and install Git pre-push hook

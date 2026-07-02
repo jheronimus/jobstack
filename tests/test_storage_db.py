@@ -7,7 +7,11 @@ from typing import Any
 
 import pytest
 
-from jobstack.storage.db import get_connection, run_migrations
+from jobstack.storage.db import (
+    _migrate_hh_queries_to_global,
+    get_connection,
+    run_migrations,
+)
 
 
 def test_get_connection(tmp_path: Any) -> None:
@@ -179,4 +183,55 @@ def test_collection_schedule_defaults_hourly(tmp_path: Any) -> None:
     assert row is not None
     assert row[0] == "00:05"
     assert row[1] == 1
+    conn.close()
+
+
+def test_migrate_hh_queries_to_global(tmp_path: Any) -> None:
+    """Test full logic and coverage of _migrate_hh_queries_to_global."""
+    db_file = tmp_path / "migration_test.db"
+    conn = sqlite3.connect(db_file)
+    conn.row_factory = sqlite3.Row
+
+    # Create tables in legacy state
+    conn.execute("CREATE TABLE global_settings (id INTEGER PRIMARY KEY);")
+    conn.execute("INSERT INTO global_settings (id) VALUES (1);")
+
+    conn.execute(
+        """
+        CREATE TABLE user_prefs (
+            telegram_id INTEGER PRIMARY KEY,
+            hh_search_queries_json TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE users (
+            telegram_id INTEGER PRIMARY KEY,
+            status TEXT,
+            is_me INTEGER
+        );
+        """
+    )
+
+    # Insert test data (me user approved)
+    conn.execute("INSERT INTO users VALUES (1, 'approved', 1);")
+    conn.execute('INSERT INTO user_prefs VALUES (1, \'["query1", "query2"]\');')
+    conn.commit()
+
+    # Run migration helper
+    _migrate_hh_queries_to_global(conn)
+
+    # Verify column hh_search_queries_json was added to global_settings and updated
+    cursor = conn.cursor()
+    cursor.execute("SELECT hh_search_queries_json FROM global_settings WHERE id = 1;")
+    row = cursor.fetchone()
+    assert row is not None
+    assert row[0] == '["query1", "query2"]'
+
+    # Verify column was dropped from user_prefs
+    cursor.execute("PRAGMA table_info(user_prefs);")
+    cols = {r[1] for r in cursor.fetchall()}
+    assert "hh_search_queries_json" not in cols
+
     conn.close()

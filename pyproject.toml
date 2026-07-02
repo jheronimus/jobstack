@@ -24,6 +24,9 @@ dev = [
     "mypy>=1.14.0",
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
+    "vulture>=2.16",
+    "pylint>=3.2",
+    "radon>=6.0.0",
 ]
 
 [tool.pytest.ini_options]
@@ -73,3 +76,15 @@ disallow_untyped_defs = true
 warn_unused_ignores = true
 show_error_codes = true
 exclude = ["\\.venv/"]
+
+[tool.vulture]
+exclude = [".git", ".venv", ".planning", ".agents"]
+min_confidence = 80
+paths = ["src"]
+
+[tool.pylint.similarities]
+min-similarity-lines = 15
+ignore-comments = true
+ignore-docstrings = true
+ignore-imports = true
+
