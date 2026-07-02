@@ -65,8 +65,8 @@ async def filter_and_classify_ads(
     if not passed:
         return []
 
-    # Chunk passed ads into batches of 10 to avoid timeouts
-    batch_size = 10
+    # Chunk passed ads into batches of 5 to avoid timeouts
+    batch_size = 5
     results: list[dict[str, Any]] = []
 
     for i in range(0, len(passed), batch_size):
@@ -76,7 +76,12 @@ async def filter_and_classify_ads(
         user_content = f"Vacancies to classify:\n{jobs_json}"
         try:
             raw_resp = await execute_prompt(
-                api_key, base_url, model, prompt, user_content
+                api_key,
+                base_url,
+                model,
+                prompt,
+                user_content,
+                timeout=180.0,
             )
             parsed_chunk = _parse_classification_response(
                 raw_resp, [j["fingerprint"] for j in chunk]
