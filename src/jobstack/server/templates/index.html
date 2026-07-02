@@ -20,10 +20,13 @@
     <span class="version">v0.1.0</span>
   </header>
 
-  <nav class="tabs">
-    <button class="tab-btn active" onclick="switchTab(event, 'dashboard-tab')">Dashboard</button>
+  <nav class="tabs" aria-label="Primary">
+    <button class="tab-btn active" onclick="switchTab(event, 'dashboard-tab')" aria-current="true">Dashboard</button>
     <button class="tab-btn" onclick="switchTab(event, 'settings-tab')">AI Settings</button>
     <a href="{{ request.scope.get('root_path', '') }}/admin/users" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Users</a>
+    {% if me_user %}
+    <a href="{{ request.scope.get('root_path', '') }}/admin/personal" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Personal</a>
+    {% endif %}
   </nav>
 
 

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from jobstack.server.personal import get_optional_me_user
 from jobstack.settings import DB_PATH
 
 logger = logging.getLogger(__name__)
@@ -38,10 +39,11 @@ async def list_users(request: Request) -> HTMLResponse:
             rows = await cursor.fetchall()
             users = [dict(row) for row in rows]
 
+    me_user = await get_optional_me_user()
     return templates.TemplateResponse(
         request=request,
         name="users.html",
-        context={"users": users},
+        context={"users": users, "me_user": me_user},
     )
 
 

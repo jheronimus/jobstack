@@ -265,3 +265,140 @@ def test_run_status() -> None:
     # Query non-existing run
     response2 = client.get("/admin/run-status/99999")
     assert response2.status_code == 404
+
+
+def test_personal_tab_conditional() -> None:
+    """Personal tab appears only when an approved me user exists."""
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+
+    # No me: no Personal tab, /admin/personal 404
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Personal" not in response.text
+    assert client.get("/admin/personal").status_code == 404
+
+    # Seed approved me user
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "VALUES (42, 'me_user', 'Me User', 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+                "VALUES (42, 'criteria', '[\"one\", \"two\"]');"
+            )
+            await db.commit()
+
+    import asyncio
+
+    asyncio.run(seed())
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Personal" in response.text
+    # Personal appears after Users in navigation order
+    users_idx = response.text.find("Users")
+    personal_idx = response.text.find("Personal")
+    assert users_idx != -1
+    assert personal_idx != -1
+    assert users_idx < personal_idx
+
+    response = client.get("/admin/personal")
+    assert response.status_code == 200
+    assert "Me User" in response.text
+    assert "criteria" in response.text
+    assert "one" in response.text
+    assert "two" in response.text
+
+
+def test_personal_save_and_stale_submit() -> None:
+    """POST saves preferences and rejects stale user submissions."""
+    import asyncio
+
+    import aiosqlite
+
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    async def seed() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "VALUES (10, 'first', 'First', 'approved', 1);"
+            )
+            await db.execute(
+                "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (10, 'old');"
+            )
+            await db.execute(
+                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "VALUES (20, 'second', 'Second', 'approved', 0);"
+            )
+            await db.commit()
+
+    asyncio.run(seed())
+
+    client = TestClient(app)
+
+    response = client.post(
+        "/admin/personal",
+        data={
+            "telegram_id": "10",
+            "custom_prompt": "new criteria",
+            "hh_search_queries": "  alpha  \n\n beta ",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    async def verify() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            row = await (
+                await db.execute(
+                    "SELECT custom_prompt, hh_search_queries_json FROM user_prefs "
+                    "WHERE telegram_id = 10;"
+                )
+            ).fetchone()
+            assert row is not None
+            assert row["custom_prompt"] == "new criteria"
+            assert row["hh_search_queries_json"] == '["alpha", "beta"]'
+
+    asyncio.run(verify())
+
+    # Switch me to user 20 and submit stale telegram_id 10
+    async def switch_me() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute("UPDATE users SET is_me = 0 WHERE telegram_id = 10;")
+            await db.execute("UPDATE users SET is_me = 1 WHERE telegram_id = 20;")
+            await db.commit()
+
+    asyncio.run(switch_me())
+
+    response = client.post(
+        "/admin/personal",
+        data={
+            "telegram_id": "10",
+            "custom_prompt": "stale",
+            "hh_search_queries": "x",
+        },
+    )
+    assert response.status_code == 409
+
+    async def verify_stale() -> None:
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            row = await (
+                await db.execute(
+                    "SELECT custom_prompt FROM user_prefs WHERE telegram_id = 10;"
+                )
+            ).fetchone()
+            assert row is not None
+            assert row["custom_prompt"] == "new criteria"
+
+    asyncio.run(verify_stale())

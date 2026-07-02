@@ -41,9 +41,12 @@
     <span class="version">v0.1.0</span>
   </header>
 
-  <nav class="tabs">
+  <nav class="tabs" aria-label="Primary">
     <a href="{{ request.scope.get('root_path', '') }}/" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Dashboard</a>
-    <button class="tab-btn active">Users</button>
+    <button class="tab-btn active" aria-current="true">Users</button>
+    {% if me_user %}
+    <a href="{{ request.scope.get('root_path', '') }}/admin/personal" class="tab-btn" style="text-decoration: none; display: inline-flex; align-items: center; justify-content: center; height: 100%;">Personal</a>
+    {% endif %}
   </nav>
 
   <div class="tab-content active">

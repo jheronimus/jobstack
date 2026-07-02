@@ -28,6 +28,7 @@ from jobstack.server.status import (
     check_hh_authenticated,
     check_telegram_authenticated,
 )
+from jobstack.server.personal import get_optional_me_user, router as personal_router
 from jobstack.server.users import router as users_router
 from jobstack.settings import (
     DB_PATH,
@@ -110,6 +111,7 @@ app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan, root_path=root_pa
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app.include_router(users_router)
+app.include_router(personal_router)
 
 
 def cron_from_schedule(run_at: str, repeat_hours: int | None) -> str:
@@ -169,6 +171,7 @@ async def get_latest_run(table: str) -> dict[str, Any] | None:
 async def index_page(request: Request) -> HTMLResponse:
     """Render index dashboard page with scheduler jobs table."""
     settings = await get_settings()
+    me_user = await get_optional_me_user()
     col_run = await get_latest_run("collection_runs")
     pip_run = await get_latest_run("pipeline_runs")
     hh_col_run = await get_latest_run("hh_collection_runs")
@@ -286,7 +289,7 @@ async def index_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"settings": settings, "jobs": jobs},
+        context={"settings": settings, "jobs": jobs, "me_user": me_user},
     )
 
 
