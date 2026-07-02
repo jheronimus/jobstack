@@ -237,7 +237,8 @@ def test_trigger_run() -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, status, is_me) VALUES (7, 'approved', 1);"
+                "INSERT INTO users (telegram_id, status, is_me) "
+                "VALUES (7, 'approved', 1);"
             )
             await db.execute(
                 "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (7, '');"
@@ -307,7 +308,8 @@ def test_dashboard_split_shared_and_me() -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, status, is_me) VALUES (5, 'approved', 1);"
+                "INSERT INTO users (telegram_id, status, is_me) "
+                "VALUES (5, 'approved', 1);"
             )
             await db.execute(
                 "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (5, '');"
@@ -351,7 +353,8 @@ def test_personal_runs_capture_user_id() -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, status, is_me) VALUES (6, 'approved', 1);"
+                "INSERT INTO users (telegram_id, status, is_me) "
+                "VALUES (6, 'approved', 1);"
             )
             await db.execute(
                 "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (6, '');"
@@ -366,18 +369,18 @@ def test_personal_runs_capture_user_id() -> None:
         assert response.status_code == 200, kind
         run_id = response.json()["run_id"]
 
-        async def verify() -> None:
+        async def verify(table: str, rid: int) -> None:
             async with aiosqlite.connect(DB_PATH) as db:
                 db.row_factory = aiosqlite.Row
                 row = await (
                     await db.execute(
-                        f"SELECT user_id FROM {kind}_runs WHERE id = ?;", (run_id,)
+                        f"SELECT user_id FROM {table}_runs WHERE id = ?;", (rid,)
                     )
                 ).fetchone()
                 assert row is not None
                 assert row["user_id"] == 6
 
-        asyncio.run(verify())
+        asyncio.run(verify(kind, run_id))
 
 
 @patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
@@ -393,11 +396,13 @@ def test_personal_status_loads_user_cookies(mock_hh: AsyncMock) -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, status, is_me) VALUES (9, 'approved', 1);"
+                "INSERT INTO users (telegram_id, status, is_me) "
+                "VALUES (9, 'approved', 1);"
             )
             await db.execute(
                 "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-                "VALUES (9, '[{\"name\": \"hh_session\"}]', '2026-07-02T12:00:00Z');"
+                'VALUES (9, \'[{"name": "hh_session"}]\', '
+                "'2026-07-02T12:00:00Z');"
             )
             await db.commit()
 
@@ -435,11 +440,13 @@ def test_personal_tab_conditional() -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "INSERT INTO users "
+                "(telegram_id, telegram_name, full_name, status, is_me) "
                 "VALUES (42, 'me_user', 'Me User', 'approved', 1);"
             )
             await db.execute(
-                "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+                "INSERT INTO user_prefs "
+                "(telegram_id, custom_prompt, hh_search_queries_json) "
                 "VALUES (42, 'criteria', '[\"one\", \"two\"]');"
             )
             await db.commit()
@@ -478,14 +485,17 @@ def test_personal_save_and_stale_submit() -> None:
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "INSERT INTO users "
+                "(telegram_id, telegram_name, full_name, status, is_me) "
                 "VALUES (10, 'first', 'First', 'approved', 1);"
             )
             await db.execute(
-                "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (10, 'old');"
+                "INSERT INTO user_prefs (telegram_id, custom_prompt) "
+                "VALUES (10, 'old');"
             )
             await db.execute(
-                "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+                "INSERT INTO users "
+                "(telegram_id, telegram_name, full_name, status, is_me) "
                 "VALUES (20, 'second', 'Second', 'approved', 0);"
             )
             await db.commit()

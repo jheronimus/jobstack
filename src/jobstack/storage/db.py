@@ -163,18 +163,6 @@ _MIGRATIONS: list[str] = [
     ON pipeline_runs(user_id, id);
     """,
     """
-    CREATE INDEX IF NOT EXISTS idx_hh_collection_runs_user_id
-    ON hh_collection_runs(user_id, id);
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_hh_raise_runs_user_id
-    ON hh_raise_runs(user_id, id);
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_hh_refresh_runs_user_id
-    ON hh_refresh_runs(user_id, id);
-    """,
-    """
     CREATE TABLE IF NOT EXISTS ai_attempts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         run_id INTEGER NOT NULL,
@@ -357,4 +345,7 @@ def _migrate_hh_run_user_id(conn: sqlite3.Connection) -> None:
                 SELECT RAISE(ABORT, 'user_id is required');
             END;
             """
+        )
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_user_id ON {table}(user_id, id);"
         )

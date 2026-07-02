@@ -124,12 +124,13 @@ async def test_personal_user_snapshot() -> None:
             "VALUES (111, 'first', 'First User', 'approved', 1);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "INSERT INTO user_prefs "
+            "(telegram_id, custom_prompt, hh_search_queries_json) "
             "VALUES (111, 'role criteria', '[\"query one\", \"query two\"]');"
         )
         await db.execute(
             "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            "VALUES (111, '[{\"name\": \"hh_session\", \"value\": \"abc\"}]', "
+            'VALUES (111, \'[{"name": "hh_session", "value": "abc"}]\', '
             "'2026-07-02T12:00:00Z');"
         )
         await db.commit()
@@ -171,7 +172,8 @@ async def test_personal_user_snapshot() -> None:
             "VALUES (222, 'second', 'Second User', 'approved', 0);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "INSERT INTO user_prefs "
+            "(telegram_id, custom_prompt, hh_search_queries_json) "
             "VALUES (222, 'other criteria', '[\"other query\"]');"
         )
         await db.execute("UPDATE users SET is_me = 0 WHERE telegram_id = 111;")
@@ -431,7 +433,8 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             "VALUES (888, 'me_user', 'Me User', 'approved', 1);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "INSERT INTO user_prefs "
+            "(telegram_id, custom_prompt, hh_search_queries_json) "
             "VALUES (888, 'criteria', '[\"pm\", \"po\"]');"
         )
         await db.execute(
@@ -520,11 +523,12 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     app.state.bot.send_message.assert_not_called()
 
     # 3. HH collection run propagates stored queries
-    with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]) as fetch_hh:
+    with patch(
+        "jobstack.headhunter.fetch.fetch_vacancies", return_value=[]
+    ) as fetch_hh:
         await run_hh_collection_in_background(1)
     passed_queries = (
-        fetch_hh.call_args.kwargs.get("search_queries")
-        or fetch_hh.call_args.args[1]
+        fetch_hh.call_args.kwargs.get("search_queries") or fetch_hh.call_args.args[1]
     )
     assert passed_queries == ["pm", "po"]
 
@@ -552,7 +556,8 @@ async def test_run_identity_is_durable() -> None:
             "INSERT INTO users (telegram_id, status, is_me) VALUES (10, 'approved', 1);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "INSERT INTO user_prefs "
+            "(telegram_id, custom_prompt, hh_search_queries_json) "
             "VALUES (10, 'ten', '[\"ten-query\"]');"
         )
         await db.execute(
@@ -563,7 +568,8 @@ async def test_run_identity_is_durable() -> None:
             "INSERT INTO users (telegram_id, status, is_me) VALUES (20, 'approved', 0);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "INSERT INTO user_prefs "
+            "(telegram_id, custom_prompt, hh_search_queries_json) "
             "VALUES (20, 'twenty', '[\"twenty-query\"]');"
         )
         await db.execute(
@@ -587,8 +593,7 @@ async def test_run_identity_is_durable() -> None:
 
     # Runner must use user 10's queries and cookies, not the new me (20)
     passed_queries = (
-        fetch.call_args.kwargs.get("search_queries")
-        or fetch.call_args.args[1]
+        fetch.call_args.kwargs.get("search_queries") or fetch.call_args.args[1]
     )
     assert passed_queries == ["ten-query"]
     assert fetch.call_args.kwargs["cookies"] == [{"name": "ten-cookie"}]

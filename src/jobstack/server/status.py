@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
+from typing import Any
 
 from telethon import TelegramClient
 
@@ -95,7 +95,7 @@ async def check_hh_authenticated(
     if cookies is None:
         return False, "No Headhunter cookies provided."
     try:
-        return await asyncio.to_thread(check_hh_auth, cookies, "https://hh.ru/")
+        return await asyncio.to_thread(check_hh_auth, None, "https://hh.ru/", cookies)
     except Exception as exc:  # noqa: BLE001
         logger.warning("HH authentication check failed: %s", exc)
         return False, str(exc)

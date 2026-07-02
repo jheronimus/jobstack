@@ -182,8 +182,7 @@ async def test_raise_resumes(tmp_path: Path) -> None:
         mock_session.return_value.__enter__.return_value = driver
 
         result = await raise_resumes(cookies_path, raise_window_minutes=1)
-        RaiseResult = raise_mod.RaiseResult
-        assert result == RaiseResult(discovered=1, actionable=1, raised=1)
+        assert result == raise_mod.RaiseResult(discovered=1, actionable=1, raised=1)
         btn.click.assert_called_once()
 
 
@@ -194,7 +193,6 @@ async def test_raise_resumes_multiple_controls(tmp_path: Path) -> None:
 
     raise_mod = importlib.import_module("jobstack.headhunter.raise")
     raise_resumes = raise_mod.raise_resumes
-    RaiseResult = raise_mod.RaiseResult
 
     cookies_path = tmp_path / "cookies.json"
     cookies_path.write_text(json.dumps([{"name": "a", "value": "b"}]))
@@ -204,7 +202,9 @@ async def test_raise_resumes_multiple_controls(tmp_path: Path) -> None:
         btn.is_displayed.return_value = True
         btn.is_enabled.return_value = True
         resume = MagicMock()
-        resume.get_attribute.side_effect = lambda k: qa_id if k == "data-qa-id" else None  # noqa: E501
+        resume.get_attribute.side_effect = lambda k: (
+            qa_id if k == "data-qa-id" else None
+        )
         btn.find_element.return_value = resume
         return btn
 
@@ -241,6 +241,7 @@ async def test_raise_resumes_multiple_controls(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.anyio
 async def test_raise_resumes_cooldown_only(tmp_path: Path) -> None:
     """Assert raise_resumes returns zero when controls are not actionable."""
     import importlib
@@ -269,8 +270,7 @@ async def test_raise_resumes_cooldown_only(tmp_path: Path) -> None:
         mock_session.return_value.__enter__.return_value = driver
 
         result = await raise_resumes(cookies_path, raise_window_minutes=1)
-        RaiseResult = raise_mod.RaiseResult
-        assert result == RaiseResult(discovered=1, actionable=0, raised=0)
+        assert result == raise_mod.RaiseResult(discovered=1, actionable=0, raised=0)
         btn.click.assert_not_called()
 
 

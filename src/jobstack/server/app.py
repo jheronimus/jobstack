@@ -23,17 +23,19 @@ from pydantic import BaseModel
 
 from jobstack.agent.attempts import AttemptEvent, record_attempt
 from jobstack.agent.batch import ContextBudget
-from jobstack.server.status import (
-    check_ai_accessible,
-    check_hh_authenticated,
-    check_telegram_authenticated,
-)
 from jobstack.server.personal import (
     get_hh_cookies,
     get_me_user,
     get_optional_me_user,
     get_personal_user_by_id,
+)
+from jobstack.server.personal import (
     router as personal_router,
+)
+from jobstack.server.status import (
+    check_ai_accessible,
+    check_hh_authenticated,
+    check_telegram_authenticated,
 )
 from jobstack.server.users import router as users_router
 from jobstack.settings import (
@@ -171,9 +173,7 @@ async def get_latest_run(table: str) -> dict[str, Any] | None:
             return None
 
 
-async def get_latest_run_for_user(
-    table: str, user_id: int
-) -> dict[str, Any] | None:
+async def get_latest_run_for_user(table: str, user_id: int) -> dict[str, Any] | None:
     """Retrieve the latest personal run log for the specified user."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -675,9 +675,7 @@ async def _get_run_user(table: str, run_id: int) -> int:
         raise ValueError("Invalid personal run table.")
     async with aiosqlite.connect(DB_PATH) as db:
         row = await (
-            await db.execute(
-                f"SELECT user_id FROM {table} WHERE id = ?;", (run_id,)
-            )
+            await db.execute(f"SELECT user_id FROM {table} WHERE id = ?;", (run_id,))
         ).fetchone()
     if row is None or row[0] is None:
         raise ValueError(f"Personal run {run_id} has no user.")
