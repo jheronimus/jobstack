@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+import pytest
+
 from jobstack.storage.db import get_connection, run_migrations
 
 
@@ -77,6 +79,53 @@ def test_run_migrations(tmp_path: Any) -> None:
         "repaired_fields_json",
         "created_at",
     }
+    conn.close()
+
+
+def test_user_prefs_default_queries(tmp_path: Any) -> None:
+    """Test that user_prefs.hh_search_queries_json defaults to []."""
+    db_file = tmp_path / "defaults.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    conn.execute(
+        "INSERT INTO users (telegram_id, status, is_me) VALUES (1, 'approved', 1);"
+    )
+    conn.execute("INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (1, '');")
+    conn.commit()
+    row = conn.execute(
+        "SELECT hh_search_queries_json FROM user_prefs WHERE telegram_id = 1;"
+    ).fetchone()
+    assert row is not None
+    assert row[0] == "[]"
+    conn.close()
+
+
+def test_hh_run_tables_reject_null_user_id(tmp_path: Any) -> None:
+    """Test that HH run tables reject inserts without user_id."""
+    db_file = tmp_path / "null_user.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    for table in ("hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                f"INSERT INTO {table} (started_at, status) VALUES ('2026', 'running');"
+            )
+    conn.close()
+
+
+def test_only_one_user_can_be_me(tmp_path: Any) -> None:
+    """Test that a second is_me=1 insert raises IntegrityError."""
+    db_file = tmp_path / "one_me.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    conn.execute(
+        "INSERT INTO users (telegram_id, status, is_me) VALUES (1, 'approved', 1);"
+    )
+    conn.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "INSERT INTO users (telegram_id, status, is_me) VALUES (2, 'approved', 1);"
+        )
     conn.close()
 
 

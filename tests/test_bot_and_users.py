@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import jobstack.bot.auth
 import jobstack.bot.setup
 import jobstack.server.app
+import jobstack.server.personal
 import jobstack.server.users
 import jobstack.settings
 import jobstack.storage.db
@@ -37,6 +38,7 @@ def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
     orig_users = getattr(jobstack.server.users, "DB_PATH", None)
     orig_auth = getattr(jobstack.bot.auth, "DB_PATH", None)
     orig_setup = getattr(jobstack.bot.setup, "DB_PATH", None)
+    orig_personal = getattr(jobstack.server.personal, "DB_PATH", None)
 
     # Patch in-place
     jobstack.settings.DB_PATH = db_file
@@ -44,6 +46,7 @@ def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
     jobstack.server.users.DB_PATH = db_file
     jobstack.bot.auth.DB_PATH = db_file
     jobstack.bot.setup.DB_PATH = db_file
+    jobstack.server.personal.DB_PATH = db_file
 
     conn = get_connection(db_file)
     run_migrations(conn)
@@ -61,6 +64,8 @@ def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
         jobstack.bot.auth.DB_PATH = orig_auth
     if orig_setup is not None:
         jobstack.bot.setup.DB_PATH = orig_setup
+    if orig_personal is not None:
+        jobstack.server.personal.DB_PATH = orig_personal
 
 
 @pytest.mark.anyio
@@ -96,6 +101,86 @@ async def test_get_me_user_and_cookies() -> None:
     cookies = await _get_hh_cookies(123)
     assert len(cookies) == 1
     assert cookies[0]["name"] == "test_cookie"
+
+
+@pytest.mark.anyio
+async def test_personal_user_snapshot() -> None:
+    """Test selected-user snapshot helpers."""
+    from jobstack.server.personal import (
+        PersonalUser,
+        get_hh_cookies,
+        get_me_user,
+        get_optional_me_user,
+    )
+    from jobstack.settings import DB_PATH
+
+    with pytest.raises(ValueError, match="Expected one approved me user"):
+        await get_me_user()
+    assert await get_optional_me_user() is None
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+            "VALUES (111, 'first', 'First User', 'approved', 1);"
+        )
+        await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "VALUES (111, 'role criteria', '[\"query one\", \"query two\"]');"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            "VALUES (111, '[{\"name\": \"hh_session\", \"value\": \"abc\"}]', "
+            "'2026-07-02T12:00:00Z');"
+        )
+        await db.commit()
+
+    user = await get_me_user()
+    assert user == PersonalUser(
+        telegram_id=111,
+        telegram_name="first",
+        full_name="First User",
+        custom_prompt="role criteria",
+        hh_search_queries=["query one", "query two"],
+    )
+    assert await get_optional_me_user() == user
+
+    cookies = await get_hh_cookies(111)
+    assert cookies == [{"name": "hh_session", "value": "abc"}]
+
+    with pytest.raises(ValueError, match="No Headhunter cookies set"):
+        await get_hh_cookies(999)
+
+    # Malformed query JSON
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE user_prefs SET hh_search_queries_json = ? WHERE telegram_id = 111;",
+            ('{"invalid": "object"}',),
+        )
+        await db.commit()
+    with pytest.raises(ValueError, match="Stored HH search queries"):
+        await get_me_user()
+
+    # Switch me
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "UPDATE user_prefs SET hh_search_queries_json = ? WHERE telegram_id = 111;",
+            ('["query one", "query two"]',),
+        )
+        await db.execute(
+            "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+            "VALUES (222, 'second', 'Second User', 'approved', 0);"
+        )
+        await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt, hh_search_queries_json) "
+            "VALUES (222, 'other criteria', '[\"other query\"]');"
+        )
+        await db.execute("UPDATE users SET is_me = 0 WHERE telegram_id = 111;")
+        await db.execute("UPDATE users SET is_me = 1 WHERE telegram_id = 222;")
+        await db.commit()
+
+    switched = await get_me_user()
+    assert switched.telegram_id == 222
+    assert switched.hh_search_queries == ["other query"]
 
 
 @pytest.mark.anyio
@@ -363,16 +448,16 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             "VALUES (1, 888, '2026', 'running');"
         )
         await db.execute(
-            "INSERT INTO hh_collection_runs (id, started_at, status) "
-            "VALUES (1, '2026', 'running');"
+            "INSERT INTO hh_collection_runs (id, user_id, started_at, status) "
+            "VALUES (1, 888, '2026', 'running');"
         )
         await db.execute(
-            "INSERT INTO hh_raise_runs (id, started_at, status) "
-            "VALUES (1, '2026', 'running');"
+            "INSERT INTO hh_raise_runs (id, user_id, started_at, status) "
+            "VALUES (1, 888, '2026', 'running');"
         )
         await db.execute(
-            "INSERT INTO hh_refresh_runs (id, started_at, status) "
-            "VALUES (1, '2026', 'running');"
+            "INSERT INTO hh_refresh_runs (id, user_id, started_at, status) "
+            "VALUES (1, 888, '2026', 'running');"
         )
         await db.commit()
 

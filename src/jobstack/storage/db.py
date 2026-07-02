@@ -93,6 +93,7 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS hh_collection_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
         started_at TEXT NOT NULL,
         completed_at TEXT,
         status TEXT NOT NULL,
@@ -103,6 +104,7 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS hh_raise_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
         started_at TEXT NOT NULL,
         completed_at TEXT,
         status TEXT NOT NULL,
@@ -113,6 +115,7 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS hh_refresh_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
         started_at TEXT NOT NULL,
         completed_at TEXT,
         status TEXT NOT NULL,
@@ -132,7 +135,8 @@ _MIGRATIONS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS user_prefs (
         telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
-        custom_prompt TEXT NOT NULL
+        custom_prompt TEXT NOT NULL,
+        hh_search_queries_json TEXT NOT NULL DEFAULT '[]'
     );
     """,
     """
@@ -149,6 +153,26 @@ _MIGRATIONS: list[str] = [
         created_at TEXT NOT NULL,
         digest_text TEXT NOT NULL
     );
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_one_me
+    ON users(is_me) WHERE is_me = 1;
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_pipeline_runs_user_id
+    ON pipeline_runs(user_id, id);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_hh_collection_runs_user_id
+    ON hh_collection_runs(user_id, id);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_hh_raise_runs_user_id
+    ON hh_raise_runs(user_id, id);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_hh_refresh_runs_user_id
+    ON hh_refresh_runs(user_id, id);
     """,
     """
     CREATE TABLE IF NOT EXISTS ai_attempts (
@@ -275,4 +299,62 @@ def run_migrations(conn: sqlite3.Connection) -> None:
                 "WHERE source = 'telegram' AND source_fingerprint IS NULL"
             )
 
+        _migrate_user_prefs_queries(conn)
+        _migrate_hh_run_user_id(conn)
+
         seed_global_settings(conn)
+
+
+def _migrate_user_prefs_queries(conn: sqlite3.Connection) -> None:
+    """Add hh_search_queries_json to existing user_prefs tables."""
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(user_prefs);")
+    columns = {row[1] for row in cursor.fetchall()}
+    if columns and "hh_search_queries_json" not in columns:
+        conn.execute(
+            "ALTER TABLE user_prefs ADD COLUMN "
+            "hh_search_queries_json TEXT NOT NULL DEFAULT '[]';"
+        )
+
+
+def _migrate_hh_run_user_id(conn: sqlite3.Connection) -> None:
+    """Add user_id to existing HH run tables and enforce non-null future writes."""
+    cursor = conn.cursor()
+    tables = ("hh_collection_runs", "hh_raise_runs", "hh_refresh_runs")
+    for table in tables:
+        cursor.execute(f"PRAGMA table_info({table});")
+        columns = {row[1] for row in cursor.fetchall()}
+        if not columns or "user_id" in columns:
+            continue
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER;")
+        me_row = cursor.execute(
+            "SELECT telegram_id FROM users WHERE is_me = 1 AND status = 'approved';"
+        ).fetchone()
+        if me_row:
+            conn.execute(
+                f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL;",
+                (me_row[0],),
+            )
+        trigger_prefix = table.replace("_", "_")
+        conn.execute(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS trg_{trigger_prefix}_insert_user_id
+            BEFORE INSERT ON {table}
+            FOR EACH ROW
+            WHEN NEW.user_id IS NULL
+            BEGIN
+                SELECT RAISE(ABORT, 'user_id is required');
+            END;
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE TRIGGER IF NOT EXISTS trg_{trigger_prefix}_update_user_id
+            BEFORE UPDATE ON {table}
+            FOR EACH ROW
+            WHEN NEW.user_id IS NULL
+            BEGIN
+                SELECT RAISE(ABORT, 'user_id is required');
+            END;
+            """
+        )

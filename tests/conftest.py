@@ -11,6 +11,7 @@ import pytest
 import jobstack.bot.auth
 import jobstack.bot.setup
 import jobstack.server.app
+import jobstack.server.personal
 import jobstack.server.users
 import jobstack.settings
 import jobstack.storage.db
@@ -30,12 +31,14 @@ def test_db_isolation(tmp_path: Path) -> Generator[None, None, None]:
     orig_users = getattr(jobstack.server.users, "DB_PATH", None)
     orig_auth = getattr(jobstack.bot.auth, "DB_PATH", None)
     orig_setup = getattr(jobstack.bot.setup, "DB_PATH", None)
+    orig_personal = getattr(jobstack.server.personal, "DB_PATH", None)
 
     jobstack.settings.DB_PATH = db_file
     jobstack.server.app.DB_PATH = db_file
     jobstack.server.users.DB_PATH = db_file
     jobstack.bot.auth.DB_PATH = db_file
     jobstack.bot.setup.DB_PATH = db_file
+    jobstack.server.personal.DB_PATH = db_file
 
     conn = get_connection(db_file)
     run_migrations(conn)
@@ -53,6 +56,8 @@ def test_db_isolation(tmp_path: Path) -> Generator[None, None, None]:
         jobstack.bot.auth.DB_PATH = orig_auth
     if orig_setup is not None:
         jobstack.bot.setup.DB_PATH = orig_setup
+    if orig_personal is not None:
+        jobstack.server.personal.DB_PATH = orig_personal
 
     if orig_env is not None:
         os.environ["DB_PATH"] = orig_env
