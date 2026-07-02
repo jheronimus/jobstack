@@ -26,6 +26,40 @@ _SALARY_SINGLE_RE = re.compile(
 )
 
 
+def load_channel_checkpoints(conn: sqlite3.Connection) -> dict[int, int]:
+    """Load Telegram channel high-water marks."""
+    rows = conn.execute(
+        "SELECT channel_id, last_message_id FROM telegram_channel_checkpoints;"
+    )
+    return {int(row[0]): int(row[1]) for row in rows}
+
+
+def save_channel_checkpoints(
+    conn: sqlite3.Connection,
+    checkpoints: dict[int, int],
+    updated_at: str,
+) -> None:
+    """Insert or monotonically advance Telegram channel high-water marks."""
+    rows = [
+        (channel_id, message_id, updated_at)
+        for channel_id, message_id in checkpoints.items()
+    ]
+    with conn:
+        conn.executemany(
+            """
+            INSERT INTO telegram_channel_checkpoints (
+                channel_id, last_message_id, updated_at
+            ) VALUES (?, ?, ?)
+            ON CONFLICT(channel_id) DO UPDATE SET
+                last_message_id = excluded.last_message_id,
+                updated_at = excluded.updated_at
+            WHERE excluded.last_message_id
+                > telegram_channel_checkpoints.last_message_id;
+            """,
+            rows,
+        )
+
+
 def save_raw_posts(
     conn: sqlite3.Connection,
     posts: list[dict[str, Any]],

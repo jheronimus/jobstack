@@ -10,7 +10,9 @@ from jobstack.telegram.store import (
     _compute_fingerprint,
     _extract_contacts,
     detect_work_mode,
+    load_channel_checkpoints,
     parse_salary,
+    save_channel_checkpoints,
     save_normalized_ads,
     save_raw_posts,
 )
@@ -92,6 +94,29 @@ def test_save_raw_posts(tmp_path: Any) -> None:
     save_raw_posts(conn, posts)
     cursor.execute("SELECT COUNT(*) FROM raw_telegram_posts;")
     assert cursor.fetchone()[0] == 1
+
+    conn.close()
+
+
+def test_load_and_save_channel_checkpoints(tmp_path: Any) -> None:
+    """Persist channel high-water marks monotonically."""
+    conn = get_connection(tmp_path / "checkpoints.db")
+    run_migrations(conn)
+
+    assert load_channel_checkpoints(conn) == {}
+
+    save_channel_checkpoints(
+        conn,
+        {10: 123, 20: 456},
+        "2026-07-02T12:00:00+00:00",
+    )
+    assert load_channel_checkpoints(conn) == {10: 123, 20: 456}
+
+    save_channel_checkpoints(conn, {10: 124}, "2026-07-02T13:00:00+00:00")
+    assert load_channel_checkpoints(conn) == {10: 124, 20: 456}
+
+    save_channel_checkpoints(conn, {10: 100}, "2026-07-02T14:00:00+00:00")
+    assert load_channel_checkpoints(conn) == {10: 124, 20: 456}
 
     conn.close()
 
