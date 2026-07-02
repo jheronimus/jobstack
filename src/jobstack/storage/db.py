@@ -149,6 +149,28 @@ _MIGRATIONS: list[str] = [
         digest_text TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ai_attempts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL,
+        stage TEXT NOT NULL,
+        batch_id TEXT NOT NULL,
+        attempt INTEGER NOT NULL,
+        fingerprints_json TEXT NOT NULL,
+        item_count INTEGER NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        reserved_output_tokens INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        reason TEXT,
+        action TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        error_type TEXT,
+        error_message TEXT,
+        response_excerpt TEXT,
+        repaired_fields_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
 ]
 
 
