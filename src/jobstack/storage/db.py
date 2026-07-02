@@ -49,8 +49,8 @@ _MIGRATIONS: list[str] = [
         openai_model TEXT NOT NULL,
         filter_prompt TEXT NOT NULL,
         classify_prompt TEXT NOT NULL,
-        collection_run_at TEXT NOT NULL DEFAULT '09:00',
-        collection_repeat_hours INTEGER,
+        collection_run_at TEXT NOT NULL DEFAULT '00:05',
+        collection_repeat_hours INTEGER DEFAULT 1,
         pipeline_run_at TEXT NOT NULL DEFAULT '10:00',
         pipeline_repeat_hours INTEGER,
         hh_collection_run_at TEXT NOT NULL DEFAULT '08:00',
@@ -242,7 +242,7 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
             hh_refresh_run_at, hh_refresh_repeat_hours
         ) VALUES (
             1, 'https://api.openai.com/v1', '', 'gpt-4o-mini', ?, ?,
-            '09:00', NULL, '10:00', NULL,
+            '00:05', 1, '10:00', NULL,
             '08:00', NULL, '07:00', NULL, '12:00', NULL
         );
         """,
@@ -267,7 +267,7 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         columns = {row[1] for row in cursor.fetchall()}
         if columns:
             cols = [
-                ("collection_run_at", "TEXT NOT NULL DEFAULT '09:00'"),
+                ("collection_run_at", "TEXT NOT NULL DEFAULT '00:05'"),
                 ("collection_repeat_hours", "INTEGER"),
                 ("pipeline_run_at", "TEXT NOT NULL DEFAULT '10:00'"),
                 ("pipeline_repeat_hours", "INTEGER"),

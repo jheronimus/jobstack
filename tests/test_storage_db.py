@@ -170,3 +170,18 @@ def test_record_attempt_redacts_and_truncates(tmp_path: Any) -> None:
     assert row["fingerprints_json"] == '["fp1"]'
     assert row["repaired_fields_json"] == '["title"]'
     conn.close()
+
+
+def test_collection_schedule_defaults_hourly(tmp_path: Any) -> None:
+    """Fresh DB seeds collection_run_at='00:05' and collection_repeat_hours=1."""
+    db_file = tmp_path / "hourly_defaults.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    row = conn.execute(
+        "SELECT collection_run_at, collection_repeat_hours "
+        "FROM global_settings WHERE id = 1;"
+    ).fetchone()
+    assert row is not None
+    assert row[0] == "00:05"
+    assert row[1] == 1
+    conn.close()
