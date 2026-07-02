@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncGenerator
 
 import pytest
@@ -86,16 +86,22 @@ class MockTelegramClient:
             FakeMessage(
                 id=1,
                 text="Job Post 1",
-                date=datetime(2026, 7, 2, 12, 0),
+                date=datetime(2026, 7, 2, 12, 0, tzinfo=timezone.utc),
             ),
-            FakeMessage(id=2, text="   ", date=datetime(2026, 7, 2, 12, 5)),
+            FakeMessage(
+                id=2,
+                text="   ",
+                date=datetime(2026, 7, 2, 12, 5, tzinfo=timezone.utc),
+            ),
             FakeMessage(
                 id=3,
                 text="Job Post 2",
-                date=datetime(2026, 7, 2, 12, 10),
+                date=datetime(2026, 7, 2, 12, 10, tzinfo=timezone.utc),
             ),
         ]
+        self.messages_by_channel = {123: self.messages}
         self.raise_flood_wait = False
+        self.failing_channels: set[int] = set()
 
     async def connect(self) -> None:
         self.connected = True
@@ -114,13 +120,22 @@ class MockTelegramClient:
             yield d
 
     async def iter_messages(
-        self, dialog: Any, limit: int
+        self,
+        dialog: Any,
+        limit: int | None,
+        min_id: int = 0,
     ) -> AsyncGenerator[FakeMessage, None]:
-        if self.raise_flood_wait:
+        if self.raise_flood_wait or dialog.entity.id in self.failing_channels:
             err = FloodWaitError("A wait of 0 seconds is required")
             err.seconds = 0
             raise err
-        for msg in self.messages[:limit]:
+        messages = sorted(
+            self.messages_by_channel.get(dialog.entity.id, []),
+            key=lambda message: message.id,
+            reverse=True,
+        )
+        eligible = [message for message in messages if message.id > min_id]
+        for msg in eligible if limit is None else eligible[:limit]:
             yield msg
 
 
@@ -132,9 +147,24 @@ def test_input_peer_id_resolution() -> None:
     assert _input_peer_id(object()) is None
 
 
-def test_fetch_jobs_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """Test successful job fetching flow."""
+def test_fetch_jobs_bootstraps_every_channel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Fetch the 24-hour bootstrap window from every folder channel."""
     mock_client = MockTelegramClient("session", 1, "hash")
+    mock_client.folders[0].include_peers.append(FakePeerChannel(channel_id=456))
+    cutoff = datetime(2026, 7, 2, 11, 0, tzinfo=timezone.utc)
+    mock_client.messages_by_channel = {
+        123: [
+            FakeMessage(3, "Job Post 1", cutoff + timedelta(hours=1)),
+            FakeMessage(2, "  ", cutoff + timedelta(minutes=30)),
+            FakeMessage(1, "Too old", cutoff - timedelta(seconds=1)),
+        ],
+        456: [
+            FakeMessage(20, "", cutoff + timedelta(hours=2)),
+            FakeMessage(19, "Job Post 2", cutoff + timedelta(hours=1)),
+        ],
+    }
 
     def mock_init(session: str, api_id: int, api_hash: str) -> Any:
         return mock_client
@@ -144,28 +174,59 @@ def test_fetch_jobs_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> N
     out_file = tmp_path / "jobs.json"
 
     async def run() -> None:
-        jobs = await fetch_jobs(
+        result = await fetch_jobs(
             session_path="dummy",
             api_id=1,
             api_hash="hash",
+            checkpoints={},
+            bootstrap_since=cutoff,
             folder_name="HR",
-            limit_per_channel=3,
             output_path=out_file,
             delay_seconds=0.0,
         )
-        assert len(jobs) == 2
-        assert jobs[0]["channel_id"] == 123
-        assert jobs[0]["message_id"] == 1
-        assert jobs[0]["text"] == "Job Post 1"
-        assert jobs[0]["url"] == "https://t.me/chan1/1"
-        assert jobs[0]["folder"] == "HR"
-        assert jobs[1]["message_id"] == 3
+        assert [job["message_id"] for job in result.posts] == [3, 19]
+        assert result.posts[0]["url"] == "https://t.me/chan1/3"
+        assert result.posts[0]["folder"] == "HR"
+        assert result.checkpoints == {123: 3, 456: 20}
+        assert result.discovered_channels == 2
+        assert result.failed_channels == []
 
         # Verify saved file
         with out_file.open(encoding="utf-8") as f:
             data = json.load(f)
             assert len(data) == 2
-            assert data[0]["message_id"] == 1
+            assert data[0]["message_id"] == 3
+
+    asyncio.run(run())
+
+
+def test_fetch_jobs_has_no_incremental_message_cap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Fetch every message newer than the durable channel checkpoint."""
+    mock_client = MockTelegramClient("session", 1, "hash")
+    now = datetime(2026, 7, 2, 12, 0, tzinfo=timezone.utc)
+    mock_client.messages_by_channel = {
+        123: [FakeMessage(i, f"Post {i}", now) for i in range(1, 151)]
+    }
+    monkeypatch.setattr(
+        "jobstack.telegram.auth.TelegramClient",
+        lambda session, api_id, api_hash: mock_client,
+    )
+
+    async def run() -> None:
+        result = await fetch_jobs(
+            session_path="dummy",
+            api_id=1,
+            api_hash="hash",
+            checkpoints={123: 20},
+            bootstrap_since=now - timedelta(hours=24),
+            output_path=tmp_path / "incremental.json",
+            delay_seconds=0.0,
+        )
+        assert len(result.posts) == 130
+        assert {post["message_id"] for post in result.posts} == set(range(21, 151))
+        assert result.checkpoints == {123: 150}
 
     asyncio.run(run())
 
@@ -186,6 +247,8 @@ def test_fetch_jobs_unauthorized(monkeypatch: pytest.MonkeyPatch) -> None:
                 session_path="dummy",
                 api_id=1,
                 api_hash="hash",
+                checkpoints={},
+                bootstrap_since=datetime.now(timezone.utc) - timedelta(hours=24),
                 folder_name="HR",
                 delay_seconds=0.0,
             )
@@ -206,47 +269,48 @@ def test_fetch_jobs_flood_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -
     out_file = tmp_path / "jobs.json"
 
     async def run() -> None:
-        jobs = await fetch_jobs(
+        result = await fetch_jobs(
             session_path="dummy",
             api_id=1,
             api_hash="hash",
+            checkpoints={},
+            bootstrap_since=datetime.now(timezone.utc) - timedelta(hours=24),
             folder_name="HR",
             output_path=out_file,
             delay_seconds=0.0,
         )
-        assert len(jobs) == 0
+        assert result.posts == []
+        assert result.failed_channels == [123]
 
     asyncio.run(run())
 
 
-def test_fetch_jobs_limit_channels(
+def test_fetch_jobs_isolates_failed_channel(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:
-    """Test that limit_channels cuts the fetch process short."""
+    """Continue fetching other channels when one channel remains unavailable."""
     mock_client = MockTelegramClient("session", 1, "hash")
-    # Make both channel 1 and channel 2 part of folder HR
     mock_client.folders[0].include_peers.append(FakePeerChannel(channel_id=456))
-
-    def mock_init(session: str, api_id: int, api_hash: str) -> Any:
-        return mock_client
-
-    monkeypatch.setattr("jobstack.telegram.auth.TelegramClient", mock_init)
-
-    out_file = tmp_path / "jobs_limited.json"
+    mock_client.failing_channels = {123}
+    now = datetime(2026, 7, 2, 12, tzinfo=timezone.utc)
+    mock_client.messages_by_channel[456] = [FakeMessage(9, "Available", now)]
+    monkeypatch.setattr(
+        "jobstack.telegram.auth.TelegramClient",
+        lambda session, api_id, api_hash: mock_client,
+    )
 
     async def run() -> None:
-        jobs = await fetch_jobs(
+        result = await fetch_jobs(
             session_path="dummy",
             api_id=1,
             api_hash="hash",
-            folder_name="HR",
-            limit_per_channel=3,
-            output_path=out_file,
+            checkpoints={123: 5},
+            bootstrap_since=now - timedelta(hours=24),
+            output_path=tmp_path / "isolated.json",
             delay_seconds=0.0,
-            limit_channels=1,
         )
-        # It should only fetch from 1 channel (Channel 1) which has 2 non-empty messages
-        assert len(jobs) == 2
-        assert all(j["channel_id"] == 123 for j in jobs)
+        assert result.failed_channels == [123]
+        assert result.checkpoints == {456: 9}
+        assert [post["message_id"] for post in result.posts] == [9]
 
     asyncio.run(run())

@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from telethon import TelegramClient
 from telethon.errors import FloodWaitError
@@ -23,16 +25,26 @@ logger = logging.getLogger(__name__)
 DEFAULT_OUTPUT_PATH = "/tmp/jobstack_telegram_jobs.json"
 
 
+@dataclass(frozen=True)
+class FetchResult:
+    """Posts and durable progress proposed by one Telegram fetch."""
+
+    posts: list[dict[str, Any]]
+    checkpoints: dict[int, int]
+    discovered_channels: int
+    failed_channels: list[int]
+
+
 async def fetch_jobs(
     session_path: str | Path,
     api_id: int,
     api_hash: str,
+    checkpoints: Mapping[int, int],
+    bootstrap_since: datetime,
     folder_name: str = "HR",
-    limit_per_channel: int = 100,
     output_path: str | Path = DEFAULT_OUTPUT_PATH,
     delay_seconds: float = 0.5,
-    limit_channels: int | None = None,
-) -> list[dict[str, Any]]:
+) -> FetchResult:
     """
     Fetch jobs from channels in the specified folder and save to a temporary file.
 
@@ -41,27 +53,26 @@ async def fetch_jobs(
         api_id: Telegram API ID.
         api_hash: Telegram API hash.
         folder_name: Name of the Telegram folder to fetch from.
-        limit_per_channel: Max messages to retrieve per channel.
+        checkpoints: Last successfully processed message ID by channel.
+        bootstrap_since: Oldest message time for channels without checkpoints.
         output_path: File path to save the JSON output.
         delay_seconds: Delay in seconds between reading different channels.
-        limit_channels: Maximum number of channels to fetch from (for testing).
-
     Returns:
-        List of fetched job message dictionaries.
+        Text posts plus proposed per-channel high-water marks.
     """
     client = await connect_client(session_path, api_id, api_hash)
     try:
         peer_ids = await _resolve_folder_peers(client, folder_name)
-        jobs = await _fetch_all_channels(
+        result = await _fetch_all_channels(
             client,
             peer_ids,
-            limit_per_channel,
+            checkpoints,
+            bootstrap_since,
             delay_seconds,
             folder_name,
-            limit_channels,
         )
-        _save_jobs_to_file(jobs, output_path)
-        return jobs
+        _save_jobs_to_file(result.posts, output_path)
+        return result
     finally:
         await client.disconnect()
 
@@ -127,89 +138,128 @@ def _input_peer_id(peer: Any) -> int | None:
 async def _fetch_all_channels(
     client: TelegramClient,
     peer_ids: set[int],
-    limit: int,
+    checkpoints: Mapping[int, int],
+    bootstrap_since: datetime,
     delay: float,
     folder_name: str,
-    limit_channels: int | None,
-) -> list[dict[str, Any]]:
+) -> FetchResult:
     """
     Iterate dialogs, match folder peer IDs, and fetch messages from each.
 
     Params:
         client: The authorized Telethon client.
         peer_ids: Set of folder peer IDs.
-        limit: Max messages to retrieve per channel.
+        checkpoints: Last successfully processed message ID by channel.
+        bootstrap_since: Oldest message time for unseen channels.
         delay: Delay between channel fetches.
         folder_name: Folder name.
-        limit_channels: Maximum number of channels to fetch from.
-
     Returns:
-        List of formatted job postings.
+        Aggregated text posts and per-channel progress.
     """
     jobs: list[dict[str, Any]] = []
-    fetched_channels = 0
+    proposed: dict[int, int] = {}
+    failed: list[int] = []
+    discovered = 0
     async for dialog in client.iter_dialogs():
-        if limit_channels is not None and fetched_channels >= limit_channels:
-            break
         peer_id = getattr(dialog.entity, "id", None)
         if peer_id not in peer_ids:
             continue
-        channel_jobs = await _fetch_channel_messages(client, dialog, limit, folder_name)
+        channel_id = int(peer_id)
+        discovered += 1
+        channel_result = await _fetch_channel_messages(
+            client,
+            dialog,
+            checkpoints.get(channel_id),
+            bootstrap_since,
+            folder_name,
+        )
+        if channel_result is None:
+            failed.append(channel_id)
+            continue
+        channel_jobs, high_water_mark = channel_result
         jobs.extend(channel_jobs)
-        fetched_channels += 1
+        proposed[channel_id] = high_water_mark
         await asyncio.sleep(delay)
-    return jobs
+    return FetchResult(jobs, proposed, discovered, failed)
 
 
 async def _fetch_channel_messages(
     client: TelegramClient,
     dialog: Any,
-    limit: int,
+    checkpoint: int | None,
+    bootstrap_since: datetime,
     folder_name: str,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int] | None:
     """
     Fetch and format messages from a single dialog.
 
     Params:
         client: The Telethon client.
         dialog: The Dialog object.
-        limit: Max messages to fetch.
+        checkpoint: Last successfully processed message ID, if any.
+        bootstrap_since: Oldest message time for an unseen channel.
         folder_name: Folder name.
 
     Returns:
-        List of formatted message dictionaries.
+        Formatted text posts and observed high-water mark, or None on failure.
     """
-    try:
-        return await _get_messages(client, dialog, limit, folder_name)
-    except FloodWaitError as exc:
-        logger.warning("Flood wait hit: sleeping %d seconds", exc.seconds)
-        await asyncio.sleep(exc.seconds)
-        return []
+    channel_id = getattr(dialog.entity, "id", None)
+    for attempt in range(2):
+        try:
+            return await _get_messages(
+                client,
+                dialog,
+                checkpoint,
+                bootstrap_since,
+                folder_name,
+            )
+        except FloodWaitError as exc:
+            if attempt == 0:
+                logger.warning("Flood wait hit: sleeping %d seconds", exc.seconds)
+                await asyncio.sleep(exc.seconds)
+                continue
+            error: Exception = exc
+        except Exception as exc:  # noqa: BLE001
+            error = exc
+        logger.warning(
+            "Telegram channel fetch failed channel_id=%s error=%s",
+            channel_id,
+            type(error).__name__,
+        )
+        return None
+    return None
 
 
 async def _get_messages(
     client: TelegramClient,
     dialog: Any,
-    limit: int,
+    checkpoint: int | None,
+    bootstrap_since: datetime,
     folder_name: str,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     """
     Get messages from standard client history.
 
     Params:
         client: The Telethon client.
         dialog: The Dialog object.
-        limit: Max messages to fetch.
+        checkpoint: Last successfully processed message ID, if any.
+        bootstrap_since: Oldest message time for an unseen channel.
         folder_name: Folder name.
 
     Returns:
-        List of formatted message dicts.
+        Formatted text posts and observed high-water mark.
     """
-    channel_jobs = []
-    async for message in client.iter_messages(dialog, limit=limit):
+    channel_jobs: list[dict[str, Any]] = []
+    high_water_mark = checkpoint or 0
+    min_id = checkpoint or 0
+    async for message in client.iter_messages(dialog, limit=None, min_id=min_id):
+        high_water_mark = max(high_water_mark, int(message.id))
+        if checkpoint is None and message.date and message.date < bootstrap_since:
+            break
         if message.text and message.text.strip():
             channel_jobs.append(_format_message(dialog, message, folder_name))
-    return channel_jobs
+    return channel_jobs, high_water_mark
 
 
 def _format_message(dialog: Any, message: Any, folder_name: str) -> dict[str, Any]:
