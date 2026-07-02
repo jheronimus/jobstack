@@ -1,8 +1,7 @@
 # Digest Format
 
 The digest is a compact Telegram summary of the vacancies selected for one
-user. It prioritises readable generated entries but preserves every useful
-vacancy when formatting or repair fails.
+user. It contains only validated, readable entries.
 
 ## Section order
 
@@ -10,28 +9,28 @@ Every digest contains these sections in this order:
 
 1. `Рекомендую` — strongest matches.
 2. `Можно рассмотреть` — relevant vacancies with meaningful reservations.
-3. `На всякий случай` — weaker matches followed by all fallback entries.
+3. `На всякий случай` — weaker matches.
 
 Classifier policy determines the normal section for an entry. Presentation
-code does not reinterpret its score. A fallback entry always moves to the end
-of `На всякий случай`, even when it was originally a strong match.
+code does not reinterpret its score.
 
 ## Normal entry
 
 Each formatted entry uses this information when available:
 
 ```text
-<Job title> — <Company>
-<Salary> · <Location> · <Work format>
-Почему подходит: <one or two factual sentences>
+<Job title> in <Company>, <Work format>, <Salary if specified>
+
+<Reasons for inclusion>
 <Vacancy link>
 ```
 
-Unknown fields are omitted rather than guessed. The title and vacancy link come
-from the source record, not generated LLM output. Entries within a section keep
-their classifier ranking.
+The title is the job-position title, not an article or Telegram post headline.
+Unknown fields are omitted without leaving empty labels or separators. The title
+and vacancy link come from the normalized source record, not generated LLM
+output. Entries within a section keep their classifier ranking.
 
-## Repair and fallback
+## Repair and omission
 
 Stage 3 validates generated entry content against its original vacancy:
 
@@ -39,32 +38,18 @@ Stage 3 validates generated entry content against its original vacancy:
 2. If generated content is truncated, incoherent, or structurally incomplete,
    ask the LLM to repair that entry using the original vacancy as ground truth.
 3. Revalidate the repaired entry.
-4. If repair still fails, render a fallback from the source title, source link,
-   and an original-text excerpt.
-
-A fallback entry uses this shape:
-
-```text
-<Source job title>
-Оригинальный текст: <safe excerpt from the vacancy>
-<Source vacancy link>
-```
-
-The excerpt may be shortened at a character boundary to fit Telegram, but the
-source link is retained. A vacancy is never removed solely because generated
-formatting failed.
+4. If repair still fails, omit the entry and record the reason. Never replace a
+   failed entry with the original ad text.
 
 ## Delivery invariants
 
 - Keep all three section headings; use `Нет подходящих вакансий.` when a normal
   section has no entries.
-- Place fallback entries after normal entries in `На всякий случай`.
+- Send exactly one message with at most 4096 characters.
+- Add entries by classifier rank and omit the lowest-ranked overflow entries.
 - Escape all source and generated text for the selected Telegram parse mode.
-- Split long digests only between entries, never inside an entry.
-- Repeat the active section heading when it continues in another message.
 - Do not request arbitrary vacancy URLs to test reachability.
-- Do not skip delivery while a safe source-text fallback can be rendered.
+- Do not invent or rewrite vacancy URLs.
 
-If the formatted digest cannot be delivered, render all selected vacancies as
-fallback entries and retry. Only a Telegram delivery failure may prevent the
-digest from reaching the user; it is recorded and surfaced to the operator.
+Only a Telegram delivery failure may prevent a validated digest from reaching
+the user; it is recorded and surfaced to the operator.
