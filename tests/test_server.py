@@ -558,7 +558,8 @@ def test_personal_save_and_stale_submit() -> None:
 
 def test_update_schedule_sets_collection_event() -> None:
     """POSTing a collection schedule update sets COLLECTION_SCHEDULE_CHANGED."""
-    from jobstack.server.app import COLLECTION_SCHEDULE_CHANGED, app
+    from jobstack.server.app import app
+    from jobstack.server.runners import COLLECTION_SCHEDULE_CHANGED
 
     COLLECTION_SCHEDULE_CHANGED.clear()
     client = TestClient(app)
@@ -571,7 +572,8 @@ def test_update_schedule_sets_collection_event() -> None:
 
 def test_update_schedule_hh_does_not_set_collection_event() -> None:
     """POSTing an HH schedule update does NOT set COLLECTION_SCHEDULE_CHANGED."""
-    from jobstack.server.app import COLLECTION_SCHEDULE_CHANGED, app
+    from jobstack.server.app import app
+    from jobstack.server.runners import COLLECTION_SCHEDULE_CHANGED
 
     COLLECTION_SCHEDULE_CHANGED.clear()
     client = TestClient(app)

@@ -11,8 +11,11 @@ import pytest
 import jobstack.bot.auth
 import jobstack.bot.setup
 import jobstack.server.app
+import jobstack.server.dashboard
 import jobstack.server.headhunter
 import jobstack.server.personal
+import jobstack.server.runners
+import jobstack.server.schedule
 import jobstack.server.users
 import jobstack.settings
 import jobstack.storage.db
@@ -29,6 +32,9 @@ def test_db_isolation(tmp_path: Path) -> Generator[None, None, None]:  # noqa: C
     # Patch in-place
     orig_settings = jobstack.settings.DB_PATH
     orig_app = getattr(jobstack.server.app, "DB_PATH", None)
+    orig_dashboard = getattr(jobstack.server.dashboard, "DB_PATH", None)
+    orig_runners = getattr(jobstack.server.runners, "DB_PATH", None)
+    orig_schedule = getattr(jobstack.server.schedule, "DB_PATH", None)
     orig_users = getattr(jobstack.server.users, "DB_PATH", None)
     orig_auth = getattr(jobstack.bot.auth, "DB_PATH", None)
     orig_setup = getattr(jobstack.bot.setup, "DB_PATH", None)
@@ -37,6 +43,9 @@ def test_db_isolation(tmp_path: Path) -> Generator[None, None, None]:  # noqa: C
 
     jobstack.settings.DB_PATH = db_file
     jobstack.server.app.DB_PATH = db_file
+    jobstack.server.dashboard.DB_PATH = db_file
+    jobstack.server.runners.DB_PATH = db_file
+    jobstack.server.schedule.DB_PATH = db_file
     jobstack.server.users.DB_PATH = db_file
     jobstack.bot.auth.DB_PATH = db_file
     jobstack.bot.setup.DB_PATH = db_file
@@ -53,6 +62,12 @@ def test_db_isolation(tmp_path: Path) -> Generator[None, None, None]:  # noqa: C
     jobstack.settings.DB_PATH = orig_settings
     if orig_app is not None:
         jobstack.server.app.DB_PATH = orig_app
+    if orig_dashboard is not None:
+        jobstack.server.dashboard.DB_PATH = orig_dashboard
+    if orig_runners is not None:
+        jobstack.server.runners.DB_PATH = orig_runners
+    if orig_schedule is not None:
+        jobstack.server.schedule.DB_PATH = orig_schedule
     if orig_users is not None:
         jobstack.server.users.DB_PATH = orig_users
     if orig_auth is not None:

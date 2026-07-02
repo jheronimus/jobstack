@@ -4,69 +4,17 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiosqlite
 import pytest
 from fastapi.testclient import TestClient
 
-import jobstack.bot.auth
-import jobstack.bot.setup
-import jobstack.server.app
-import jobstack.server.personal
-import jobstack.server.users
-import jobstack.settings
-import jobstack.storage.db
-from jobstack.storage.db import get_connection, run_migrations
-
 
 @pytest.fixture
 def anyio_backend() -> str:
     """Force anyio to use asyncio backend for these tests."""
     return "asyncio"
-
-
-@pytest.fixture(autouse=True)
-def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
-    """Configure SQLite database and patch all module references in-place."""
-    db_file = tmp_path / "test_bot.db"
-
-    # Store original values
-    orig_settings = jobstack.settings.DB_PATH
-    orig_app = getattr(jobstack.server.app, "DB_PATH", None)
-    orig_users = getattr(jobstack.server.users, "DB_PATH", None)
-    orig_auth = getattr(jobstack.bot.auth, "DB_PATH", None)
-    orig_setup = getattr(jobstack.bot.setup, "DB_PATH", None)
-    orig_personal = getattr(jobstack.server.personal, "DB_PATH", None)
-
-    # Patch in-place
-    jobstack.settings.DB_PATH = db_file
-    jobstack.server.app.DB_PATH = db_file
-    jobstack.server.users.DB_PATH = db_file
-    jobstack.bot.auth.DB_PATH = db_file
-    jobstack.bot.setup.DB_PATH = db_file
-    jobstack.server.personal.DB_PATH = db_file
-
-    conn = get_connection(db_file)
-    run_migrations(conn)
-    conn.close()
-
-    yield
-
-    # Restore in-place
-    jobstack.settings.DB_PATH = orig_settings
-    if orig_app is not None:
-        jobstack.server.app.DB_PATH = orig_app
-    if orig_users is not None:
-        jobstack.server.users.DB_PATH = orig_users
-    if orig_auth is not None:
-        jobstack.bot.auth.DB_PATH = orig_auth
-    if orig_setup is not None:
-        jobstack.bot.setup.DB_PATH = orig_setup
-    if orig_personal is not None:
-        jobstack.server.personal.DB_PATH = orig_personal
 
 
 @pytest.mark.anyio
@@ -396,8 +344,8 @@ async def test_digest_delivery_does_not_fallback_after_validation_error() -> Non
 @pytest.mark.anyio
 async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     """Test the modified background runner functions executing for 'me' user."""
-    from jobstack.server.app import (
-        app,
+    from jobstack.server.app import app
+    from jobstack.server.runners import (
         run_collection_in_background,
         run_hh_collection_in_background,
         run_hh_raise_in_background,
@@ -562,7 +510,7 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
 @pytest.mark.anyio
 async def test_run_identity_is_durable() -> None:
     """Changing me after trigger does not redirect an in-flight run."""
-    from jobstack.server.app import run_hh_collection_in_background
+    from jobstack.server.runners import run_hh_collection_in_background
     from jobstack.settings import DB_PATH
 
     # Seed two approved users with different cookies and queries
@@ -617,7 +565,7 @@ async def test_run_identity_is_durable() -> None:
 @pytest.mark.anyio
 async def test_collection_runner_preserves_progress_on_channel_failure() -> None:
     """Persist successful channels but fail the run when another channel fails."""
-    from jobstack.server.app import run_collection_in_background
+    from jobstack.server.runners import run_collection_in_background
     from jobstack.settings import DB_PATH
     from jobstack.telegram.fetch import FetchResult
 
@@ -687,7 +635,7 @@ async def test_pipeline_uses_current_window_and_persists_one_digest(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Successful compilation excludes ads already covered by a prior run."""
-    from jobstack.server.app import app, run_pipeline_in_background
+    from jobstack.server.runners import run_pipeline_in_background
     from jobstack.settings import DB_PATH
 
     caplog.set_level(logging.INFO)
@@ -727,17 +675,20 @@ async def test_pipeline_uses_current_window_and_persists_one_digest(
             "reasons": ["Подходит"],
         }
     ]
-    app.state.bot = AsyncMock()
-    with patch(
-        "jobstack.digest.classify.filter_and_classify_ads",
-        return_value=classifications,
-    ) as classify:
+    mock_bot = AsyncMock()
+    with (
+        patch(
+            "jobstack.digest.classify.filter_and_classify_ads",
+            return_value=classifications,
+        ) as classify,
+        patch("jobstack.server.bot.get_bot", return_value=mock_bot),
+    ):
         await run_pipeline_in_background(2)
 
     classified_ads = classify.call_args.args[0]
     assert [ad["fingerprint"] for ad in classified_ads] == ["new"]
     assert classify.call_args.kwargs["budget"].context_tokens == 512_000
-    app.state.bot.send_message.assert_awaited_once()
+    mock_bot.send_message.assert_awaited_once()
     async with aiosqlite.connect(DB_PATH) as db:
         row = await (await db.execute("SELECT digest_text FROM digests")).fetchone()
         assert row is not None
@@ -752,7 +703,7 @@ async def test_pipeline_uses_current_window_and_persists_one_digest(
 @pytest.mark.anyio
 async def test_collection_overlap_guard() -> None:
     """run_collection_in_background marks the row skipped when the lock is held."""
-    from jobstack.server.app import COLLECTION_LOCK, run_collection_in_background
+    from jobstack.server.runners import COLLECTION_LOCK, run_collection_in_background
     from jobstack.settings import DB_PATH
 
     async with aiosqlite.connect(DB_PATH) as db:

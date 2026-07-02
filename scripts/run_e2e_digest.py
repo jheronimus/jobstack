@@ -16,7 +16,7 @@ from jobstack.bot.delivery import send_digest
 from jobstack.digest.classify import filter_and_classify_ads
 from jobstack.digest.create import assemble_digest
 from jobstack.digest.validate import validate_digest
-from jobstack.server.app import _repair_digest_ads
+from jobstack.server.runners import _repair_digest_ads
 from jobstack.settings import (
     DB_PATH,
     LLM_CONTEXT_SAFETY_RATIO,
