@@ -1,12 +1,13 @@
-"""Compile a 20-channel digest preview and optionally send it once."""
+"""Compile a ~20-ad digest preview from Telegram and optionally send it once."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from aiogram import Bot
@@ -26,12 +27,14 @@ from jobstack.settings import (
     TELEGRAM_API_ID,
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_SESSION_PATH,
-    TELEGRAM_TEST_CHANNEL_LIMIT,
 )
 from jobstack.storage.db import get_connection, run_migrations
 from jobstack.telegram.fetch import fetch_jobs
 from jobstack.telegram.filter import filter_raw_telegram_posts
 from jobstack.telegram.store import save_normalized_ads, save_raw_posts
+
+MAX_ADS = int(os.getenv("E2E_MAX_ADS", "20"))
+LOOKBACK_HOURS = int(os.getenv("E2E_LOOKBACK_HOURS", "12"))
 
 
 def _load_configuration(conn: sqlite3.Connection) -> tuple[dict[str, Any], int, str]:
@@ -60,14 +63,24 @@ async def compile_preview(send: bool) -> None:
         LLM_MAX_OUTPUT_TOKENS,
     )
     try:
-        posts = await fetch_jobs(
+        since = datetime.now(timezone.utc) - timedelta(hours=LOOKBACK_HOURS)
+        result = await fetch_jobs(
             session_path=TELEGRAM_SESSION_PATH,
             api_id=TELEGRAM_API_ID,
             api_hash=TELEGRAM_API_HASH,
+            checkpoints={},
+            bootstrap_since=since,
             folder_name="HR",
-            limit_per_channel=5,
-            limit_channels=TELEGRAM_TEST_CHANNEL_LIMIT,
         )
+        posts = sorted(
+            result.posts,
+            key=lambda post: post.get("published_at") or "",
+            reverse=True,
+        )[:MAX_ADS]
+        if not posts:
+            print("No Telegram posts found in the lookback window.")
+            return
+
         save_raw_posts(conn, posts)
         normalized = await filter_raw_telegram_posts(
             posts,
