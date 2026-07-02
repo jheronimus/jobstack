@@ -244,6 +244,10 @@ async def index_page(request: Request) -> HTMLResponse:
     c_repeat = settings.get("collection_repeat_hours")
     col_run = await get_latest_run("collection_runs")
 
+    c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
+    c_hh_repeat = settings.get("hh_collection_repeat_hours")
+    hh_col_run = await get_latest_run("hh_collection_runs")
+
     shared_jobs = [
         _job_row(
             "collection",
@@ -255,6 +259,16 @@ async def index_page(request: Request) -> HTMLResponse:
             "posts_collected",
             "Collected {} posts",
         ),
+        _job_row(
+            "hh_collection",
+            "Headhunter Collection",
+            "Fetch raw jobs from global Headhunter search queries",
+            c_hh_run_at,
+            c_hh_repeat,
+            hh_col_run,
+            "jobs_collected",
+            "Collected {} jobs",
+        ),
     ]
 
     me_jobs: list[dict[str, Any]] = []
@@ -263,10 +277,6 @@ async def index_page(request: Request) -> HTMLResponse:
         p_run_at = settings.get("pipeline_run_at", "10:00")
         p_repeat = settings.get("pipeline_repeat_hours")
         pip_run = await get_latest_run_for_user("pipeline_runs", user_id)
-
-        c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
-        c_hh_repeat = settings.get("hh_collection_repeat_hours")
-        hh_col_run = await get_latest_run_for_user("hh_collection_runs", user_id)
 
         r_hh_run_at = settings.get("hh_raise_run_at", "07:00")
         r_hh_repeat = settings.get("hh_raise_repeat_hours")
@@ -286,16 +296,6 @@ async def index_page(request: Request) -> HTMLResponse:
                 pip_run,
                 "ads_processed",
                 "Processed {} ads",
-            ),
-            _job_row(
-                "hh_collection",
-                "Headhunter Collection",
-                "Fetch raw jobs from Headhunter search queries",
-                c_hh_run_at,
-                c_hh_repeat,
-                hh_col_run,
-                "jobs_collected",
-                "Collected {} jobs",
             ),
             _job_row(
                 "hh_raise",

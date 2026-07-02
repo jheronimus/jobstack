@@ -300,7 +300,7 @@ def test_dashboard_split_shared_and_me() -> None:
     assert response.status_code == 200
     assert "Shared Scheduler" in response.text
     assert "Telegram Collection" in response.text
-    assert "Headhunter Collection" not in response.text
+    assert "Headhunter Collection" in response.text
     assert "Digest Pipeline" not in response.text
     assert "Me" in response.text
 
