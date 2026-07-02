@@ -119,6 +119,36 @@ _MIGRATIONS: list[str] = [
         error_message TEXT
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        telegram_id INTEGER PRIMARY KEY,
+        telegram_name TEXT,
+        full_name TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'blocked')),
+        is_me INTEGER NOT NULL DEFAULT 0 CHECK (is_me IN (0, 1))
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS user_prefs (
+        telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+        custom_prompt TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS hh_sessions (
+        telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
+        cookies_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS digests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        digest_text TEXT NOT NULL
+    );
+    """,
 ]
 
 

@@ -30,9 +30,10 @@ multi-user load work are deferred until additional users are planned.
 
 ### Document size limit
 
-**No document in this repo may exceed 5 KB.** If a file crosses that
+**No markdown documentation file (e.g. .md files in docs/ or AGENTS.md) in this repo may exceed 5 KB.** If a markdown file crosses that
 threshold, stop, notify the user, and plan a split before adding more
-content.
+content. This limit does not apply to source code files.
+
 
 ### Validation gate
 

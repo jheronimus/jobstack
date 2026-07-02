@@ -19,24 +19,29 @@ from jobstack.headhunter.auth import is_unauthenticated, make_hh_session
 
 
 async def raise_resumes(
-    cookies_path: Path,
+    cookies_path: Path | None,
     target_url: str = "https://hh.ru/applicant/my_resumes",
     raise_window_minutes: int = 30,
     retry_delay_seconds: int = 60,
+    cookies: list[dict[str, Any]] | None = None,
 ) -> int:
     """
     Run the CV raise process in a background thread.
 
     Params:
-        cookies_path: Path to the cookies JSON file.
+        cookies_path: Path to the cookies JSON file (optional).
         target_url: The candidate resumes page.
         raise_window_minutes: Timeout window in minutes.
         retry_delay_seconds: Wait delay before retrying.
+        cookies: Optional list of parsed cookie dictionaries.
     Returns:
         Count of successfully clicked updates.
     """
-    with cookies_path.open(encoding="utf-8") as f:
-        cookies = json.load(f)
+    if cookies is None:
+        if not cookies_path:
+            raise ValueError("Either cookies or cookies_path must be provided.")
+        with cookies_path.open(encoding="utf-8") as f:
+            cookies = json.load(f)
     return await asyncio.to_thread(
         _raise_resumes_sync,
         cookies,

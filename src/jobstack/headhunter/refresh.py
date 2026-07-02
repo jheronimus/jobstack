@@ -25,28 +25,33 @@ from jobstack.headhunter.auth import is_unauthenticated, make_hh_session
 
 async def run_activity(
     conn: sqlite3.Connection,
-    cookies_path: Path,
+    cookies_path: Path | None,
     max_visits: int = 100,
     target_percent: int = 100,
     spread_minutes: int = 60,
     search_queries: list[str] | None = None,
+    cookies: list[dict[str, Any]] | None = None,
 ) -> int:
     """
     Run activity simulation in a background thread.
 
     Params:
         conn: SQLite connection.
-        cookies_path: Path to Headhunter cookies JSON.
+        cookies_path: Path to Headhunter cookies JSON (optional).
         max_visits: Maximum pages to visit in this run.
         target_percent: Target activity percentage to reach.
         spread_minutes: Time window in minutes to spread visits.
         search_queries: Search phrases to harvest live URLs.
+        cookies: Optional list of parsed cookie dictionaries.
     Returns:
         Number of vacancy pages visited.
     """
     urls = get_recent_hh_urls(conn, max_visits)
-    with cookies_path.open(encoding="utf-8") as f:
-        cookies = json.load(f)
+    if cookies is None:
+        if not cookies_path:
+            raise ValueError("Either cookies or cookies_path must be provided.")
+        with cookies_path.open(encoding="utf-8") as f:
+            cookies = json.load(f)
     queries = search_queries or ["product manager", "project manager", "marketing"]
     return await asyncio.to_thread(
         _run_activity_sync,

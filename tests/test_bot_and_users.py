@@ -1,0 +1,391 @@
+"""Unit tests for Telegram Bot handlers, middleware, and user admin."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Generator
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import aiosqlite
+import pytest
+from fastapi.testclient import TestClient
+
+import jobstack.bot.auth
+import jobstack.bot.setup
+import jobstack.server.app
+import jobstack.server.users
+import jobstack.settings
+import jobstack.storage.db
+from jobstack.storage.db import get_connection, run_migrations
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Force anyio to use asyncio backend for these tests."""
+    return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
+    """Configure SQLite database and patch all module references in-place."""
+    db_file = tmp_path / "test_bot.db"
+
+    # Store original values
+    orig_settings = jobstack.settings.DB_PATH
+    orig_app = getattr(jobstack.server.app, "DB_PATH", None)
+    orig_users = getattr(jobstack.server.users, "DB_PATH", None)
+    orig_auth = getattr(jobstack.bot.auth, "DB_PATH", None)
+    orig_setup = getattr(jobstack.bot.setup, "DB_PATH", None)
+
+    # Patch in-place
+    jobstack.settings.DB_PATH = db_file
+    jobstack.server.app.DB_PATH = db_file
+    jobstack.server.users.DB_PATH = db_file
+    jobstack.bot.auth.DB_PATH = db_file
+    jobstack.bot.setup.DB_PATH = db_file
+
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    conn.close()
+
+    yield
+
+    # Restore in-place
+    jobstack.settings.DB_PATH = orig_settings
+    if orig_app is not None:
+        jobstack.server.app.DB_PATH = orig_app
+    if orig_users is not None:
+        jobstack.server.users.DB_PATH = orig_users
+    if orig_auth is not None:
+        jobstack.bot.auth.DB_PATH = orig_auth
+    if orig_setup is not None:
+        jobstack.bot.setup.DB_PATH = orig_setup
+
+
+@pytest.mark.anyio
+async def test_get_me_user_and_cookies() -> None:
+    """Test db helpers for getting active 'me' user and their cookies."""
+    from jobstack.server.app import _get_hh_cookies, _get_me_user
+    from jobstack.settings import DB_PATH
+
+    with pytest.raises(ValueError, match="No approved 'me' user found"):
+        await _get_me_user()
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+            "VALUES (123, 'testuser', 'Test User', 'approved', 1);"
+        )
+        await db.execute(
+            "INSERT INTO user_prefs (telegram_id, custom_prompt) "
+            "VALUES (123, 'custom append');"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            "VALUES (123, "
+            '\'[{"name": "test_cookie", "value": "123"}]\', '
+            "'2026-07-02T12:00:00Z');"
+        )
+        await db.commit()
+
+    tg_id, custom_prompt = await _get_me_user()
+    assert tg_id == 123
+    assert custom_prompt == "custom append"
+
+    cookies = await _get_hh_cookies(123)
+    assert len(cookies) == 1
+    assert cookies[0]["name"] == "test_cookie"
+
+
+@pytest.mark.anyio
+async def test_bot_auth_middleware() -> None:
+    """Test AuthMiddleware registers pending and blocks non-approved users."""
+    from aiogram.types import Message
+
+    from jobstack.bot.auth import AuthMiddleware
+    from jobstack.settings import DB_PATH
+
+    middleware = AuthMiddleware()
+    handler = AsyncMock(return_value="handler_called")
+
+    # Mock Message and User
+    user = MagicMock()
+    user.id = 999
+    user.username = "testpending"
+    user.first_name = "Pending"
+    user.last_name = "User"
+
+    event = AsyncMock(spec=Message)
+    event.from_user = user
+    event.answer = AsyncMock()
+
+    data: dict = {}
+
+    # 1. New user registration
+    res = await middleware(handler, event, data)
+    assert res is None
+    event.answer.assert_called_with(
+        "Your request is pending operator approval. (Telegram ID: 999)"
+    )
+    handler.assert_not_called()
+
+    # 2. Blocked user check
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute("UPDATE users SET status = 'blocked' WHERE telegram_id = 999;")
+        await db.commit()
+
+    event.answer.reset_mock()
+    res = await middleware(handler, event, data)
+    assert res is None
+    event.answer.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_server_user_endpoints() -> None:
+    """Test user administration router endpoints."""
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+
+    # 1. GET /admin/users (initially empty list)
+    resp = client.get("/admin/users")
+    assert resp.status_code == 200
+    assert "No users registered yet" in resp.text
+
+    # Seed pending user
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+            "VALUES (555, 'pending_user', 'Pending Person', 'pending', 0);"
+        )
+        await db.commit()
+
+    # Verify user appears on page
+    resp = client.get("/admin/users")
+    assert resp.status_code == 200
+    assert "Pending Person" in resp.text
+
+    # 2. Approve user
+    resp = client.post(
+        "/admin/users/555/status",
+        data={"status": "approved"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert "approved" in resp.text
+
+    # 3. Set user as me
+    resp = client.post("/admin/users/555/set-me", follow_redirects=True)
+    assert resp.status_code == 200
+    assert "👉 Current Me" in resp.text
+
+    # 4. Demote user by setting status to blocked (should clear is_me)
+    resp = client.post(
+        "/admin/users/555/status",
+        data={"status": "blocked"},
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert "👉 Current Me" not in resp.text
+
+    # 5. Delete user
+    resp = client.post("/admin/users/555/delete", follow_redirects=True)
+    assert resp.status_code == 200
+    assert "No users registered yet" in resp.text
+
+
+@pytest.mark.anyio
+async def test_bot_setup_handlers() -> None:
+    """Test /custom_prompt and /hh_auth command handlers."""
+    from jobstack.bot.setup import (
+        cmd_custom_prompt,
+        cmd_help,
+        cmd_hh_auth,
+        cmd_start,
+        process_cookies,
+        process_custom_prompt,
+    )
+    from jobstack.settings import DB_PATH
+
+    message = AsyncMock()
+    message.from_user.id = 777
+    message.answer = AsyncMock()
+    state = AsyncMock()
+
+    # /start /help
+    await cmd_start(message)
+    message.answer.assert_called()
+
+    await cmd_help(message)
+    message.answer.assert_called()
+
+    # /custom_prompt (get)
+    await cmd_custom_prompt(message, state)
+    state.set_state.assert_called()
+
+    # Process custom prompt cancel
+    message.text = "/cancel"
+    await process_custom_prompt(message, state)
+    state.clear.assert_called()
+
+    # Process custom prompt success
+    message.text = "My new prompt append"
+    await process_custom_prompt(message, state)
+    message.answer.assert_called_with("✅ Custom prompt updated successfully!")
+
+    # Verify in DB
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT custom_prompt FROM user_prefs WHERE telegram_id = 777;"
+        ) as cursor:
+            row = await cursor.fetchone()
+            assert row is not None
+            assert row[0] == "My new prompt append"
+
+    # /hh_auth status check
+    await cmd_hh_auth(message, state)
+    state.set_state.assert_called()
+
+    # Process cookies cancel
+    message.text = "/cancel"
+    await process_cookies(message, state)
+    state.clear.assert_called()
+
+    # Process cookies validation failure (json parsing)
+    message.text = "invalid json"
+    await process_cookies(message, state)
+    message.answer.assert_any_call(
+        "❌ Invalid JSON format: Expecting value: line 1 column 1 (char 0). "
+        "Please try again or send /cancel."
+    )
+
+    # Process cookies validation failure (auth check fails)
+    message.text = '[{"name": "test", "value": "123"}]'
+    with patch("jobstack.bot.setup.check_hh_auth", return_value=(False, "Expired")):
+        await process_cookies(message, state)
+        message.answer.assert_any_call(
+            "❌ Validation failed: Expired. Please check your cookies and try again."
+        )
+
+    # Process cookies validation success
+    with patch(
+        "jobstack.bot.setup.check_hh_auth", return_value=(True, "Authenticated")
+    ):
+        await process_cookies(message, state)
+        message.answer.assert_any_call("✅ Headhunter authenticated successfully!")
+
+
+@pytest.mark.anyio
+async def test_digest_delivery_compilation() -> None:
+    """Test digest compilation formatting and splitting logic."""
+    from aiogram import Bot
+
+    from jobstack.bot.delivery import send_digest
+    from jobstack.digest.create import _assemble_sections as _assemble_digest_messages
+
+    s1 = ["Entry A"]
+    s2: list[str] = []
+    s3 = ["Entry C"]
+
+    msgs = _assemble_digest_messages(s1, s2, s3)
+    assert len(msgs) == 1
+    assert "🔥 Рекомендую" in msgs[0]
+
+    # Test delivery trigger
+    mock_bot = AsyncMock(spec=Bot)
+    ads = [
+        {
+            "fingerprint": "fp1",
+            "title": "Job A",
+            "url": "http://link",
+            "body": "text",
+            "work_mode": "remote",
+        }
+    ]
+    classifications = [{"fingerprint": "fp1", "fit": "strong", "reasons": ["great"]}]
+
+    await send_digest(mock_bot, 123, ads, classifications)
+    mock_bot.send_message.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_background_runners() -> None:
+    """Test the modified background runner functions executing for 'me' user."""
+    from jobstack.server.app import (
+        app,
+        run_hh_collection_in_background,
+        run_hh_raise_in_background,
+        run_hh_refresh_in_background,
+        run_pipeline_in_background,
+    )
+    from jobstack.settings import DB_PATH
+
+    # Seed 'me' user and cookies
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, telegram_name, full_name, status, is_me) "
+            "VALUES (888, 'me_user', 'Me User', 'approved', 1);"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            "VALUES (888, "
+            '\'[{"name": "c", "value": "v"}]\', '
+            "'2026-07-02T12:00:00Z');"
+        )
+        await db.execute(
+            "INSERT INTO ads (fingerprint, source, title, published_at, "
+            "added_at, updated_at, body, work_mode, contacts) "
+            "VALUES ('fp1', 'tg', 'Title', '2026', '2026', '2026', "
+            "'Body', 'remote', '[]');"
+        )
+        # Seed runs tables
+        await db.execute(
+            "INSERT INTO pipeline_runs (id, user_id, started_at, status) "
+            "VALUES (1, 888, '2026', 'running');"
+        )
+        await db.execute(
+            "INSERT INTO hh_collection_runs (id, started_at, status) "
+            "VALUES (1, '2026', 'running');"
+        )
+        await db.execute(
+            "INSERT INTO hh_raise_runs (id, started_at, status) "
+            "VALUES (1, '2026', 'running');"
+        )
+        await db.execute(
+            "INSERT INTO hh_refresh_runs (id, started_at, status) "
+            "VALUES (1, '2026', 'running');"
+        )
+        await db.commit()
+
+    app.state.bot = AsyncMock()
+
+    # 1. Pipeline run (classification fails -> fallback)
+    with patch(
+        "jobstack.digest.classify.filter_and_classify_ads",
+        side_effect=Exception("LLM error"),
+    ):
+        await run_pipeline_in_background(1)
+
+    # Verify run succeeded with fallbacks
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT status, ads_processed FROM pipeline_runs WHERE id = 1;"
+        ) as cursor:
+            row = await cursor.fetchone()
+            assert row is not None
+            assert row["status"] == "success"
+            assert row["ads_processed"] == 1
+
+    # 2. HH collection run
+    with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]):
+        await run_hh_collection_in_background(1)
+
+    # 3. HH raise run
+    with patch("jobstack.headhunter.raise.raise_resumes", return_value=1):
+        await run_hh_raise_in_background(1)
+
+    # 4. HH refresh run
+    with patch("jobstack.headhunter.refresh.run_activity", return_value=3):
+        await run_hh_refresh_in_background(1)

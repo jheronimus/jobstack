@@ -2,36 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
-from pathlib import Path
-from typing import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-
-
-@pytest.fixture(autouse=True)
-def test_db_setup(tmp_path: Path) -> Generator[None, None, None]:
-    """Configure temporary SQLite database path and run migrations."""
-    db_file = tmp_path / "test_webui.db"
-    orig_env = os.environ.get("DB_PATH")
-    os.environ["DB_PATH"] = str(db_file)
-
-    # Initialize schema
-    from jobstack.storage.db import get_connection, run_migrations
-
-    conn = get_connection(db_file)
-    run_migrations(conn)
-    conn.close()
-
-    yield
-
-    if orig_env is not None:
-        os.environ["DB_PATH"] = orig_env
-    else:
-        os.environ.pop("DB_PATH", None)
 
 
 def test_index_page() -> None:

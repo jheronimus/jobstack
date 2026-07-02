@@ -23,7 +23,8 @@ from jobstack.server.status import (
     check_hh_authenticated,
     check_telegram_authenticated,
 )
-from jobstack.settings import DB_PATH
+from jobstack.server.users import router as users_router
+from jobstack.settings import DB_PATH, TELEGRAM_BOT_TOKEN
 from jobstack.storage.db import get_connection, run_migrations
 
 HH_COOKIES_PATH = Path(__file__).parents[3] / "preseed" / "hh_cookies.json"
@@ -45,18 +46,54 @@ class ScheduleUpdate(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Run database schema migrations and seeding on application startup."""
+    """Run database migrations and concurrently run the Telegram Bot polling."""
     conn = get_connection(DB_PATH)
     try:
         run_migrations(conn)
     finally:
         conn.close()
-    yield
+
+    bot_task = None
+    if TELEGRAM_BOT_TOKEN:
+        from aiogram import Bot, Dispatcher
+
+        from jobstack.bot.auth import AuthMiddleware
+        from jobstack.bot.setup import router as bot_router
+
+        bot = Bot(token=TELEGRAM_BOT_TOKEN)
+        dp = Dispatcher()
+        dp.message.middleware(AuthMiddleware())
+        dp.include_router(bot_router)
+
+        app.state.bot = bot
+
+        async def run_bot() -> None:
+            try:
+                await dp.start_polling(bot)
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Telegram Bot polling failed: %s", exc)
+
+        bot_task = asyncio.create_task(run_bot())
+        logger.info("Telegram Bot started concurrently.")
+
+    try:
+        yield
+    finally:
+        if bot_task:
+            bot_task.cancel()
+            try:
+                await bot_task
+            except asyncio.CancelledError:
+                pass
+            logger.info("Telegram Bot stopped.")
+        if TELEGRAM_BOT_TOKEN and hasattr(app.state, "bot"):
+            await app.state.bot.session.close()
 
 
 app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+app.include_router(users_router)
 
 
 def cron_from_schedule(run_at: str, repeat_hours: int | None) -> str:
@@ -320,27 +357,60 @@ async def run_collection_in_background(run_id: int) -> None:
 
 
 async def run_pipeline_in_background(run_id: int) -> None:
-    """Simulate pipeline job in background."""
+    """Run digest classification pipeline and deliver via bot."""
     try:
-        await asyncio.sleep(3.0)
+        telegram_id, custom_prompt = await _get_me_user()
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM global_settings WHERE id = 1;"
+            ) as cursor:
+                gs = await cursor.fetchone()
+            async with db.execute("SELECT * FROM ads;") as cursor:
+                ads_rows = await cursor.fetchall()
+                ads = [dict(r) for r in ads_rows]
+
+        if not gs:
+            raise ValueError("Global settings not found.")
+
+        system_prompt = f"{gs['classify_prompt']}\n\n{custom_prompt}".strip()
+        from jobstack.digest.classify import filter_and_classify_ads
+
+        conn = get_connection(DB_PATH)
+        try:
+            classifications = await filter_and_classify_ads(
+                conn,
+                gs["openai_api_key"],
+                gs["openai_endpoint"],
+                gs["openai_model"],
+                system_prompt,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Classification failed, falling back to all ads: %s", exc)
+            classifications = [
+                {"fingerprint": ad["fingerprint"], "fit": "fallback"} for ad in ads
+            ]
+        finally:
+            conn.close()
+
+        from jobstack.bot.delivery import send_digest
+
+        bot = app.state.bot
+        await send_digest(bot, telegram_id, ads, classifications)
+
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                """
-                UPDATE pipeline_runs SET
-                    completed_at = ?, status = 'success', ads_processed = 7
-                WHERE id = ?;
-                """,
-                (datetime.now(timezone.utc).isoformat(), run_id),
+                "UPDATE pipeline_runs SET completed_at = ?, status = 'success', "
+                "ads_processed = ? WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), len(ads), run_id),
             )
             await db.commit()
     except Exception as exc:  # noqa: BLE001
+        logger.error("Pipeline run failed: %s", exc)
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
-                """
-                UPDATE pipeline_runs SET
-                    completed_at = ?, status = 'failed', error_message = ?
-                WHERE id = ?;
-                """,
+                "UPDATE pipeline_runs SET completed_at = ?, status = 'failed', "
+                "error_message = ? WHERE id = ?;",
                 (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
             )
             await db.commit()
@@ -352,10 +422,13 @@ async def run_hh_collection_in_background(run_id: int) -> None:
     from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
 
     try:
+        telegram_id, _ = await _get_me_user()
+        cookies = await _get_hh_cookies(telegram_id)
         vacancies = await fetch_vacancies(
-            HH_COOKIES_PATH,
+            None,
             ["product manager", "project manager", "marketing"],
             limit_per_query=2,
+            cookies=cookies,
         )
         conn = get_connection(DB_PATH)
         try:
@@ -388,7 +461,10 @@ async def run_hh_raise_in_background(run_id: int) -> None:
     raise_resumes = raise_mod.raise_resumes
 
     try:
-        raised = await raise_resumes(HH_COOKIES_PATH)
+        telegram_id, _ = await _get_me_user()
+        cookies = await _get_hh_cookies(telegram_id)
+        raised = await raise_resumes(None, cookies=cookies)
+
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
                 "UPDATE hh_raise_runs SET completed_at = ?, status = 'success', "
@@ -411,10 +487,12 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
     from jobstack.headhunter.refresh import run_activity
 
     try:
+        telegram_id, _ = await _get_me_user()
+        cookies = await _get_hh_cookies(telegram_id)
         conn = get_connection(DB_PATH)
         try:
             visited = await run_activity(
-                conn, HH_COOKIES_PATH, max_visits=5, spread_minutes=1
+                conn, None, max_visits=5, spread_minutes=1, cookies=cookies
             )
         finally:
             conn.close()
@@ -433,6 +511,40 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
                 (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
             )
             await db.commit()
+
+
+async def _get_me_user() -> tuple[int, str]:
+    """Get active 'me' user telegram_id and custom_prompt. Raise ValueError if none."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            """
+            SELECT u.telegram_id, p.custom_prompt
+            FROM users u
+            LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
+            WHERE u.is_me = 1 AND u.status = 'approved';
+            """
+        ) as cursor:
+            row = await cursor.fetchone()
+    if not row:
+        raise ValueError("No approved 'me' user found.")
+    return row["telegram_id"], row["custom_prompt"] or ""
+
+
+async def _get_hh_cookies(telegram_id: int) -> list[dict[str, Any]]:
+    """Get Headhunter cookies for the specified user."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT cookies_json FROM hh_sessions WHERE telegram_id = ?;",
+            (telegram_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if not row:
+        raise ValueError("No Headhunter cookies set.")
+    import json
+
+    return json.loads(row["cookies_json"])
 
 
 @app.post("/admin/schedule/{kind}")
@@ -483,6 +595,13 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
     if not runner:
         raise HTTPException(status_code=400, detail="Invalid job kind")
 
+    telegram_id = None
+    if kind != "collection":
+        try:
+            telegram_id, _ = await _get_me_user()
+        except ValueError:
+            telegram_id = 1
+
     now = datetime.now(timezone.utc).isoformat()
     table = f"{kind}_runs"
 
@@ -490,8 +609,8 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
         if kind == "pipeline":
             cursor = await db.execute(
                 f"INSERT INTO {table} (user_id, started_at, status) "
-                "VALUES (1, ?, 'running');",
-                (now,),
+                "VALUES (?, ?, 'running');",
+                (telegram_id, now),
             )
         else:
             cursor = await db.execute(

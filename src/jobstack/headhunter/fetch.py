@@ -21,22 +21,27 @@ from jobstack.headhunter.auth import make_hh_session
 
 
 async def fetch_vacancies(
-    cookies_path: Path,
+    cookies_path: Path | None,
     search_queries: list[str] | None = None,
     limit_per_query: int = 20,
+    cookies: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Fetch vacancies matching search queries from Headhunter.
 
     Params:
-        cookies_path: Path to the cookies JSON file.
+        cookies_path: Path to the cookies JSON file (optional).
         search_queries: Search queries to run.
         limit_per_query: Max vacancies to retrieve per query.
+        cookies: Optional list of parsed cookie dictionaries.
     Returns:
         List of parsed vacancy dictionaries.
     """
-    with cookies_path.open(encoding="utf-8") as f:
-        cookies = json.load(f)
+    if cookies is None:
+        if not cookies_path:
+            raise ValueError("Either cookies or cookies_path must be provided.")
+        with cookies_path.open(encoding="utf-8") as f:
+            cookies = json.load(f)
     queries = search_queries or ["product manager", "project manager"]
     return await asyncio.to_thread(
         _fetch_vacancies_sync,

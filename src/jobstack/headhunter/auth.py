@@ -123,21 +123,35 @@ def is_unauthenticated(driver: webdriver.Firefox) -> bool:
     return any(e.is_displayed() for e in elements)
 
 
-def check_hh_auth(cookies_path: Path, target_url: str) -> tuple[bool, str]:
+def check_hh_auth(
+    cookies_path: Path | None,
+    target_url: str,
+    cookies: list[dict[str, Any]] | None = None,
+) -> tuple[bool, str]:
     """
     Load cookies, run headless Firefox, and check login status.
 
     Params:
-        cookies_path: Path to cookies JSON file.
+        cookies_path: Path to cookies JSON file (optional).
         target_url: URL to test authentication on.
+        cookies: Optional direct list of parsed cookie dictionaries.
     Returns:
         A tuple of (is_authenticated, message).
     """
-    if not cookies_path.exists() or cookies_path.stat().st_size == 0:
-        return False, "Cookies file is missing or empty."
+    if cookies is None:
+        if (
+            not cookies_path
+            or not cookies_path.exists()
+            or cookies_path.stat().st_size == 0
+        ):
+            return False, "Cookies file is missing or empty."
+        try:
+            with cookies_path.open(encoding="utf-8") as f:
+                cookies = json.load(f)
+        except Exception as exc:  # noqa: BLE001
+            return False, f"Failed to load cookies file: {exc}"
+
     try:
-        with cookies_path.open(encoding="utf-8") as f:
-            cookies = json.load(f)
         with make_hh_session(cookies, target_url) as driver:
             try:
                 driver.get(target_url)
