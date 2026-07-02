@@ -33,6 +33,7 @@ from jobstack.settings import (
     DB_PATH,
     LLM_CONTEXT_SAFETY_RATIO,
     LLM_CONTEXT_TOKENS,
+    LLM_MAX_OUTPUT_TOKENS,
     TELEGRAM_API_HASH,
     TELEGRAM_API_ID,
     TELEGRAM_BOT_TOKEN,
@@ -615,7 +616,11 @@ def _record_repair_result(
 
 
 def _context_budget() -> ContextBudget:
-    return ContextBudget(LLM_CONTEXT_TOKENS, LLM_CONTEXT_SAFETY_RATIO)
+    return ContextBudget(
+        LLM_CONTEXT_TOKENS,
+        LLM_CONTEXT_SAFETY_RATIO,
+        LLM_MAX_OUTPUT_TOKENS,
+    )
 
 
 async def run_hh_collection_in_background(run_id: int) -> None:

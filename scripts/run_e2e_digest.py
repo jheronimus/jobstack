@@ -21,6 +21,7 @@ from jobstack.settings import (
     DB_PATH,
     LLM_CONTEXT_SAFETY_RATIO,
     LLM_CONTEXT_TOKENS,
+    LLM_MAX_OUTPUT_TOKENS,
     TELEGRAM_API_HASH,
     TELEGRAM_API_ID,
     TELEGRAM_BOT_TOKEN,
@@ -53,7 +54,11 @@ async def compile_preview(send: bool) -> None:
     conn = get_connection(DB_PATH)
     run_migrations(conn)
     settings, telegram_id, custom_prompt = _load_configuration(conn)
-    budget = ContextBudget(LLM_CONTEXT_TOKENS, LLM_CONTEXT_SAFETY_RATIO)
+    budget = ContextBudget(
+        LLM_CONTEXT_TOKENS,
+        LLM_CONTEXT_SAFETY_RATIO,
+        LLM_MAX_OUTPUT_TOKENS,
+    )
     try:
         posts = await fetch_jobs(
             session_path=TELEGRAM_SESSION_PATH,

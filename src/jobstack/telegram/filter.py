@@ -12,7 +12,11 @@ import logging
 import sqlite3
 from typing import Any
 
-from jobstack.agent.batch import ContextBudget, run_json_batches
+from jobstack.agent.batch import (
+    ContextBudget,
+    reserve_structured_output,
+    run_json_batches,
+)
 from jobstack.agent.prompt import execute_prompt
 
 logger = logging.getLogger(__name__)
@@ -73,7 +77,7 @@ async def filter_raw_telegram_posts(
         system_prompt=prompt,
         custom_prompt=custom_prompt,
         serialize=serialize,
-        reserve_output=lambda count: max(512, count * 300),
+        reserve_output=reserve_structured_output,
         execute=execute,
         parse=_parse_normalization_response,
         fingerprint=lambda item: str(item["source_fingerprint"]),

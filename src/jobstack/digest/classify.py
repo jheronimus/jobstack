@@ -12,7 +12,11 @@ import re
 import sqlite3
 from typing import Any
 
-from jobstack.agent.batch import ContextBudget, run_json_batches
+from jobstack.agent.batch import (
+    ContextBudget,
+    reserve_structured_output,
+    run_json_batches,
+)
 from jobstack.agent.prompt import execute_prompt
 
 logger = logging.getLogger(__name__)
@@ -92,7 +96,7 @@ async def filter_and_classify_ads(
         system_prompt=prompt,
         custom_prompt=custom_prompt,
         serialize=serialize,
-        reserve_output=lambda count: max(512, count * 220),
+        reserve_output=reserve_structured_output,
         execute=execute,
         parse=lambda raw, batch: _parse_classification_response(
             raw, [str(job["fingerprint"]) for job in batch]

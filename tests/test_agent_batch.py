@@ -13,6 +13,7 @@ from jobstack.agent.batch import (
     estimate_request_tokens,
     estimate_tokens,
     make_batches,
+    reserve_structured_output,
     run_json_batches,
 )
 from jobstack.storage.db import get_connection, run_migrations
@@ -45,6 +46,11 @@ def test_request_estimate_includes_chat_envelope() -> None:
     )
 
 
+def test_structured_output_reserves_reasoning_and_per_record_tokens() -> None:
+    assert reserve_structured_output(1) == 12_400
+    assert reserve_structured_output(10) == 16_000
+
+
 def test_make_batches_uses_largest_ordered_batch() -> None:
     records = [{"fingerprint": str(i), "text": "данные" * 8} for i in range(3)]
     budget = ContextBudget(context_tokens=300, safety_ratio=1.0)
@@ -60,6 +66,30 @@ def test_make_batches_uses_largest_ordered_batch() -> None:
 
     assert [item["fingerprint"] for item in batches[0]] == ["0", "1"]
     assert [item["fingerprint"] for item in batches[1]] == ["2"]
+
+
+def test_make_batches_respects_effective_output_ceiling() -> None:
+    records = [{"fingerprint": str(i), "text": "job"} for i in range(5)]
+    budget = ContextBudget(
+        context_tokens=10_000,
+        safety_ratio=1.0,
+        max_output_tokens=40,
+    )
+
+    batches = make_batches(
+        records,
+        system_prompt="rules",
+        custom_prompt="",
+        serialize=_serialize,
+        reserve_output=lambda count: count * 20,
+        budget=budget,
+    )
+
+    assert [[item["fingerprint"] for item in batch] for batch in batches] == [
+        ["0", "1"],
+        ["2", "3"],
+        ["4"],
+    ]
 
 
 def test_run_json_batches_retries_then_succeeds(tmp_path: Any) -> None:

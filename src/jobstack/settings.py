@@ -32,6 +32,7 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 # Temporary tuning guard for live Telegram collection.
 TELEGRAM_TEST_CHANNEL_LIMIT = int(os.getenv("TELEGRAM_TEST_CHANNEL_LIMIT", "20"))
 
-# Provider-safe MiniMax M3 planning defaults; both can be overridden at deploy time.
+# Provider-safe planning defaults; all can be overridden at deploy time.
 LLM_CONTEXT_TOKENS = int(os.getenv("LLM_CONTEXT_TOKENS", "512000"))
 LLM_CONTEXT_SAFETY_RATIO = float(os.getenv("LLM_CONTEXT_SAFETY_RATIO", "0.85"))
+LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "16000"))

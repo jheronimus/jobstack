@@ -16,6 +16,8 @@ ResultT = TypeVar("ResultT")
 
 logger = logging.getLogger(__name__)
 REQUEST_OVERHEAD_TOKENS = 32
+REASONING_RESERVE_TOKENS = 12_000
+STRUCTURED_RECORD_TOKENS = 400
 
 
 @dataclass(frozen=True)
@@ -24,17 +26,25 @@ class ContextBudget:
 
     context_tokens: int = 512_000
     safety_ratio: float = 0.85
+    max_output_tokens: int = 16_000
 
     def fits(self, input_tokens: int, output_tokens: int) -> bool:
         """Return whether the complete request stays inside the safe window."""
-        return input_tokens + output_tokens <= int(
-            self.context_tokens * self.safety_ratio
+        return (
+            output_tokens <= self.max_output_tokens
+            and input_tokens + output_tokens
+            <= int(self.context_tokens * self.safety_ratio)
         )
 
 
 def estimate_tokens(text: str) -> int:
     """Conservatively estimate mixed Russian/English tokens from UTF-8 bytes."""
     return max(1, (len(text.encode("utf-8")) + 2) // 3)
+
+
+def reserve_structured_output(record_count: int) -> int:
+    """Reserve hidden reasoning plus the visible JSON generated per record."""
+    return REASONING_RESERVE_TOKENS + record_count * STRUCTURED_RECORD_TOKENS
 
 
 def estimate_request_tokens(
