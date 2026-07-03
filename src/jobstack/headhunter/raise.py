@@ -34,6 +34,7 @@ async def raise_resumes(
     raise_window_minutes: int = 30,
     retry_delay_seconds: int = 60,
     cookies: list[dict[str, Any]] | None = None,
+    max_raises: int = 0,
 ) -> RaiseResult:
     """
     Run the CV raise process in a background thread.
@@ -44,6 +45,7 @@ async def raise_resumes(
         raise_window_minutes: Timeout window in minutes.
         retry_delay_seconds: Wait delay before retrying.
         cookies: Optional list of parsed cookie dictionaries.
+        max_raises: Stop after this many successful raises (0 = no limit).
     Returns:
         RaiseResult with discovered, actionable, and raised counts.
     """
@@ -58,6 +60,7 @@ async def raise_resumes(
         target_url,
         raise_window_minutes,
         retry_delay_seconds,
+        max_raises,
     )
 
 
@@ -66,6 +69,7 @@ def _raise_resumes_sync(
     target_url: str,
     raise_window_minutes: int,
     retry_delay_seconds: int,
+    max_raises: int = 0,
 ) -> RaiseResult:
     """Synchronous CV raise driver execution."""
     with make_hh_session(cookies, target_url) as driver:
@@ -76,14 +80,19 @@ def _raise_resumes_sync(
         time.sleep(2)
         if is_unauthenticated(driver):
             raise RuntimeError("Not authenticated on Headhunter.")
-        return _click_buttons(driver, raise_window_minutes)
+        return _click_buttons(driver, raise_window_minutes, max_raises)
 
 
 def _click_buttons(
     driver: webdriver.Firefox,
     window_minutes: int,
+    max_raises: int = 0,
 ) -> RaiseResult:
-    """Iterate and click actionable raise buttons within the time window."""
+    """Iterate and click actionable raise buttons within the time window.
+
+    Args:
+        max_raises: Stop after this many successful raises (0 = no limit).
+    """
     start = time.monotonic()
     clicked = 0
     stuck: set[str] = set()
@@ -94,6 +103,8 @@ def _click_buttons(
     actionable = 0
 
     while limit == 0 or (time.monotonic() - start) < limit:
+        if max_raises > 0 and clicked >= max_raises:
+            break
         buttons = _find_buttons(driver, stuck)
         discovered += len(buttons)
         actionable += sum(1 for btn in buttons if _is_actionable(btn))

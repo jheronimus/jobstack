@@ -8,7 +8,7 @@ from typing import Any
 import aiosqlite
 from croniter import croniter
 
-from jobstack.server.collection_schedule import cron_expression
+from jobstack.server.scheduler import cron_expression
 from jobstack.settings import DB_PATH
 
 

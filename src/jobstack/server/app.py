@@ -18,7 +18,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from jobstack.server.bot import start_bot_task
-from jobstack.server.collection_schedule import run_collection_scheduler
 from jobstack.server.dashboard import (
     get_latest_run,
     get_latest_run_for_user,
@@ -34,10 +33,19 @@ from jobstack.server.personal import (
 from jobstack.server.personal import router as personal_router
 from jobstack.server.runners import (
     COLLECTION_SCHEDULE_CHANGED,
+    HH_COLLECTION_SCHEDULE_CHANGED,
+    HH_RAISE_SCHEDULE_CHANGED,
+    HH_REFRESH_SCHEDULE_CHANGED,
+    PIPELINE_SCHEDULE_CHANGED,
     RUNNERS,
     run_collection_in_background,
+    run_hh_collection_in_background,
+    run_hh_raise_in_background,
+    run_hh_refresh_in_background,
+    run_pipeline_in_background,
 )
 from jobstack.server.schedule import router as schedule_router
+from jobstack.server.scheduler import run_scheduler
 from jobstack.server.status import (
     check_ai_accessible,
     check_hh_authenticated,
@@ -67,20 +75,69 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         conn.close()
 
     bot_task = await start_bot_task(app)
-    collection_scheduler_task = asyncio.create_task(
-        run_collection_scheduler(
-            DB_PATH, run_collection_in_background, COLLECTION_SCHEDULE_CHANGED
-        )
-    )
+    scheduler_tasks = [
+        asyncio.create_task(
+            run_scheduler(
+                DB_PATH,
+                "collection",
+                "collection_runs",
+                run_collection_in_background,
+                COLLECTION_SCHEDULE_CHANGED,
+                personal=False,
+            )
+        ),
+        asyncio.create_task(
+            run_scheduler(
+                DB_PATH,
+                "pipeline",
+                "pipeline_runs",
+                run_pipeline_in_background,
+                PIPELINE_SCHEDULE_CHANGED,
+                personal=True,
+            )
+        ),
+        asyncio.create_task(
+            run_scheduler(
+                DB_PATH,
+                "hh_collection",
+                "hh_collection_runs",
+                run_hh_collection_in_background,
+                HH_COLLECTION_SCHEDULE_CHANGED,
+                personal=False,
+            )
+        ),
+        asyncio.create_task(
+            run_scheduler(
+                DB_PATH,
+                "hh_raise",
+                "hh_raise_runs",
+                run_hh_raise_in_background,
+                HH_RAISE_SCHEDULE_CHANGED,
+                personal=True,
+            )
+        ),
+        asyncio.create_task(
+            run_scheduler(
+                DB_PATH,
+                "hh_refresh",
+                "hh_refresh_runs",
+                run_hh_refresh_in_background,
+                HH_REFRESH_SCHEDULE_CHANGED,
+                personal=True,
+            )
+        ),
+    ]
 
     try:
         yield
     finally:
-        collection_scheduler_task.cancel()
-        try:
-            await collection_scheduler_task
-        except asyncio.CancelledError:
-            pass
+        for task in scheduler_tasks:
+            task.cancel()
+        for task in scheduler_tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         if bot_task:
             bot_task.cancel()
             try:

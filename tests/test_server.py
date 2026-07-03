@@ -584,7 +584,7 @@ def test_update_schedule_hh_does_not_set_collection_event() -> None:
 
 
 def test_lifespan_starts_and_cancels_scheduler() -> None:
-    """Lifespan starts the collection scheduler task and cancels it on exit."""
+    """Lifespan starts scheduler tasks and cancels them on exit."""
     import asyncio
 
     started = False
@@ -602,13 +602,13 @@ def test_lifespan_starts_and_cancels_scheduler() -> None:
     async def run() -> None:
         import jobstack.server.app as app_mod
 
-        original = app_mod.run_collection_scheduler
-        app_mod.run_collection_scheduler = fake_scheduler
+        original = app_mod.run_scheduler
+        app_mod.run_scheduler = fake_scheduler
         try:
             async with app_mod.lifespan(app_mod.app):
                 await asyncio.sleep(0)  # yield so create_task runs fake_scheduler
         finally:
-            app_mod.run_collection_scheduler = original
+            app_mod.run_scheduler = original
 
     asyncio.run(run())
     assert started

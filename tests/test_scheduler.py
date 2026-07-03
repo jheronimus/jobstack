@@ -1,4 +1,4 @@
-"""Unit tests for the Telegram collection scheduler."""
+"""Unit tests for the generic job scheduler."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock
 import aiosqlite
 import pytest
 
-from jobstack.server.collection_schedule import (
+from jobstack.server.scheduler import (
     cron_expression,
     next_occurrence,
-    run_collection_scheduler,
+    run_scheduler,
 )
 from jobstack.storage.db import get_connection, run_migrations
 
@@ -55,7 +55,7 @@ def test_cron_expression_hourly() -> None:
 
 
 # ---------------------------------------------------------------------------
-# run_collection_scheduler — immediate timeout (fires once)
+# run_scheduler (personal=False) — shared job, immediate timeout
 # ---------------------------------------------------------------------------
 
 
@@ -76,7 +76,6 @@ async def test_scheduler_fires_and_creates_run_row(tmp_path: Path) -> None:
         call_count += 1
         if call_count == 1:
             return False  # timeout fires the collection
-        # Second call: cancel the scheduler
         raise asyncio.CancelledError
 
     now_calls = 0
@@ -88,15 +87,17 @@ async def test_scheduler_fires_and_creates_run_row(tmp_path: Path) -> None:
         return fixed_now
 
     with pytest.raises(asyncio.CancelledError):
-        await run_collection_scheduler(
+        await run_scheduler(
             db_path,
+            "collection",
+            "collection_runs",
             runner,
             changed,
+            personal=False,
             now=fake_now,
             wait=immediate_wait,
         )
 
-    # Should have called runner exactly once
     runner.assert_awaited_once()
     run_id = runner.call_args.args[0]
 
@@ -121,7 +122,6 @@ async def test_scheduler_recalculates_on_event_then_fires(tmp_path: Path) -> Non
     db_path = tmp_path / "sched2.db"
     conn = get_connection(db_path)
     run_migrations(conn)
-    # Override schedule to something identifiable after the event
     conn.execute(
         "UPDATE global_settings "
         "SET collection_run_at = '00:05', collection_repeat_hours = 1 "
@@ -140,22 +140,23 @@ async def test_scheduler_recalculates_on_event_then_fires(tmp_path: Path) -> Non
         if call_count == 1:
             return True  # event fires — recalculate, no run
         if call_count == 2:
-            return False  # timeout — run the collection
+            return False  # timeout — run
         raise asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
-        await run_collection_scheduler(
+        await run_scheduler(
             db_path,
+            "collection",
+            "collection_runs",
             runner,
             changed,
+            personal=False,
             now=lambda: _dt(12, 6),
             wait=staged_wait,
         )
 
-    # Runner called exactly once (on second wait)
     runner.assert_awaited_once()
 
-    # Verify no spurious row was created for the first (event) iteration
     async with aiosqlite.connect(db_path) as db:
         count = await (
             await db.execute("SELECT COUNT(*) FROM collection_runs;")
@@ -184,10 +185,13 @@ async def test_scheduler_cancellation_propagates(tmp_path: Path) -> None:
         raise asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
-        await run_collection_scheduler(
+        await run_scheduler(
             db_path,
+            "collection",
+            "collection_runs",
             runner,
             changed,
+            personal=False,
             now=lambda: _dt(12, 6),
             wait=cancel_immediately,
         )
@@ -200,3 +204,55 @@ async def test_scheduler_cancellation_propagates(tmp_path: Path) -> None:
         ).fetchone()
     assert count is not None
     assert count[0] == 0
+
+
+# ---------------------------------------------------------------------------
+# personal=True — fires once per approved user
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_scheduler_personal_fires_per_user(tmp_path: Path) -> None:
+    """With personal=True, one run row per approved user is inserted."""
+    db_path = tmp_path / "personal.db"
+    conn = get_connection(db_path)
+    run_migrations(conn)
+    _insert = (
+        "INSERT OR IGNORE INTO users "
+        "(telegram_id, telegram_name, full_name, status, is_me) "
+        "VALUES (?, ?, ?, ?, 0);"
+    )
+    conn.execute(_insert, (111, "alice", "Alice", "approved"))
+    conn.execute(_insert, (222, "bob", "Bob", "approved"))
+    conn.execute(_insert, (333, "eve", "Eve", "pending"))  # not approved
+    conn.commit()
+    conn.close()
+
+    call_count = 0
+    runner = AsyncMock()
+
+    async def once_then_cancel(ev: asyncio.Event, delay: float) -> bool:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return False  # fire
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_scheduler(
+            db_path,
+            "pipeline",
+            "pipeline_runs",
+            runner,
+            asyncio.Event(),
+            personal=True,
+            now=lambda: _dt(8, 0),
+            wait=once_then_cancel,
+        )
+
+    assert runner.await_count == 2
+    async with aiosqlite.connect(db_path) as db:
+        rows = await (
+            await db.execute("SELECT user_id FROM pipeline_runs ORDER BY user_id;")
+        ).fetchall()
+    assert [r[0] for r in rows] == [111, 222]

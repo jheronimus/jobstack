@@ -8,9 +8,15 @@ import aiosqlite
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from jobstack.server.collection_schedule import cron_expression
 from jobstack.server.dashboard import get_next_run_label
-from jobstack.server.runners import COLLECTION_SCHEDULE_CHANGED
+from jobstack.server.runners import (
+    COLLECTION_SCHEDULE_CHANGED,
+    HH_COLLECTION_SCHEDULE_CHANGED,
+    HH_RAISE_SCHEDULE_CHANGED,
+    HH_REFRESH_SCHEDULE_CHANGED,
+    PIPELINE_SCHEDULE_CHANGED,
+)
+from jobstack.server.scheduler import cron_expression
 from jobstack.settings import DB_PATH
 
 router = APIRouter()
@@ -42,8 +48,14 @@ async def update_schedule(kind: str, body: ScheduleUpdate) -> dict[str, Any]:
         )
         await db.commit()
 
-    if kind == "collection":
-        COLLECTION_SCHEDULE_CHANGED.set()
+    _SCHEDULE_CHANGED = {
+        "collection": COLLECTION_SCHEDULE_CHANGED,
+        "pipeline": PIPELINE_SCHEDULE_CHANGED,
+        "hh_collection": HH_COLLECTION_SCHEDULE_CHANGED,
+        "hh_raise": HH_RAISE_SCHEDULE_CHANGED,
+        "hh_refresh": HH_REFRESH_SCHEDULE_CHANGED,
+    }
+    _SCHEDULE_CHANGED[kind].set()
 
     cron_expr = cron_expression(body.run_at, body.repeat_hours)
     return {

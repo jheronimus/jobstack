@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
@@ -32,9 +33,14 @@ logger = logging.getLogger(__name__)
 
 # Process-local lock shared by manual and scheduled Telegram collection.
 COLLECTION_LOCK = asyncio.Lock()
-# Signalled when the collection schedule row changes; causes the scheduler
-# to recalculate the next occurrence without waiting for the old deadline.
+
+# Per-kind events; signalled when a schedule row changes so the scheduler
+# recalculates the next occurrence without waiting for the old deadline.
 COLLECTION_SCHEDULE_CHANGED = asyncio.Event()
+PIPELINE_SCHEDULE_CHANGED = asyncio.Event()
+HH_COLLECTION_SCHEDULE_CHANGED = asyncio.Event()
+HH_RAISE_SCHEDULE_CHANGED = asyncio.Event()
+HH_REFRESH_SCHEDULE_CHANGED = asyncio.Event()
 
 PERSONAL_RUN_TABLES = frozenset(
     {"pipeline_runs", "hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"}
@@ -426,7 +432,11 @@ async def run_hh_collection_in_background(run_id: int) -> None:
 
 
 async def run_hh_raise_in_background(run_id: int) -> None:
-    """Run Headhunter resume raise in background."""
+    """Run Headhunter resume raise in background, one CV at a time.
+
+    Raises each actionable CV separately, sleeping a random 5-15 minutes between
+    iterations to avoid burst activity patterns on HH.
+    """
     import importlib
 
     from jobstack.server.personal import get_hh_cookies
@@ -437,17 +447,34 @@ async def run_hh_raise_in_background(run_id: int) -> None:
     try:
         user_id = await _get_run_user("hh_raise_runs", run_id)
         cookies = await get_hh_cookies(user_id)
-        raise_result = await raise_resumes(None, cookies=cookies)
-        raised = raise_result.raised
+        total_raised = 0
+        total_discovered = 0
+        total_actionable = 0
+        first = True
+        while True:
+            if not first:
+                delay = random.uniform(300, 900)  # 5-15 min
+                logger.info(
+                    "HH raise run_id=%s sleeping %.0fs before next CV",
+                    run_id,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            first = False
+            result = await raise_resumes(None, cookies=cookies, max_raises=1)
+            total_discovered += result.discovered
+            total_actionable += result.actionable
+            total_raised += result.raised
+            if result.actionable == 0:
+                break
         logger.info(
             "HH raise summary run_id=%s discovered=%s actionable=%s raised=%s",
             run_id,
-            raise_result.discovered,
-            raise_result.actionable,
-            raised,
+            total_discovered,
+            total_actionable,
+            total_raised,
         )
-
-        await _mark_run_success(run_id, "hh_raise_runs", "resumes_raised", raised)
+        await _mark_run_success(run_id, "hh_raise_runs", "resumes_raised", total_raised)
     except Exception as exc:  # noqa: BLE001
         await _mark_run_failed(run_id, "hh_raise_runs", str(exc))
 
