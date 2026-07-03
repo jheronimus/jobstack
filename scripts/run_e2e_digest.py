@@ -27,15 +27,13 @@ from jobstack.digest.create import assemble_digest
 from jobstack.digest.validate import validate_digest
 from jobstack.settings import (
     DB_PATH,
-    LLM_CONTEXT_TOKENS,
     LLM_CONTEXT_SAFETY_RATIO,
+    LLM_CONTEXT_TOKENS,
     LLM_MAX_OUTPUT_TOKENS,
 )
 from jobstack.storage.db import get_connection, run_migrations
 
-logging.basicConfig(
-    level=logging.INFO, format="%(levelname)s %(name)s %(message)s"
-)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("e2e")
 
 AD_LIMIT = 20
@@ -124,8 +122,7 @@ async def main() -> None:
 
     # ── Persist ─────────────────────────────────────────────────────────
     conn.execute(
-        "INSERT INTO digests (telegram_id, created_at, digest_text) "
-        "VALUES (?, ?, ?)",
+        "INSERT INTO digests (telegram_id, created_at, digest_text) VALUES (?, ?, ?)",
         (telegram_id, now.isoformat(), message),
     )
     conn.execute(
