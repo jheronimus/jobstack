@@ -56,7 +56,13 @@ from jobstack.settings import DB_PATH, TELEGRAM_BOT_TOKEN
 from jobstack.storage.db import get_connection, run_migrations
 
 logger = logging.getLogger(__name__)
-logging.getLogger("jobstack").setLevel(logging.INFO)
+_js_logger = logging.getLogger("jobstack")
+_js_logger.setLevel(logging.INFO)
+_handler = logging.StreamHandler()
+_handler.setFormatter(
+    logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+)
+_js_logger.addHandler(_handler)
 
 SERVER_DIR = Path(__file__).parent
 TEMPLATES_DIR = SERVER_DIR / "templates"
