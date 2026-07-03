@@ -342,27 +342,27 @@ def _budget() -> ContextBudget:
 
 async def _resolve_credentials() -> tuple[str, str, str, str, str, str]:
     """Return (api_key, endpoint, model, filter_prompt, classify_prompt, bot_token)."""
-    api_key = os.getenv("OPENAI_API_KEY", "")
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cur = await db.execute(
-            "SELECT openai_endpoint, openai_model, filter_prompt, classify_prompt "
-            "FROM global_settings WHERE id = 1"
+            "SELECT openai_endpoint, openai_model, openai_api_key, "
+            "filter_prompt, classify_prompt FROM global_settings WHERE id = 1"
         )
         row = await cur.fetchone()
 
     if row is None:
         raise RuntimeError("global_settings row missing — seed the DB first.")
 
+    api_key = row["openai_api_key"]
     endpoint = row["openai_endpoint"]
     model = row["openai_model"]
     filter_prompt = row["filter_prompt"]
     classify_prompt = row["classify_prompt"]
 
     if not api_key:
-        raise RuntimeError("OPENAI_API_KEY not set in environment.")
+        raise RuntimeError("openai_api_key is empty — configure via Admin WebUI.")
     if not bot_token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set in environment.")
     if not filter_prompt.strip():
