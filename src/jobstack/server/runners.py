@@ -410,7 +410,6 @@ async def run_hh_collection_in_background(run_id: int) -> None:
         vacancies = await fetch_vacancies(
             None,
             queries,
-            limit_per_query=2,
             cookies=cookies,
         )
         conn = get_connection(DB_PATH)
