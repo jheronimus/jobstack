@@ -465,8 +465,15 @@ async def main() -> None:
     save_normalized_ads(conn, normalized)
     logger.info("Saved %d normalized ads to DB", len(normalized))
 
-    # ── Step 2: Classification ────────────────────────────────────────────
-    ads = [dict(row) for row in conn.execute("SELECT * FROM ads").fetchall()]
+    # ── Step 2: Classification — only classify the newly inserted ads ────
+    norm_fps = [a["fingerprint"] for a in normalized]
+    placeholders = ",".join("?" for _ in norm_fps)
+    ads = [
+        dict(row)
+        for row in conn.execute(
+            f"SELECT * FROM ads WHERE fingerprint IN ({placeholders})", norm_fps
+        ).fetchall()
+    ]
     logger.info("Classifying %d ads…", len(ads))
 
     classifications = await filter_and_classify_ads(
