@@ -75,7 +75,9 @@ async def main() -> None:
     ads = [
         dict(row)
         for row in conn.execute(
-            "SELECT * FROM ads WHERE employer IS NOT NULL ORDER BY added_at DESC LIMIT ?", (AD_LIMIT,)
+            "SELECT * FROM ads WHERE employer IS NOT NULL "
+            "ORDER BY added_at DESC LIMIT ?",
+            (AD_LIMIT,),
         ).fetchall()
     ]
     logger.info("Selected %d most recent ads", len(ads))
