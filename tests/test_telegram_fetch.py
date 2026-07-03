@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncGenerator
@@ -171,8 +170,6 @@ def test_fetch_jobs_bootstraps_every_channel(
 
     monkeypatch.setattr("jobstack.telegram.auth.TelegramClient", mock_init)
 
-    out_file = tmp_path / "jobs.json"
-
     async def run() -> None:
         result = await fetch_jobs(
             session_path="dummy",
@@ -181,7 +178,6 @@ def test_fetch_jobs_bootstraps_every_channel(
             checkpoints={},
             bootstrap_since=cutoff,
             folder_name="HR",
-            output_path=out_file,
             delay_seconds=0.0,
         )
         assert [job["message_id"] for job in result.posts] == [3, 19]
@@ -190,12 +186,6 @@ def test_fetch_jobs_bootstraps_every_channel(
         assert result.checkpoints == {123: 3, 456: 20}
         assert result.discovered_channels == 2
         assert result.failed_channels == []
-
-        # Verify saved file
-        with out_file.open(encoding="utf-8") as f:
-            data = json.load(f)
-            assert len(data) == 2
-            assert data[0]["message_id"] == 3
 
     asyncio.run(run())
 
@@ -221,7 +211,6 @@ def test_fetch_jobs_has_no_incremental_message_cap(
             api_hash="hash",
             checkpoints={123: 20},
             bootstrap_since=now - timedelta(hours=24),
-            output_path=tmp_path / "incremental.json",
             delay_seconds=0.0,
         )
         assert len(result.posts) == 130
@@ -266,8 +255,6 @@ def test_fetch_jobs_flood_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -
 
     monkeypatch.setattr("jobstack.telegram.auth.TelegramClient", mock_init)
 
-    out_file = tmp_path / "jobs.json"
-
     async def run() -> None:
         result = await fetch_jobs(
             session_path="dummy",
@@ -276,7 +263,6 @@ def test_fetch_jobs_flood_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -
             checkpoints={},
             bootstrap_since=datetime.now(timezone.utc) - timedelta(hours=24),
             folder_name="HR",
-            output_path=out_file,
             delay_seconds=0.0,
         )
         assert result.posts == []
@@ -306,7 +292,6 @@ def test_fetch_jobs_isolates_failed_channel(
             api_hash="hash",
             checkpoints={123: 5},
             bootstrap_since=now - timedelta(hours=24),
-            output_path=tmp_path / "isolated.json",
             delay_seconds=0.0,
         )
         assert result.failed_channels == [123]

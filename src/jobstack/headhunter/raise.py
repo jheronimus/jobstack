@@ -76,13 +76,12 @@ def _raise_resumes_sync(
         time.sleep(2)
         if is_unauthenticated(driver):
             raise RuntimeError("Not authenticated on Headhunter.")
-        return _click_buttons(driver, raise_window_minutes, retry_delay_seconds)
+        return _click_buttons(driver, raise_window_minutes)
 
 
 def _click_buttons(
     driver: webdriver.Firefox,
     window_minutes: int,
-    retry_delay: int,
 ) -> RaiseResult:
     """Iterate and click actionable raise buttons within the time window."""
     start = time.monotonic()
@@ -103,10 +102,14 @@ def _click_buttons(
             break
         btn = available[0]
         key = _button_key(btn)
-        if _click_and_verify(driver, btn, key, retry_delay):
+        if _click_and_verify(driver, btn):
             clicked += 1
             clicked_keys.add(key)
-            _reload_and_rediscover(driver, target_url=driver.current_url)
+            try:
+                driver.get(driver.current_url)
+            except Exception:  # noqa: BLE001
+                driver.execute_script("window.stop();")
+            time.sleep(2)
             # After reload, skip any button whose stable key we already raised.
             stuck.update(clicked_keys)
         else:
@@ -120,15 +123,6 @@ def _is_actionable(button: Any) -> bool:
         return button.is_displayed() and button.is_enabled()
     except Exception:  # noqa: BLE001
         return False
-
-
-def _reload_and_rediscover(driver: webdriver.Firefox, target_url: str) -> None:
-    """Reload the page and let it settle so rediscovery sees current state."""
-    try:
-        driver.get(target_url)
-    except Exception:  # noqa: BLE001
-        driver.execute_script("window.stop();")
-    time.sleep(2)
 
 
 def _find_buttons(driver: webdriver.Firefox, stuck: set[str]) -> list[Any]:
@@ -161,12 +155,8 @@ def _button_key(element: Any) -> str:
 def _click_and_verify(
     driver: webdriver.Firefox,
     btn: Any,
-    key: str,
-    retry_delay: int,
 ) -> bool:
     """Attempt clicking the button, fallback to scroll + retry if failed."""
-    _ = retry_delay
-    _ = key
     try:
         btn.click()
         time.sleep(1.5)

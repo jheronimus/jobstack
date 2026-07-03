@@ -17,7 +17,7 @@ from jobstack.agent.batch import (
     reserve_structured_output,
     run_json_batches,
 )
-from jobstack.agent.prompt import execute_prompt
+from jobstack.agent.prompt import execute_prompt, strip_json_code_fence
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,7 @@ def _parse_classification_response(
     raw_resp: str, expected_fps: list[str]
 ) -> list[dict[str, Any]]:
     """Parse classification choices text and extract JSON items list."""
-    cleaned = _strip_json_code_fence(raw_resp.strip())
+    cleaned = strip_json_code_fence(raw_resp)
     try:
         data = json.loads(cleaned)
     except json.JSONDecodeError as exc:
@@ -188,25 +188,3 @@ def _validate_classification_item(item: dict[str, Any]) -> None:
         or not all(isinstance(reason, str) and reason.strip() for reason in reasons)
     ):
         raise ValueError("Accepted classifications require factual reasons.")
-
-
-def _strip_json_code_fence(text: str) -> str:
-    """Extract clean JSON by stripping thinking tags and markdown code fences."""
-    text = text.strip()
-
-    # Strip reasoning think tags
-    if "<think>" in text:
-        idx = text.find("</think>")
-        text = text[idx + 8 :].strip() if idx != -1 else text[text.find("{") :].strip()
-
-    # Remove markdown code block wraps
-    for prefix in ("```json", "```"):
-        if text.startswith(prefix) and text.endswith("```"):
-            text = text[len(prefix) : -3].strip()
-
-    # Locate boundaries of JSON object
-    first, last = text.find("{"), text.rfind("}")
-    if first != -1 and last != -1 and last > first:
-        text = text[first : last + 1].strip()
-
-    return text

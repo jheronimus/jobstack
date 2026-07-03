@@ -24,7 +24,7 @@ def assemble_digest(
     ranked = sorted(
         classifications,
         key=lambda item: (
-            _fit_order(str(item.get("fit"))),
+            {"strong": 0, "moderate": 1, "weak": 2}.get(str(item.get("fit")), 3),
             -int(item.get("score") or 0),
         ),
     )
@@ -46,10 +46,6 @@ def assemble_digest(
     return _render_sections(accepted), omitted
 
 
-def _fit_order(fit: str) -> int:
-    return {"strong": 0, "moderate": 1, "weak": 2}.get(fit, 3)
-
-
 def _format_entry(ad: dict[str, Any], classification: dict[str, Any]) -> str:
     title = html.escape(str(ad["title"]))
     employer = html.escape(str(ad["employer"]))
@@ -58,7 +54,16 @@ def _format_entry(ad: dict[str, Any], classification: dict[str, Any]) -> str:
     if optional:
         headline += ", " + ", ".join(optional)
     reasons = classification.get("reasons") or []
-    reason_line = "; ".join(_plain(str(reason)) for reason in reasons)
+    reason_line = "; ".join(
+        (
+            str(reason)
+            .replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("`", "")
+        )
+        for reason in reasons
+    )
     url = html.escape(str(ad["url"]), quote=True)
     return (
         f"{headline}\n\n{html.escape(reason_line)}\n"
@@ -91,10 +96,6 @@ def _format_salary(value: object) -> str:
     currency = parsed.get("currency") or ""
     amount = "–".join(str(part) for part in (lower, upper) if part is not None)
     return " ".join(part for part in (amount, str(currency)) if part)
-
-
-def _plain(value: str) -> str:
-    return value.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
 
 
 def _render_sections(entries: dict[str, list[str]]) -> str:

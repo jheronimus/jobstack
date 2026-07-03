@@ -163,7 +163,7 @@ def test_validate_digest_rejects_unsupported_or_invalid_html() -> None:
 
 
 def test_strip_json_code_fence_with_thinking() -> None:
-    from jobstack.digest.classify import _strip_json_code_fence
+    from jobstack.agent.prompt import strip_json_code_fence
 
     raw = '<think>reason</think>```json\n{"items": []}\n```'
-    assert _strip_json_code_fence(raw) == '{"items": []}'
+    assert strip_json_code_fence(raw) == '{"items": []}'

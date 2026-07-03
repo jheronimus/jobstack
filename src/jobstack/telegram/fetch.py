@@ -1,13 +1,12 @@
 """Fetch job postings from Telegram channels in a specific folder.
 
 Fetches messages from dialogs contained in a designated Telegram folder using
-Telethon, formats them, and persists the raw items to a temporary JSON file.
+Telethon and returns formatted posts with per-channel progress.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,8 +20,6 @@ from telethon.tl.functions.messages import GetDialogFiltersRequest
 from jobstack.telegram.auth import connect_client
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_OUTPUT_PATH = "/tmp/jobstack_telegram_jobs.json"
 
 
 @dataclass(frozen=True)
@@ -42,11 +39,10 @@ async def fetch_jobs(
     checkpoints: Mapping[int, int],
     bootstrap_since: datetime,
     folder_name: str = "HR",
-    output_path: str | Path = DEFAULT_OUTPUT_PATH,
     delay_seconds: float = 0.5,
 ) -> FetchResult:
     """
-    Fetch jobs from channels in the specified folder and save to a temporary file.
+    Fetch jobs from channels in the specified folder.
 
     Params:
         session_path: Path to the Telethon session file.
@@ -55,7 +51,6 @@ async def fetch_jobs(
         folder_name: Name of the Telegram folder to fetch from.
         checkpoints: Last successfully processed message ID by channel.
         bootstrap_since: Oldest message time for channels without checkpoints.
-        output_path: File path to save the JSON output.
         delay_seconds: Delay in seconds between reading different channels.
     Returns:
         Text posts plus proposed per-channel high-water marks.
@@ -71,7 +66,6 @@ async def fetch_jobs(
             delay_seconds,
             folder_name,
         )
-        _save_jobs_to_file(result.posts, output_path)
         return result
     finally:
         await client.disconnect()
@@ -286,17 +280,3 @@ def _format_message(dialog: Any, message: Any, folder_name: str) -> dict[str, An
         "url": url,
         "folder": folder_name,
     }
-
-
-def _save_jobs_to_file(jobs: list[dict[str, Any]], output_path: str | Path) -> None:
-    """
-    Save the list of job dictionaries to a temporary JSON file.
-
-    Params:
-        jobs: List of job dictionaries.
-        output_path: Destination file path.
-    """
-    path = Path(output_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(jobs, f, ensure_ascii=False, indent=2)

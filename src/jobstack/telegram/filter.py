@@ -17,7 +17,7 @@ from jobstack.agent.batch import (
     reserve_structured_output,
     run_json_batches,
 )
-from jobstack.agent.prompt import execute_prompt
+from jobstack.agent.prompt import execute_prompt, strip_json_code_fence
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +108,7 @@ def _prepare_post(post: dict[str, Any]) -> dict[str, Any]:
 def _parse_normalization_response(
     raw_resp: str, prepared: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    cleaned = _strip_json_code_fence(raw_resp.strip())
+    cleaned = strip_json_code_fence(raw_resp)
     data = json.loads(cleaned)
     items = data.get("items")
     if not isinstance(items, list):
@@ -154,15 +154,3 @@ def _ground_item(
         "salary": item.get("salary"),
         "url": raw.get("url") or "",
     }
-
-
-def _strip_json_code_fence(text: str) -> str:
-    """Remove surrounding JSON markdown code fences if added by the model."""
-    if "<think>" in text:
-        close = text.find("</think>")
-        text = text[close + 8 :].strip() if close >= 0 else text[text.find("{") :]
-    if text.startswith("```json") and text.endswith("```"):
-        return text[7:-3].strip()
-    if text.startswith("```") and text.endswith("```"):
-        return text[3:-3].strip()
-    return text

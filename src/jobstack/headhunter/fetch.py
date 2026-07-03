@@ -74,6 +74,22 @@ def _fetch_vacancies_sync(
     return vacancies
 
 
+def _vacancy_urls_from_page(driver: webdriver.Firefox) -> list[str]:
+    """Extract unique hh.ru vacancy URLs from the current page."""
+    links = driver.find_elements(By.CSS_SELECTOR, 'a[href*="/vacancy/"]')
+    urls: list[str] = []
+    seen: set[str] = set()
+    for el in links:
+        href = el.get_attribute("href") or ""
+        match = re.search(r"/vacancy/(\d+)", href)
+        if match:
+            url = f"https://hh.ru/vacancy/{match.group(1)}"
+            if url not in seen:
+                seen.add(url)
+                urls.append(url)
+    return urls
+
+
 def _collect_vacancy_ids(
     driver: webdriver.Firefox,
     search_queries: list[str],
@@ -112,19 +128,15 @@ def _extract_ids_from_links(
     query_count: int,
     limit: int,
 ) -> int:
-    """Find vacancy links in search page and save their numeric IDs."""
-    links = driver.find_elements(By.CSS_SELECTOR, 'a[href*="/vacancy/"]')
-    for el in links:
+    """Find vacancy links, extract numeric IDs, and count toward limit."""
+    for url in _vacancy_urls_from_page(driver):
         if query_count >= limit:
             break
-        href = el.get_attribute("href") or ""
-        match = re.search(r"/vacancy/(\d+)", href)
-        if match:
-            vid = match.group(1)
-            if vid not in seen:
-                seen.add(vid)
-                vids.append(vid)
-                query_count += 1
+        vid = re.search(r"/vacancy/(\d+)", url)
+        if vid and vid.group(1) not in seen:
+            seen.add(vid.group(1))
+            vids.append(vid.group(1))
+            query_count += 1
     return query_count
 
 

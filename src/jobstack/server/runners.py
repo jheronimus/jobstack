@@ -49,6 +49,30 @@ def _context_budget() -> ContextBudget:
     )
 
 
+async def _mark_run_success(
+    run_id: int, table: str, count_column: str, count: int
+) -> None:
+    """Write a completed-at timestamp, 'success' status, and count."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE {table} SET completed_at = ?, status = 'success', "
+            f"{count_column} = ? WHERE id = ?;",
+            (datetime.now(timezone.utc).isoformat(), count, run_id),
+        )
+        await db.commit()
+
+
+async def _mark_run_failed(run_id: int, table: str, error: str) -> None:
+    """Write a completed-at timestamp, 'failed' status, and error message."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            f"UPDATE {table} SET completed_at = ?, status = 'failed', "
+            "error_message = ? WHERE id = ?;",
+            (datetime.now(timezone.utc).isoformat(), error, run_id),
+        )
+        await db.commit()
+
+
 async def _get_run_user(table: str, run_id: int) -> int:
     """Return the captured user_id for a personal run row."""
     if table not in PERSONAL_RUN_TABLES:
@@ -67,20 +91,17 @@ async def _get_run_user(table: str, run_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
-async def _mark_collection_skipped(run_id: int) -> None:
-    async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE collection_runs SET completed_at = ?, status = 'skipped', "
-            "error_message = 'Collection already running' WHERE id = ?;",
-            (datetime.now(timezone.utc).isoformat(), run_id),
-        )
-        await db.commit()
-
-
 async def run_collection_in_background(run_id: int) -> None:
     """Public entry point: skip if another collection is running, else run."""
     if COLLECTION_LOCK.locked():
-        await _mark_collection_skipped(run_id)
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute(
+                "UPDATE collection_runs SET "
+                "completed_at = ?, status = 'skipped', "
+                "error_message = 'Collection already running' WHERE id = ?;",
+                (datetime.now(timezone.utc).isoformat(), run_id),
+            )
+            await db.commit()
         return
     async with COLLECTION_LOCK:
         await _run_collection(run_id)
@@ -152,27 +173,11 @@ async def _run_collection(run_id: int) -> None:
             prune_retained_data(conn, completed_at)
         finally:
             conn.close()
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                """
-                UPDATE collection_runs SET
-                    completed_at = ?, status = 'success', posts_collected = ?
-                WHERE id = ?;
-                """,
-                (datetime.now(timezone.utc).isoformat(), len(result.posts), run_id),
-            )
-            await db.commit()
+        await _mark_run_success(
+            run_id, "collection_runs", "posts_collected", len(result.posts)
+        )
     except Exception as exc:  # noqa: BLE001
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                """
-                UPDATE collection_runs SET
-                    completed_at = ?, status = 'failed', error_message = ?
-                WHERE id = ?;
-                """,
-                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
-            )
-            await db.commit()
+        await _mark_run_failed(run_id, "collection_runs", str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -374,21 +379,11 @@ async def run_pipeline_in_background(run_id: int) -> None:
                 "VALUES (?, ?, ?)",
                 (telegram_id, datetime.now(timezone.utc).isoformat(), digest_text),
             )
-            await db.execute(
-                "UPDATE pipeline_runs SET completed_at = ?, status = 'success', "
-                "ads_processed = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), len(ads), run_id),
-            )
             await db.commit()
+        await _mark_run_success(run_id, "pipeline_runs", "ads_processed", len(ads))
     except Exception as exc:  # noqa: BLE001
         logger.error("Pipeline run failed: %s", exc)
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE pipeline_runs SET completed_at = ?, status = 'failed', "
-                "error_message = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
-            )
-            await db.commit()
+        await _mark_run_failed(run_id, "pipeline_runs", str(exc))
 
 
 # ---------------------------------------------------------------------------
@@ -424,21 +419,11 @@ async def run_hh_collection_in_background(run_id: int) -> None:
             save_normalized_ads(conn, vacancies)
         finally:
             conn.close()
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_collection_runs SET completed_at = ?, status = 'success', "
-                "jobs_collected = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), len(vacancies), run_id),
-            )
-            await db.commit()
+        await _mark_run_success(
+            run_id, "hh_collection_runs", "jobs_collected", len(vacancies)
+        )
     except Exception as exc:  # noqa: BLE001
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_collection_runs SET completed_at = ?, status = 'failed', "
-                "error_message = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
-            )
-            await db.commit()
+        await _mark_run_failed(run_id, "hh_collection_runs", str(exc))
 
 
 async def run_hh_raise_in_background(run_id: int) -> None:
@@ -463,21 +448,9 @@ async def run_hh_raise_in_background(run_id: int) -> None:
             raised,
         )
 
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_raise_runs SET completed_at = ?, status = 'success', "
-                "resumes_raised = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), raised, run_id),
-            )
-            await db.commit()
+        await _mark_run_success(run_id, "hh_raise_runs", "resumes_raised", raised)
     except Exception as exc:  # noqa: BLE001
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_raise_runs SET completed_at = ?, status = 'failed', "
-                "error_message = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
-            )
-            await db.commit()
+        await _mark_run_failed(run_id, "hh_raise_runs", str(exc))
 
 
 async def run_hh_refresh_in_background(run_id: int) -> None:
@@ -507,21 +480,9 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
             )
         finally:
             conn.close()
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_refresh_runs SET completed_at = ?, status = 'success', "
-                "pages_visited = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), visited, run_id),
-            )
-            await db.commit()
+        await _mark_run_success(run_id, "hh_refresh_runs", "pages_visited", visited)
     except Exception as exc:  # noqa: BLE001
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "UPDATE hh_refresh_runs SET completed_at = ?, status = 'failed', "
-                "error_message = ? WHERE id = ?;",
-                (datetime.now(timezone.utc).isoformat(), str(exc), run_id),
-            )
-            await db.commit()
+        await _mark_run_failed(run_id, "hh_refresh_runs", str(exc))
 
 
 # ---------------------------------------------------------------------------

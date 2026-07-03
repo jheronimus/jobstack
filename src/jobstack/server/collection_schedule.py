@@ -58,31 +58,6 @@ async def wait_until(changed: asyncio.Event, delay: float) -> bool:
     return True
 
 
-async def _load_schedule(db_path: Path) -> tuple[str, int | None]:
-    async with aiosqlite.connect(db_path) as db:
-        async with db.execute(
-            "SELECT collection_run_at, collection_repeat_hours "
-            "FROM global_settings WHERE id = 1;"
-        ) as cur:
-            row = await cur.fetchone()
-    if row:
-        return str(row[0]), int(row[1]) if row[1] is not None else None
-    return "00:05", 1
-
-
-async def _insert_running_row(db_path: Path) -> int:
-    async with aiosqlite.connect(db_path) as db:
-        cur = await db.execute(
-            "INSERT INTO collection_runs (started_at, status) VALUES (?, 'running');",
-            (utc_now().isoformat(),),
-        )
-        await db.commit()
-        run_id = cur.lastrowid
-    if run_id is None:
-        raise RuntimeError("Failed to insert collection_runs row")
-    return run_id
-
-
 async def run_collection_scheduler(
     db_path: Path,
     run_collection: Callable[[int], Awaitable[None]],
@@ -101,7 +76,17 @@ async def run_collection_scheduler(
     5. On timeout: insert a running row and await run_collection(run_id).
     """
     while True:
-        run_at, repeat_hours = await _load_schedule(db_path)
+        run_at: str = "00:05"
+        repeat_hours: int | None = 1
+        async with aiosqlite.connect(db_path) as db:
+            async with db.execute(
+                "SELECT collection_run_at, collection_repeat_hours "
+                "FROM global_settings WHERE id = 1;"
+            ) as cur:
+                row = await cur.fetchone()
+        if row:
+            run_at = str(row[0])
+            repeat_hours = int(row[1]) if row[1] is not None else None
         changed.clear()
         deadline = next_occurrence(run_at, repeat_hours, now())
         delay = (deadline - now()).total_seconds()
@@ -118,6 +103,15 @@ async def run_collection_scheduler(
             continue
 
         # Timeout: fire the collection
-        run_id = await _insert_running_row(db_path)
+        async with aiosqlite.connect(db_path) as db:
+            cur = await db.execute(
+                "INSERT INTO collection_runs (started_at, status) "
+                "VALUES (?, 'running');",
+                (utc_now().isoformat(),),
+            )
+            await db.commit()
+        run_id = cur.lastrowid
+        if run_id is None:
+            raise RuntimeError("Failed to insert collection_runs row")
         logger.info("Scheduled collection starting run_id=%s", run_id)
         await run_collection(run_id)

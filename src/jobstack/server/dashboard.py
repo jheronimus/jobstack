@@ -63,11 +63,6 @@ def get_next_run_label(cron_expr: str) -> str:
         return "Invalid schedule"
 
 
-def cron_from_schedule(run_at: str, repeat_hours: int | None) -> str:
-    """Compatibility alias for cron_expression (used by dashboard tests)."""
-    return cron_expression(run_at, repeat_hours)
-
-
 def job_row(
     kind: str,
     label: str,
@@ -85,7 +80,7 @@ def job_row(
         "description": description,
         "run_at": run_at,
         "repeat_hours": repeat_hours or "",
-        "next_run": get_next_run_label(cron_from_schedule(run_at, repeat_hours)),
+        "next_run": get_next_run_label(cron_expression(run_at, repeat_hours)),
         "status": run["status"] if run else "—",
         "message": (
             success_fmt.format(run.get(success_key, 0))

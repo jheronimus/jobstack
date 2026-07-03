@@ -169,7 +169,11 @@ class _BatchRunner(Generic[RecordT, ResultT]):
                 raw = await self.execute(content, output_tokens)
                 parsed = self.parse(raw, batch)
             except Exception as exc:  # noqa: BLE001
-                action = _failure_action(attempt, len(batch))
+                action = (
+                    "repeat"
+                    if attempt == 1
+                    else ("subdivide" if len(batch) > 1 else "omit")
+                )
                 _record(
                     self.attempt_conn,
                     run_id=self.run_id,
@@ -210,12 +214,6 @@ class _BatchRunner(Generic[RecordT, ResultT]):
             )
             return parsed
         return []
-
-
-def _failure_action(attempt: int, batch_size: int) -> str:
-    if attempt == 1:
-        return "repeat"
-    return "subdivide" if batch_size > 1 else "omit"
 
 
 def _record(

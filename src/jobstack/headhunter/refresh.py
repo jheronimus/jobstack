@@ -21,6 +21,7 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 
 from jobstack.headhunter.auth import is_unauthenticated, make_hh_session
+from jobstack.headhunter.fetch import _vacancy_urls_from_page
 
 
 async def run_activity(
@@ -139,6 +140,16 @@ def _read_activity_percent(driver: webdriver.Firefox) -> int:
         return 0
 
 
+def _append_page_urls(
+    driver: webdriver.Firefox, urls: list[str], seen: set[str]
+) -> None:
+    """Add unique vacancy URLs from the current page to the accumulator."""
+    for v_url in _vacancy_urls_from_page(driver):
+        if v_url not in seen:
+            seen.add(v_url)
+            urls.append(v_url)
+
+
 def harvest_live_urls(
     driver: webdriver.Firefox,
     search_queries: list[str],
@@ -163,27 +174,10 @@ def harvest_live_urls(
             try:
                 driver.get(search_url)
                 time.sleep(2)
-                _scrape_page_links(driver, urls, seen)
+                _append_page_urls(driver, urls, seen)
             except Exception:  # noqa: BLE001
                 break
     return urls
-
-
-def _scrape_page_links(
-    driver: webdriver.Firefox,
-    urls: list[str],
-    seen: set[str],
-) -> None:
-    """Extract valid vacancy URLs from the current page DOM."""
-    links = driver.find_elements(By.CSS_SELECTOR, 'a[href*="/vacancy/"]')
-    for el in links:
-        href = el.get_attribute("href") or ""
-        match = re.search(r"/vacancy/(\d+)", href)
-        if match:
-            v_url = f"https://hh.ru/vacancy/{match.group(1)}"
-            if v_url not in seen:
-                seen.add(v_url)
-                urls.append(v_url)
 
 
 def get_recent_hh_urls(conn: sqlite3.Connection, limit: int) -> list[str]:
