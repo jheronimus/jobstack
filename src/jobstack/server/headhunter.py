@@ -12,7 +12,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from jobstack.server.personal import get_optional_me_user
-from jobstack.settings import DB_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -35,9 +34,10 @@ def parse_queries(raw: str | None) -> list[str]:
 @router.get("", response_class=HTMLResponse)
 async def headhunter_page(request: Request) -> HTMLResponse:
     """Render the global Headhunter settings page."""
-    me_user = await get_optional_me_user()
+    db_path = request.app.state.db_path
+    me_user = await get_optional_me_user(db_path)
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT hh_search_queries_json FROM global_settings WHERE id = 1;"
@@ -68,9 +68,10 @@ async def save_headhunter(
     hh_search_queries: str = Form(""),
 ) -> RedirectResponse:
     """Save global Headhunter search queries."""
+    db_path = request.app.state.db_path
     queries = [line.strip() for line in hh_search_queries.splitlines() if line.strip()]
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             "UPDATE global_settings SET hh_search_queries_json = ? WHERE id = 1;",
             (json.dumps(queries, ensure_ascii=False),),

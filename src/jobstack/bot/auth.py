@@ -13,8 +13,6 @@ import aiosqlite
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
-from jobstack.settings import DB_PATH
-
 logger = logging.getLogger(__name__)
 
 
@@ -36,7 +34,13 @@ class AuthMiddleware(BaseMiddleware):
         last_name = event.from_user.last_name or ""
         full_name = f"{first_name} {last_name}".strip() or username or str(telegram_id)
 
-        async with aiosqlite.connect(DB_PATH) as db:
+        bot = data.get("bot")
+        db_path = bot["db_path"] if bot is not None else None
+        if db_path is None:
+            logger.error("db_path not found in bot data")
+            return
+
+        async with aiosqlite.connect(db_path) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
                 "SELECT status FROM users WHERE telegram_id = ?;", (telegram_id,)
@@ -69,7 +73,7 @@ class AuthMiddleware(BaseMiddleware):
                 )
                 return
 
-            elif status == "blocked":
+            if status == "blocked":
                 # Silently ignore blocked users
                 return
 

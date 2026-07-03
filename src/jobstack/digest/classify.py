@@ -12,12 +12,8 @@ import re
 import sqlite3
 from typing import Any
 
-from jobstack.agent.batch import (
-    ContextBudget,
-    reserve_structured_output,
-    run_json_batches,
-)
-from jobstack.agent.prompt import execute_prompt, strip_json_code_fence
+from jobstack.agent.batch import ContextBudget, reserve_structured_output
+from jobstack.agent.prompt import PromptContext, run_prompt_batch, strip_json_code_fence
 
 logger = logging.getLogger(__name__)
 
@@ -74,38 +70,31 @@ async def filter_and_classify_ads(
     if not passed:
         return []
 
+    context = PromptContext(
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+        budget=budget or ContextBudget(),
+        run_id=run_id,
+        attempt_conn=attempt_conn,
+    )
+
     def serialize(batch: list[dict[str, Any]]) -> str:
         jobs = [_normalize_job_for_prompt(job) for job in batch]
         return "Вакансии для классификации:\n" + json.dumps(jobs, ensure_ascii=False)
 
-    async def execute(content: str, max_tokens: int) -> str:
-        system_prompt = f"{prompt}\n\n{custom_prompt}".strip()
-        return await execute_prompt(
-            api_key,
-            base_url,
-            model,
-            system_prompt,
-            content,
-            timeout=180.0,
-            max_tokens=max_tokens,
-            json_mode=True,
-        )
-
-    return await run_json_batches(
+    return await run_prompt_batch(
         passed,
+        context=context,
         system_prompt=prompt,
         custom_prompt=custom_prompt,
+        stage="classify",
         serialize=serialize,
-        reserve_output=reserve_structured_output,
-        execute=execute,
         parse=lambda raw, batch: _parse_classification_response(
             raw, [str(job["fingerprint"]) for job in batch]
         ),
+        reserve_output=reserve_structured_output,
         fingerprint=lambda job: str(job["fingerprint"]),
-        budget=budget or ContextBudget(),
-        run_id=run_id,
-        stage="classify",
-        attempt_conn=attempt_conn,
     )
 
 

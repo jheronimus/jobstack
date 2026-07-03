@@ -1,25 +1,21 @@
 """Background pipeline runners for all job kinds.
 
-Each runner is a coroutine that accepts a run_id, executes the pipeline,
-and writes success/failure back to the corresponding run table.
+Each runner is a coroutine that accepts a run_id and db_path, executes the
+pipeline, and writes success/failure back to the corresponding run table.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import random
-import sqlite3
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
 
 import aiosqlite
 
-from jobstack.agent.attempts import AttemptEvent, record_attempt
 from jobstack.agent.batch import ContextBudget
 from jobstack.settings import (
-    DB_PATH,
     LLM_CONTEXT_SAFETY_RATIO,
     LLM_CONTEXT_TOKENS,
     LLM_MAX_OUTPUT_TOKENS,
@@ -27,20 +23,13 @@ from jobstack.settings import (
     TELEGRAM_API_ID,
     TELEGRAM_SESSION_PATH,
 )
+from jobstack.storage.ads import save_digest
 from jobstack.storage.db import get_connection
 
 logger = logging.getLogger(__name__)
 
 # Process-local lock shared by manual and scheduled Telegram collection.
 COLLECTION_LOCK = asyncio.Lock()
-
-# Per-kind events; signalled when a schedule row changes so the scheduler
-# recalculates the next occurrence without waiting for the old deadline.
-COLLECTION_SCHEDULE_CHANGED = asyncio.Event()
-PIPELINE_SCHEDULE_CHANGED = asyncio.Event()
-HH_COLLECTION_SCHEDULE_CHANGED = asyncio.Event()
-HH_RAISE_SCHEDULE_CHANGED = asyncio.Event()
-HH_REFRESH_SCHEDULE_CHANGED = asyncio.Event()
 
 PERSONAL_RUN_TABLES = frozenset(
     {"pipeline_runs", "hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"}
@@ -56,10 +45,14 @@ def _context_budget() -> ContextBudget:
 
 
 async def _mark_run_success(
-    run_id: int, table: str, count_column: str, count: int
+    run_id: int,
+    table: str,
+    count_column: str,
+    count: int,
+    db_path: Path,
 ) -> None:
     """Write a completed-at timestamp, 'success' status, and count."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             f"UPDATE {table} SET completed_at = ?, status = 'success', "
             f"{count_column} = ? WHERE id = ?;",
@@ -68,9 +61,9 @@ async def _mark_run_success(
         await db.commit()
 
 
-async def _mark_run_failed(run_id: int, table: str, error: str) -> None:
+async def _mark_run_failed(run_id: int, table: str, error: str, db_path: Path) -> None:
     """Write a completed-at timestamp, 'failed' status, and error message."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             f"UPDATE {table} SET completed_at = ?, status = 'failed', "
             "error_message = ? WHERE id = ?;",
@@ -79,11 +72,11 @@ async def _mark_run_failed(run_id: int, table: str, error: str) -> None:
         await db.commit()
 
 
-async def _get_run_user(table: str, run_id: int) -> int:
+async def _get_run_user(table: str, run_id: int, db_path: Path) -> int:
     """Return the captured user_id for a personal run row."""
     if table not in PERSONAL_RUN_TABLES:
         raise ValueError("Invalid personal run table.")
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         row = await (
             await db.execute(f"SELECT user_id FROM {table} WHERE id = ?;", (run_id,))
         ).fetchone()
@@ -97,10 +90,13 @@ async def _get_run_user(table: str, run_id: int) -> int:
 # ---------------------------------------------------------------------------
 
 
-async def run_collection_in_background(run_id: int) -> None:
+async def run_collection_in_background(
+    run_id: int,
+    db_path: Path,
+) -> None:
     """Public entry point: skip if another collection is running, else run."""
     if COLLECTION_LOCK.locked():
-        async with aiosqlite.connect(DB_PATH) as db:
+        async with aiosqlite.connect(db_path) as db:
             await db.execute(
                 "UPDATE collection_runs SET "
                 "completed_at = ?, status = 'skipped', "
@@ -110,26 +106,26 @@ async def run_collection_in_background(run_id: int) -> None:
             await db.commit()
         return
     async with COLLECTION_LOCK:
-        await _run_collection(run_id)
+        await _run_collection(run_id, db_path)
 
 
-async def _run_collection(run_id: int) -> None:
+async def _run_collection(run_id: int, db_path: Path) -> None:
     """Collect, AI-filter, normalize, and persist Telegram vacancies."""
     from jobstack.server.dashboard import get_settings
 
     try:
+        from jobstack.storage.ads import prune_retained_data
         from jobstack.telegram.fetch import fetch_jobs
         from jobstack.telegram.filter import filter_raw_telegram_posts
         from jobstack.telegram.store import (
             load_channel_checkpoints,
-            prune_retained_data,
             save_channel_checkpoints,
             save_normalized_ads,
             save_raw_posts,
         )
 
-        settings = await get_settings()
-        conn = get_connection(DB_PATH)
+        settings = await get_settings(db_path)
+        conn = get_connection(db_path)
         try:
             from datetime import timedelta
 
@@ -180,10 +176,14 @@ async def _run_collection(run_id: int) -> None:
         finally:
             conn.close()
         await _mark_run_success(
-            run_id, "collection_runs", "posts_collected", len(result.posts)
+            run_id,
+            "collection_runs",
+            "posts_collected",
+            len(result.posts),
+            db_path,
         )
     except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "collection_runs", str(exc))
+        await _mark_run_failed(run_id, "collection_runs", str(exc), db_path)
 
 
 # ---------------------------------------------------------------------------
@@ -191,205 +191,54 @@ async def _run_collection(run_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _load_pending_ads(conn: sqlite3.Connection, run_id: int) -> list[dict[str, Any]]:
-    """Load ads added after the prior successful digest and before this run."""
-    rows = conn.execute(
-        """
-        SELECT * FROM ads
-        WHERE added_at > COALESCE((
-            SELECT MAX(completed_at) FROM pipeline_runs
-            WHERE status = 'success' AND id < ?
-        ), '')
-        AND added_at <= (
-            SELECT started_at FROM pipeline_runs WHERE id = ?
-        )
-        ORDER BY added_at, fingerprint
-        """,
-        (run_id, run_id),
-    ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def _load_raw_post(
-    conn: sqlite3.Connection, ad: dict[str, Any]
-) -> dict[str, object] | None:
-    source_fp = ad.get("source_fingerprint")
-    if ad.get("source") != "telegram" or not source_fp:
-        return None
-    row = conn.execute(
-        "SELECT payload_json FROM raw_telegram_posts WHERE fingerprint = ? "
-        "ORDER BY fetched_at DESC LIMIT 1",
-        (source_fp,),
-    ).fetchone()
-    if row is None:
-        return None
-    payload = json.loads(row[0])
-    return payload if isinstance(payload, dict) else None
-
-
-def _record_repair_result(
-    conn: sqlite3.Connection,
+async def run_pipeline_in_background(
     run_id: int,
-    fingerprint: str,
-    fields: list[str],
-    success: bool,
+    db_path: Path,
 ) -> None:
-    record_attempt(
-        conn,
-        AttemptEvent(
-            run_id=run_id,
-            stage="repair_validation",
-            batch_id=f"repair-{fingerprint}",
-            attempt=1,
-            fingerprints=[fingerprint],
-            item_count=1,
-            input_tokens=0,
-            reserved_output_tokens=0,
-            duration_ms=0,
-            reason="malformed_fields",
-            action="repair" if success else "omit",
-            outcome="success" if success else "failed",
-            repaired_fields=fields if success else [],
-        ),
-    )
-
-
-async def _repair_digest_ads(
-    ads: list[dict[str, Any]],
-    classifications: list[dict[str, Any]],
-    settings: dict[str, Any],
-    run_id: int,
-    conn: sqlite3.Connection,
-) -> list[dict[str, Any]]:
-    """Repair accepted malformed Telegram ads once and omit terminal failures."""
-    from jobstack.digest.validate import repair_ad, validate_ad
-    from jobstack.telegram.filter import filter_raw_telegram_posts
-
-    accepted = {
-        str(item["fingerprint"])
-        for item in classifications
-        if item.get("fit") in {"strong", "moderate", "weak"}
-    }
-    result: list[dict[str, Any]] = []
-    for ad in ads:
-        fingerprint = str(ad["fingerprint"])
-        errors = validate_ad(ad)
-        if fingerprint not in accepted or not errors:
-            result.append(ad)
-            continue
-        raw = _load_raw_post(conn, ad)
-        if raw is None:
-            _record_repair_result(conn, run_id, fingerprint, errors, False)
-            continue
-
-        source_fp = str(ad.get("source_fingerprint") or "")
-
-        async def normalize(
-            raw_post: dict[str, object], _source_fp: str = source_fp
-        ) -> list[dict[str, Any]]:
-            payload = {**raw_post, "fingerprint": _source_fp}
-            return await filter_raw_telegram_posts(
-                [payload],
-                settings["openai_api_key"],
-                settings["openai_endpoint"],
-                settings["openai_model"],
-                settings["filter_prompt"],
-                run_id=run_id,
-                attempt_conn=conn,
-                budget=_context_budget(),
-                stage="repair",
-            )
-
-        repaired, fields = await repair_ad(ad, raw, normalize)
-        _record_repair_result(
-            conn,
-            run_id,
-            fingerprint,
-            fields or errors,
-            repaired is not None,
-        )
-        if repaired is not None:
-            result.append(repaired)
-    return result
-
-
-async def run_pipeline_in_background(run_id: int) -> None:
     """Run digest classification pipeline and deliver via bot."""
+    from jobstack.server.bot import get_bot
     from jobstack.server.dashboard import get_settings
+    from jobstack.server.personal import get_personal_user_by_id
 
     try:
-        from jobstack.server.personal import get_personal_user_by_id
-
-        user_id = await _get_run_user("pipeline_runs", run_id)
-        user = await get_personal_user_by_id(user_id)
-        telegram_id = user.telegram_id
-        custom_prompt = user.custom_prompt
-        settings = await get_settings()
+        user_id = await _get_run_user("pipeline_runs", run_id, db_path)
+        user = await get_personal_user_by_id(user_id, db_path)
+        settings = await get_settings(db_path)
         if not settings:
             raise ValueError("Global settings not found.")
-        from jobstack.digest.classify import filter_and_classify_ads
 
-        conn = get_connection(DB_PATH)
+        bot = get_bot()
+
+        from jobstack.digest.pipeline import PipelineUser, run_digest_pipeline
+
+        conn = get_connection(db_path)
         try:
-            ads = _load_pending_ads(conn, run_id)
-            classifications = await filter_and_classify_ads(
-                ads,
-                settings["openai_api_key"],
-                settings["openai_endpoint"],
-                settings["openai_model"],
-                settings["classify_prompt"],
-                custom_prompt=custom_prompt,
-                run_id=run_id,
-                attempt_conn=conn,
-                budget=_context_budget(),
+            result = await run_digest_pipeline(
+                PipelineUser(
+                    telegram_id=user.telegram_id,
+                    custom_prompt=user.custom_prompt,
+                ),
+                run_id,
+                settings,
+                bot,
+                conn,
+                _context_budget(),
             )
-            if ads and not classifications:
-                raise RuntimeError("AI returned no classifications for pending ads.")
-            ads = await _repair_digest_ads(ads, classifications, settings, run_id, conn)
-            repair_counts = {
-                str(row[0]): int(row[1])
-                for row in conn.execute(
-                    "SELECT action, COUNT(*) FROM ai_attempts "
-                    "WHERE run_id = ? AND stage = 'repair_validation' "
-                    "GROUP BY action",
-                    (run_id,),
-                )
-            }
         finally:
             conn.close()
 
-        from jobstack.bot.delivery import send_digest
-        from jobstack.server.bot import get_bot
-
-        bot = get_bot()
-        digest_text = await send_digest(bot, telegram_id, ads, classifications)
-        section_counts = {
-            fit: sum(1 for item in classifications if item.get("fit") == fit)
-            for fit in ("strong", "moderate", "weak", "reject")
-        }
-        logger.info(
-            "Digest pipeline summary run_id=%s pending=%s classified=%s "
-            "sections=%s repaired=%s omitted_invalid=%s chars=%s",
+        async with aiosqlite.connect(db_path) as db:
+            await save_digest(db, result.user_id, result.digest_text)
+        await _mark_run_success(
             run_id,
-            len(ads),
-            len(classifications),
-            section_counts,
-            repair_counts.get("repair", 0),
-            repair_counts.get("omit", 0),
-            len(digest_text),
+            "pipeline_runs",
+            "ads_processed",
+            result.ads_processed,
+            db_path,
         )
-
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "INSERT INTO digests (telegram_id, created_at, digest_text) "
-                "VALUES (?, ?, ?)",
-                (telegram_id, datetime.now(timezone.utc).isoformat(), digest_text),
-            )
-            await db.commit()
-        await _mark_run_success(run_id, "pipeline_runs", "ads_processed", len(ads))
     except Exception as exc:  # noqa: BLE001
         logger.error("Pipeline run failed: %s", exc)
-        await _mark_run_failed(run_id, "pipeline_runs", str(exc))
+        await _mark_run_failed(run_id, "pipeline_runs", str(exc), db_path)
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +246,10 @@ async def run_pipeline_in_background(run_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def run_hh_collection_in_background(run_id: int) -> None:
+async def run_hh_collection_in_background(
+    run_id: int,
+    db_path: Path,
+) -> None:
     """Run Headhunter job collection in background."""
     from jobstack.headhunter.fetch import fetch_vacancies
     from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
@@ -406,9 +258,9 @@ async def run_hh_collection_in_background(run_id: int) -> None:
     from jobstack.server.personal import get_hh_cookies
 
     try:
-        user_id = await _get_run_user("hh_collection_runs", run_id)
-        cookies = await get_hh_cookies(user_id)
-        settings = await get_settings()
+        user_id = await _get_run_user("hh_collection_runs", run_id, db_path)
+        cookies = await get_hh_cookies(user_id, db_path)
+        settings = await get_settings(db_path)
         try:
             queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
         except ValueError:
@@ -418,20 +270,27 @@ async def run_hh_collection_in_background(run_id: int) -> None:
             queries,
             cookies=cookies,
         )
-        conn = get_connection(DB_PATH)
+        conn = get_connection(db_path)
         try:
             save_raw_jobs(conn, vacancies)
             save_normalized_ads(conn, vacancies)
         finally:
             conn.close()
         await _mark_run_success(
-            run_id, "hh_collection_runs", "jobs_collected", len(vacancies)
+            run_id,
+            "hh_collection_runs",
+            "jobs_collected",
+            len(vacancies),
+            db_path,
         )
     except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "hh_collection_runs", str(exc))
+        await _mark_run_failed(run_id, "hh_collection_runs", str(exc), db_path)
 
 
-async def run_hh_raise_in_background(run_id: int) -> None:
+async def run_hh_raise_in_background(
+    run_id: int,
+    db_path: Path,
+) -> None:
     """Run Headhunter resume raise in background, one CV at a time.
 
     Raises each actionable CV separately, sleeping a random 5-15 minutes between
@@ -445,8 +304,8 @@ async def run_hh_raise_in_background(run_id: int) -> None:
     raise_resumes = raise_mod.raise_resumes
 
     try:
-        user_id = await _get_run_user("hh_raise_runs", run_id)
-        cookies = await get_hh_cookies(user_id)
+        user_id = await _get_run_user("hh_raise_runs", run_id, db_path)
+        cookies = await get_hh_cookies(user_id, db_path)
         total_raised = 0
         total_discovered = 0
         total_actionable = 0
@@ -474,12 +333,17 @@ async def run_hh_raise_in_background(run_id: int) -> None:
             total_actionable,
             total_raised,
         )
-        await _mark_run_success(run_id, "hh_raise_runs", "resumes_raised", total_raised)
+        await _mark_run_success(
+            run_id, "hh_raise_runs", "resumes_raised", total_raised, db_path
+        )
     except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "hh_raise_runs", str(exc))
+        await _mark_run_failed(run_id, "hh_raise_runs", str(exc), db_path)
 
 
-async def run_hh_refresh_in_background(run_id: int) -> None:
+async def run_hh_refresh_in_background(
+    run_id: int,
+    db_path: Path,
+) -> None:
     """Run Headhunter activity refresh in background."""
     from jobstack.headhunter.refresh import run_activity
     from jobstack.server.dashboard import get_settings
@@ -487,14 +351,14 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
     from jobstack.server.personal import get_hh_cookies
 
     try:
-        user_id = await _get_run_user("hh_refresh_runs", run_id)
-        cookies = await get_hh_cookies(user_id)
-        settings = await get_settings()
+        user_id = await _get_run_user("hh_refresh_runs", run_id, db_path)
+        cookies = await get_hh_cookies(user_id, db_path)
+        settings = await get_settings(db_path)
         try:
             queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
         except ValueError:
             queries = []
-        conn = get_connection(DB_PATH)
+        conn = get_connection(db_path)
         try:
             visited = await run_activity(
                 conn,
@@ -506,19 +370,8 @@ async def run_hh_refresh_in_background(run_id: int) -> None:
             )
         finally:
             conn.close()
-        await _mark_run_success(run_id, "hh_refresh_runs", "pages_visited", visited)
+        await _mark_run_success(
+            run_id, "hh_refresh_runs", "pages_visited", visited, db_path
+        )
     except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "hh_refresh_runs", str(exc))
-
-
-# ---------------------------------------------------------------------------
-# Dispatch table
-# ---------------------------------------------------------------------------
-
-RUNNERS = {
-    "collection": run_collection_in_background,
-    "pipeline": run_pipeline_in_background,
-    "hh_collection": run_hh_collection_in_background,
-    "hh_raise": run_hh_raise_in_background,
-    "hh_refresh": run_hh_refresh_in_background,
-}
+        await _mark_run_failed(run_id, "hh_refresh_runs", str(exc), db_path)

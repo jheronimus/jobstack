@@ -10,6 +10,7 @@ import html
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 
 import aiosqlite
 from aiogram import Router
@@ -19,7 +20,6 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from jobstack.headhunter.auth import check_hh_auth
-from jobstack.settings import DB_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,17 @@ class BotSetupStates(StatesGroup):
 
     waiting_for_prompt = State()
     waiting_for_cookies = State()
+
+
+def _db_path(message: Message) -> Path:
+    """Return the database path injected by the bot lifecycle."""
+    bot = message.bot
+    if bot is None:
+        raise RuntimeError("Bot instance is not available.")
+    db_path = bot["db_path"]  # type: ignore[index]
+    if db_path is None:
+        raise RuntimeError("db_path not found in bot data.")
+    return db_path
 
 
 @router.message(Command("start"))
@@ -60,7 +71,8 @@ async def cmd_help(message: Message) -> None:
 async def cmd_custom_prompt(message: Message, state: FSMContext) -> None:
     """Handle /custom_prompt command."""
     telegram_id = message.from_user.id if message.from_user else 0
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = _db_path(message)
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT custom_prompt FROM user_prefs WHERE telegram_id = ?;",
@@ -87,8 +99,9 @@ async def process_custom_prompt(message: Message, state: FSMContext) -> None:
 
     new_prompt = (message.text or "").strip()
     telegram_id = message.from_user.id if message.from_user else 0
+    db_path = _db_path(message)
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             """
             INSERT INTO user_prefs (telegram_id, custom_prompt)
@@ -108,7 +121,8 @@ async def process_custom_prompt(message: Message, state: FSMContext) -> None:
 async def cmd_hh_auth(message: Message, state: FSMContext) -> None:
     """Handle /hh_auth command."""
     telegram_id = message.from_user.id if message.from_user else 0
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = _db_path(message)
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT updated_at FROM hh_sessions WHERE telegram_id = ?;",
@@ -185,7 +199,8 @@ async def process_cookies(message: Message, state: FSMContext) -> None:
         return
 
     now = datetime.now(timezone.utc).isoformat()
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = _db_path(message)
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             """
             INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at)

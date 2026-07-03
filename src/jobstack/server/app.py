@@ -25,25 +25,13 @@ from jobstack.server.dashboard import (
     job_row,
 )
 from jobstack.server.headhunter import router as headhunter_router
+from jobstack.server.jobs import JOBS, get_job_spec
 from jobstack.server.personal import (
     get_hh_cookies,
     get_me_user,
     get_optional_me_user,
 )
 from jobstack.server.personal import router as personal_router
-from jobstack.server.runners import (
-    COLLECTION_SCHEDULE_CHANGED,
-    HH_COLLECTION_SCHEDULE_CHANGED,
-    HH_RAISE_SCHEDULE_CHANGED,
-    HH_REFRESH_SCHEDULE_CHANGED,
-    PIPELINE_SCHEDULE_CHANGED,
-    RUNNERS,
-    run_collection_in_background,
-    run_hh_collection_in_background,
-    run_hh_raise_in_background,
-    run_hh_refresh_in_background,
-    run_pipeline_in_background,
-)
 from jobstack.server.schedule import router as schedule_router
 from jobstack.server.scheduler import run_scheduler
 from jobstack.server.status import (
@@ -81,58 +69,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     finally:
         conn.close()
 
-    bot_task = await start_bot_task(app)
+    bot_task = await start_bot_task(app, DB_PATH)
     scheduler_tasks = [
         asyncio.create_task(
             run_scheduler(
                 DB_PATH,
-                "collection",
-                "collection_runs",
-                run_collection_in_background,
-                COLLECTION_SCHEDULE_CHANGED,
-                personal=False,
+                job.kind,
+                job.run_table,
+                job.runner,
+                job.schedule_changed,
+                personal=job.personal,
             )
-        ),
-        asyncio.create_task(
-            run_scheduler(
-                DB_PATH,
-                "pipeline",
-                "pipeline_runs",
-                run_pipeline_in_background,
-                PIPELINE_SCHEDULE_CHANGED,
-                personal=True,
-            )
-        ),
-        asyncio.create_task(
-            run_scheduler(
-                DB_PATH,
-                "hh_collection",
-                "hh_collection_runs",
-                run_hh_collection_in_background,
-                HH_COLLECTION_SCHEDULE_CHANGED,
-                personal=False,
-            )
-        ),
-        asyncio.create_task(
-            run_scheduler(
-                DB_PATH,
-                "hh_raise",
-                "hh_raise_runs",
-                run_hh_raise_in_background,
-                HH_RAISE_SCHEDULE_CHANGED,
-                personal=True,
-            )
-        ),
-        asyncio.create_task(
-            run_scheduler(
-                DB_PATH,
-                "hh_refresh",
-                "hh_refresh_runs",
-                run_hh_refresh_in_background,
-                HH_REFRESH_SCHEDULE_CHANGED,
-                personal=True,
-            )
-        ),
+        )
+        for job in JOBS
     ]
 
     try:
@@ -158,6 +107,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 root_path = os.getenv("JOBSTACK_ROOT_PATH", "")
 app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan, root_path=root_path)
+app.state.db_path = DB_PATH
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app.include_router(users_router)
@@ -174,89 +124,39 @@ app.include_router(schedule_router)
 @app.get("/", response_class=HTMLResponse)
 async def index_page(request: Request, tab: str = "dashboard") -> HTMLResponse:
     """Render index dashboard with shared and personal scheduler tables."""
-    settings = await get_settings()
-    me_user = await get_optional_me_user()
+    db_path = request.app.state.db_path
+    settings = await get_settings(db_path)
+    me_user = await get_optional_me_user(db_path)
 
     active_tab = "settings" if tab == "settings" else "dashboard"
 
-    c_run_at = settings.get("collection_run_at", "09:00")
-    c_repeat = settings.get("collection_repeat_hours")
-    col_run = await get_latest_run("collection_runs")
-
-    c_hh_run_at = settings.get("hh_collection_run_at", "08:00")
-    c_hh_repeat = settings.get("hh_collection_repeat_hours")
-    hh_col_run = await get_latest_run("hh_collection_runs")
-
-    shared_jobs = [
-        job_row(
-            "collection",
-            "Telegram Collection",
-            "Fetch raw job posts from configured Telegram channels",
-            c_run_at,
-            c_repeat,
-            col_run,
-            "posts_collected",
-            "Collected {} posts",
-        ),
-        job_row(
-            "hh_collection",
-            "Headhunter Collection",
-            "Fetch raw jobs from global Headhunter search queries",
-            c_hh_run_at,
-            c_hh_repeat,
-            hh_col_run,
-            "jobs_collected",
-            "Collected {} jobs",
-        ),
-    ]
-
+    shared_jobs: list[dict[str, Any]] = []
     me_jobs: list[dict[str, Any]] = []
-    if me_user:
-        user_id = me_user.telegram_id
-        p_run_at = settings.get("pipeline_run_at", "10:00")
-        p_repeat = settings.get("pipeline_repeat_hours")
-        pip_run = await get_latest_run_for_user("pipeline_runs", user_id)
-
-        r_hh_run_at = settings.get("hh_raise_run_at", "07:00")
-        r_hh_repeat = settings.get("hh_raise_repeat_hours")
-        hh_raise_run = await get_latest_run_for_user("hh_raise_runs", user_id)
-
-        ref_hh_run_at = settings.get("hh_refresh_run_at", "12:00")
-        ref_hh_repeat = settings.get("hh_refresh_repeat_hours")
-        hh_ref_run = await get_latest_run_for_user("hh_refresh_runs", user_id)
-
-        me_jobs = [
+    for job in JOBS:
+        run_at = settings.get(f"{job.kind}_run_at", job.default_run_at)
+        repeat = settings.get(f"{job.kind}_repeat_hours", job.default_repeat_hours)
+        if job.personal:
+            if me_user is None:
+                continue
+            run = await get_latest_run_for_user(
+                db_path, job.run_table, me_user.telegram_id
+            )
+            target = me_jobs
+        else:
+            run = await get_latest_run(db_path, job.run_table)
+            target = shared_jobs
+        target.append(
             job_row(
-                "pipeline",
-                "Digest Pipeline",
-                "Classify new posts and deliver daily digest",
-                p_run_at,
-                p_repeat,
-                pip_run,
-                "ads_processed",
-                "Processed {} ads",
-            ),
-            job_row(
-                "hh_raise",
-                "Headhunter Resume Raise",
-                "Click 'Поднять в поиске' to bump resume visibility",
-                r_hh_run_at,
-                r_hh_repeat,
-                hh_raise_run,
-                "resumes_raised",
-                "Raised {} times",
-            ),
-            job_row(
-                "hh_refresh",
-                "Headhunter Activity Refresh",
-                "Simulate activity visits to keep score at 100%",
-                ref_hh_run_at,
-                ref_hh_repeat,
-                hh_ref_run,
-                "pages_visited",
-                "Visited {} pages",
-            ),
-        ]
+                job.kind,
+                job.label,
+                job.description,
+                run_at,
+                repeat,
+                run,
+                job.success_key,
+                job.success_fmt,
+            )
+        )
 
     return templates.TemplateResponse(
         request=request,
@@ -286,7 +186,8 @@ async def save_settings(
     classify_prompt: str = Form(...),
 ) -> RedirectResponse:
     """Update global settings in database."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = request.app.state.db_path
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             """
             UPDATE global_settings SET
@@ -319,7 +220,7 @@ async def save_settings(
 @app.get("/api/status")
 async def api_status() -> dict[str, Any]:
     """Check and return status for shared external service integrations."""
-    settings = await get_settings()
+    settings = await get_settings(DB_PATH)
     api_key = settings.get("openai_api_key", "")
     base_url = settings.get("openai_endpoint", "https://api.openai.com/v1")
     model = settings.get("openai_model", "gpt-4o-mini")
@@ -341,11 +242,11 @@ async def api_status() -> dict[str, Any]:
 async def api_personal_status() -> dict[str, Any]:
     """Check and return Headhunter status for the selected me user."""
     try:
-        user = await get_me_user()
+        user = await get_me_user(DB_PATH)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
-        cookies = await get_hh_cookies(user.telegram_id)
+        cookies = await get_hh_cookies(user.telegram_id, DB_PATH)
     except ValueError as exc:
         return {"hh": {"ok": False, "message": str(exc)}}
     hh_ok, hh_msg = await check_hh_authenticated(cookies)
@@ -360,39 +261,40 @@ async def api_personal_status() -> dict[str, Any]:
 @app.post("/admin/run/{kind}")
 async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str, Any]:
     """Start manual job run in the background."""
-    runner = RUNNERS.get(kind)
-    if not runner:
-        raise HTTPException(status_code=400, detail="Invalid job kind")
+    try:
+        spec = get_job_spec(kind)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job kind") from exc
 
     user_id = None
-    if kind != "collection":
+    if spec.personal:
         try:
-            user = await get_me_user()
+            user = await get_me_user(DB_PATH)
             user_id = user.telegram_id
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     now = datetime.now(timezone.utc).isoformat()
-    table = f"{kind}_runs"
 
     async with aiosqlite.connect(DB_PATH) as db:
-        if kind == "collection":
+        if spec.personal:
             cursor = await db.execute(
-                f"INSERT INTO {table} (started_at, status) VALUES (?, 'running');",
-                (now,),
+                f"INSERT INTO {spec.run_table} (user_id, started_at, status) "
+                "VALUES (?, ?, 'running');",
+                (user_id, now),
             )
         else:
             cursor = await db.execute(
-                f"INSERT INTO {table} (user_id, started_at, status) "
-                "VALUES (?, ?, 'running');",
-                (user_id, now),
+                f"INSERT INTO {spec.run_table} (started_at, status) "
+                "VALUES (?, 'running');",
+                (now,),
             )
         await db.commit()
         run_id = cursor.lastrowid
         if run_id is None:
             raise HTTPException(status_code=500, detail="Failed to insert run log")
 
-    background_tasks.add_task(runner, run_id)
+    background_tasks.add_task(spec.runner, run_id, DB_PATH)
 
     return {
         "status": "running",
@@ -407,22 +309,16 @@ async def run_status(run_id: int) -> dict[str, Any]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
 
-        for table, key, fmt in (
-            ("collection_runs", "posts_collected", "Collected {} posts"),
-            ("pipeline_runs", "ads_processed", "Processed {} ads"),
-            ("hh_collection_runs", "jobs_collected", "Collected {} jobs"),
-            ("hh_raise_runs", "resumes_raised", "Raised {} times"),
-            ("hh_refresh_runs", "pages_visited", "Visited {} pages"),
-        ):
+        for job in JOBS:
             try:
                 async with db.execute(
-                    f"SELECT * FROM {table} WHERE id = ?;", (run_id,)
+                    f"SELECT * FROM {job.run_table} WHERE id = ?;", (run_id,)
                 ) as cursor:
                     row = await cursor.fetchone()
                     if row:
                         r = dict(row)
                         msg = (
-                            fmt.format(r.get(key, 0))
+                            job.success_fmt.format(r.get(job.success_key, 0))
                             if r["status"] == "success"
                             else r.get("error_message") or ""
                         )

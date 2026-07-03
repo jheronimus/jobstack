@@ -12,12 +12,8 @@ import logging
 import sqlite3
 from typing import Any
 
-from jobstack.agent.batch import (
-    ContextBudget,
-    reserve_structured_output,
-    run_json_batches,
-)
-from jobstack.agent.prompt import execute_prompt, strip_json_code_fence
+from jobstack.agent.batch import ContextBudget, reserve_structured_output
+from jobstack.agent.prompt import PromptContext, run_prompt_batch, strip_json_code_fence
 
 logger = logging.getLogger(__name__)
 
@@ -53,38 +49,31 @@ async def filter_raw_telegram_posts(
 
     prepared = [_prepare_post(post) for post in posts]
 
+    context = PromptContext(
+        api_key=api_key,
+        base_url=base_url,
+        model=model,
+        budget=budget or ContextBudget(),
+        run_id=run_id,
+        attempt_conn=attempt_conn,
+    )
+
     def serialize(batch: list[dict[str, Any]]) -> str:
         payload = [item["payload"] for item in batch]
         return "Публикации для нормализации:\n" + json.dumps(
             payload, ensure_ascii=False
         )
 
-    async def execute(content: str, max_tokens: int) -> str:
-        system_prompt = f"{prompt}\n\n{custom_prompt}".strip()
-        return await execute_prompt(
-            api_key,
-            base_url,
-            model,
-            system_prompt,
-            content,
-            timeout=180.0,
-            max_tokens=max_tokens,
-            json_mode=True,
-        )
-
-    return await run_json_batches(
+    return await run_prompt_batch(
         prepared,
+        context=context,
         system_prompt=prompt,
         custom_prompt=custom_prompt,
-        serialize=serialize,
-        reserve_output=reserve_structured_output,
-        execute=execute,
-        parse=_parse_normalization_response,
-        fingerprint=lambda item: str(item["source_fingerprint"]),
-        budget=budget or ContextBudget(),
-        run_id=run_id,
         stage=stage,
-        attempt_conn=attempt_conn,
+        serialize=serialize,
+        parse=_parse_normalization_response,
+        reserve_output=reserve_structured_output,
+        fingerprint=lambda item: str(item["source_fingerprint"]),
     )
 
 

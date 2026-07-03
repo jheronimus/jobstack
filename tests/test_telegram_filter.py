@@ -48,7 +48,7 @@ def test_filter_raw_telegram_posts(tmp_path: Any) -> None:
     async def run() -> None:
         conn = get_connection(tmp_path / "attempts.db")
         run_migrations(conn)
-        with patch("jobstack.telegram.filter.execute_prompt") as mock_execute:
+        with patch("jobstack.agent.prompt.execute_prompt") as mock_execute:
             mock_execute.return_value = mock_raw_resp
             results = await filter_raw_telegram_posts(
                 posts,
@@ -112,7 +112,7 @@ def test_split_post_gets_distinct_stable_fingerprints(tmp_path: Any) -> None:
     async def run() -> None:
         conn = get_connection(tmp_path / "attempts.db")
         run_migrations(conn)
-        with patch("jobstack.telegram.filter.execute_prompt", return_value=response):
+        with patch("jobstack.agent.prompt.execute_prompt", return_value=response):
             first = await filter_raw_telegram_posts(
                 posts,
                 "key",

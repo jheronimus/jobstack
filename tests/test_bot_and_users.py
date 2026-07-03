@@ -24,7 +24,7 @@ async def test_get_me_user_and_cookies() -> None:
     from jobstack.settings import DB_PATH
 
     with pytest.raises(ValueError, match="Expected one approved me user"):
-        await get_me_user()
+        await get_me_user(DB_PATH)
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -43,11 +43,11 @@ async def test_get_me_user_and_cookies() -> None:
         )
         await db.commit()
 
-    user = await get_me_user()
+    user = await get_me_user(DB_PATH)
     assert user.telegram_id == 123
     assert user.custom_prompt == "custom append"
 
-    cookies = await get_hh_cookies(123)
+    cookies = await get_hh_cookies(123, DB_PATH)
     assert len(cookies) == 1
     assert cookies[0]["name"] == "test_cookie"
 
@@ -64,8 +64,8 @@ async def test_personal_user_snapshot() -> None:
     from jobstack.settings import DB_PATH
 
     with pytest.raises(ValueError, match="Expected one approved me user"):
-        await get_me_user()
-    assert await get_optional_me_user() is None
+        await get_me_user(DB_PATH)
+    assert await get_optional_me_user(DB_PATH) is None
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -84,20 +84,20 @@ async def test_personal_user_snapshot() -> None:
         )
         await db.commit()
 
-    user = await get_me_user()
+    user = await get_me_user(DB_PATH)
     assert user == PersonalUser(
         telegram_id=111,
         telegram_name="first",
         full_name="First User",
         custom_prompt="role criteria",
     )
-    assert await get_optional_me_user() == user
+    assert await get_optional_me_user(DB_PATH) == user
 
-    cookies = await get_hh_cookies(111)
+    cookies = await get_hh_cookies(111, DB_PATH)
     assert cookies == [{"name": "hh_session", "value": "abc"}]
 
     with pytest.raises(ValueError, match="No Headhunter cookies set"):
-        await get_hh_cookies(999)
+        await get_hh_cookies(999, DB_PATH)
 
     # Switch me
     async with aiosqlite.connect(DB_PATH) as db:
@@ -114,7 +114,7 @@ async def test_personal_user_snapshot() -> None:
         await db.execute("UPDATE users SET is_me = 1 WHERE telegram_id = 222;")
         await db.commit()
 
-    switched = await get_me_user()
+    switched = await get_me_user(DB_PATH)
     assert switched.telegram_id == 222
     assert switched.custom_prompt == "other criteria"
 
@@ -141,7 +141,9 @@ async def test_bot_auth_middleware() -> None:
     event.from_user = user
     event.answer = AsyncMock()
 
-    data: dict = {}
+    bot_mock = MagicMock()
+    bot_mock.__getitem__.return_value = DB_PATH
+    data: dict = {"bot": bot_mock}
 
     # 1. New user registration
     res = await middleware(handler, event, data)
@@ -233,6 +235,8 @@ async def test_bot_setup_handlers() -> None:
     message = AsyncMock()
     message.from_user.id = 777
     message.answer = AsyncMock()
+    message.bot = MagicMock()
+    message.bot.__getitem__.return_value = DB_PATH
     state = AsyncMock()
 
     # /start /help
@@ -344,7 +348,6 @@ async def test_digest_delivery_does_not_fallback_after_validation_error() -> Non
 @pytest.mark.anyio
 async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     """Test the modified background runner functions executing for 'me' user."""
-    from jobstack.server.app import app
     from jobstack.server.runners import (
         run_collection_in_background,
         run_hh_collection_in_background,
@@ -406,8 +409,6 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
         )
         await db.commit()
 
-    app.state.bot = AsyncMock()
-
     # 1. Real collection uses incremental fetch and AI normalization.
     raw_post = {
         "channel_id": 1,
@@ -441,7 +442,7 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             return_value=[normalized],
         ) as normalize,
     ):
-        await run_collection_in_background(1)
+        await run_collection_in_background(1, DB_PATH)
     ended = datetime.now(timezone.utc)
     assert "limit_channels" not in fetch.call_args.kwargs
     assert "limit_per_channel" not in fetch.call_args.kwargs
@@ -468,11 +469,17 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     assert collection == ("success", 1)
 
     # 2. Pipeline failure is visible and sends no fallback digest.
-    with patch(
-        "jobstack.digest.classify.filter_and_classify_ads",
-        side_effect=Exception("LLM error"),
+    with (
+        patch(
+            "jobstack.digest.pipeline.filter_and_classify_ads",
+            side_effect=Exception("LLM error"),
+        ),
+        patch(
+            "jobstack.server.bot.get_bot",
+            return_value=AsyncMock(),
+        ) as mock_bot,
     ):
-        await run_pipeline_in_background(1)
+        await run_pipeline_in_background(1, DB_PATH)
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
@@ -483,13 +490,13 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
             assert row is not None
             assert row["status"] == "failed"
             assert "LLM error" in row["error_message"]
-    app.state.bot.send_message.assert_not_called()
+    mock_bot.return_value.send_message.assert_not_called()
 
     # 3. HH collection run propagates stored queries
     with patch(
         "jobstack.headhunter.fetch.fetch_vacancies", return_value=[]
     ) as fetch_hh:
-        await run_hh_collection_in_background(1)
+        await run_hh_collection_in_background(1, DB_PATH)
     passed_queries = (
         fetch_hh.call_args.kwargs.get("search_queries") or fetch_hh.call_args.args[1]
     )
@@ -497,13 +504,13 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
 
     # 4. HH raise run
     with patch("jobstack.headhunter.raise.raise_resumes", return_value=1):
-        await run_hh_raise_in_background(1)
+        await run_hh_raise_in_background(1, DB_PATH)
 
     # 5. HH refresh run propagates stored queries
     with patch(
         "jobstack.headhunter.refresh.run_activity", return_value=3
     ) as refresh_activity:
-        await run_hh_refresh_in_background(1)
+        await run_hh_refresh_in_background(1, DB_PATH)
     assert refresh_activity.call_args.kwargs["search_queries"] == ["pm", "po"]
 
 
@@ -552,7 +559,7 @@ async def test_run_identity_is_durable() -> None:
         await db.commit()
 
     with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]) as fetch:
-        await run_hh_collection_in_background(1)
+        await run_hh_collection_in_background(1, DB_PATH)
 
     # Runner must use user 10's queries and cookies, not the new me (20)
     passed_queries = (
@@ -603,9 +610,9 @@ async def test_collection_runner_preserves_progress_on_channel_failure() -> None
             "jobstack.telegram.filter.filter_raw_telegram_posts",
             return_value=[normalized],
         ),
-        patch("jobstack.telegram.store.prune_retained_data") as prune,
+        patch("jobstack.storage.ads.prune_retained_data") as prune,
     ):
-        await run_collection_in_background(1)
+        await run_collection_in_background(1, DB_PATH)
 
     prune.assert_not_called()
     async with aiosqlite.connect(DB_PATH) as db:
@@ -678,12 +685,12 @@ async def test_pipeline_uses_current_window_and_persists_one_digest(
     mock_bot = AsyncMock()
     with (
         patch(
-            "jobstack.digest.classify.filter_and_classify_ads",
+            "jobstack.digest.pipeline.filter_and_classify_ads",
             return_value=classifications,
         ) as classify,
         patch("jobstack.server.bot.get_bot", return_value=mock_bot),
     ):
-        await run_pipeline_in_background(2)
+        await run_pipeline_in_background(2, DB_PATH)
 
     classified_ads = classify.call_args.args[0]
     assert [ad["fingerprint"] for ad in classified_ads] == ["new"]
@@ -715,7 +722,7 @@ async def test_collection_overlap_guard() -> None:
 
     with patch("jobstack.telegram.fetch.fetch_jobs") as fetch_mock:
         async with COLLECTION_LOCK:
-            await run_collection_in_background(1)
+            await run_collection_in_background(1, DB_PATH)
 
     fetch_mock.assert_not_called()
 

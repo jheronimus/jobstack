@@ -65,7 +65,7 @@ async def _fire_shared(
     db_path: Path,
     kind: str,
     run_table: str,
-    runner: Callable[[int], Awaitable[None]],
+    runner: Callable[[int, Path], Awaitable[None]],
 ) -> None:
     """Insert one shared run row and await the runner."""
     async with aiosqlite.connect(db_path) as db:
@@ -78,14 +78,14 @@ async def _fire_shared(
     if run_id is None:
         raise RuntimeError(f"Failed to insert {run_table} row")
     logger.info("Scheduler %s: starting run_id=%s", kind, run_id)
-    await runner(run_id)
+    await runner(run_id, db_path)
 
 
 async def _fire_personal(
     db_path: Path,
     kind: str,
     run_table: str,
-    runner: Callable[[int], Awaitable[None]],
+    runner: Callable[[int, Path], Awaitable[None]],
 ) -> None:
     """Insert one run row per approved user and await the runner for each."""
     async with aiosqlite.connect(db_path) as db:
@@ -111,14 +111,14 @@ async def _fire_personal(
         logger.info(
             "Scheduler %s: starting run_id=%s user_id=%s", kind, run_id, user_id
         )
-        await runner(run_id)
+        await runner(run_id, db_path)
 
 
 async def run_scheduler(
     db_path: Path,
     kind: str,
     run_table: str,
-    runner: Callable[[int], Awaitable[None]],
+    runner: Callable[[int, Path], Awaitable[None]],
     changed: asyncio.Event,
     *,
     personal: bool = False,
@@ -132,7 +132,7 @@ async def run_scheduler(
         kind: Job kind string; DB columns are ``{kind}_run_at`` /
             ``{kind}_repeat_hours``.
         run_table: Name of the run-log table to insert into.
-        runner: Coroutine factory called with the new ``run_id``.
+        runner: Coroutine factory called with the new ``run_id`` and ``db_path``.
         changed: Event signalled when the schedule row for this kind changes;
             causes the loop to recalculate without running.
         personal: When True, reads all approved ``telegram_id``s from ``users``

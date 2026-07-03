@@ -1,14 +1,15 @@
-"""Persistence module for storing raw and normalized Headhunter jobs in SQLite."""
+"""Persistence module for raw and normalized Headhunter jobs in SQLite."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
-from jobstack.telegram.store import detect_work_mode
+from jobstack.storage.ads import build_ad_row, detect_work_mode, upsert_ads
 
 
 def save_raw_jobs(conn: sqlite3.Connection, jobs: list[dict[str, Any]]) -> None:
@@ -44,35 +45,21 @@ def save_normalized_ads(conn: sqlite3.Connection, jobs: list[dict[str, Any]]) ->
         conn: SQLite connection.
         jobs: List of raw job dictionaries.
     """
-    query = """
-    INSERT INTO ads (
-        fingerprint, source_fingerprint, source, title,
-        published_at, added_at, updated_at,
-        body, channel, employer, location, work_mode, salary, contacts, url
-    ) VALUES (
-        :fingerprint, :source_fingerprint, :source, :title,
-        :published_at, :added_at, :updated_at,
-        :body, :channel, :employer, :location, :work_mode, :salary, :contacts, :url
-    )
-    ON CONFLICT(fingerprint) DO UPDATE SET
-        updated_at = excluded.updated_at
-    """
-    now = datetime.now(timezone.utc).isoformat()
-    rows = [_build_ad_row(job, now) for job in jobs]
-    with conn:
-        conn.executemany(query, rows)
+    rows = [
+        build_ad_row(_normalize_job(job), source="hh", fallback_extract=False)
+        for job in jobs
+    ]
+    upsert_ads(conn, rows)
 
 
 def strip_html(html: str) -> str:
     """Strip HTML tags and collapse whitespace."""
-    import re
-
     clean = re.sub(r"<[^>]+>", " ", html)
     return " ".join(clean.split())
 
 
-def _build_ad_row(job: dict[str, Any], now: str) -> dict[str, Any]:
-    """Map raw job payload to ads row dictionary."""
+def _normalize_job(job: dict[str, Any]) -> dict[str, Any]:
+    """Map a raw Headhunter JSON-LD payload to a normalized ad dict."""
     vid = str(job["_vacancy_id"])
     title = job.get("title") or job.get("name") or ""
     body = strip_html(job.get("description") or "")
@@ -96,21 +83,16 @@ def _build_ad_row(job: dict[str, Any], now: str) -> dict[str, Any]:
                 "",
             )
 
-    pub_at = job.get("datePosted") or now
     return {
         "fingerprint": fingerprint,
         "source_fingerprint": fingerprint,
-        "source": "hh",
         "title": title,
-        "published_at": pub_at,
-        "added_at": now,
-        "updated_at": now,
         "body": body,
-        "channel": None,
+        "published_at": job.get("datePosted"),
+        "url": url,
         "employer": employer or None,
         "location": loc or None,
         "work_mode": detect_work_mode(body),
         "salary": None,
         "contacts": "[]",
-        "url": url,
     }

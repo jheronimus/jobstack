@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI
@@ -25,7 +26,10 @@ def get_bot() -> "Bot":
     return _bot
 
 
-async def start_bot_task(app: FastAPI) -> asyncio.Task[None] | None:
+async def start_bot_task(
+    app: FastAPI,
+    db_path: Path,
+) -> asyncio.Task[None] | None:
     """Create and return the Telegram Bot polling task if configured."""
     global _bot  # module-level singleton set once at startup
     if not TELEGRAM_BOT_TOKEN:
@@ -36,6 +40,7 @@ async def start_bot_task(app: FastAPI) -> asyncio.Task[None] | None:
     from jobstack.bot.setup import router as bot_router
 
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
+    bot["db_path"] = db_path  # type: ignore[index]
     dp = Dispatcher()
     dp.message.middleware(AuthMiddleware())
     dp.include_router(bot_router)

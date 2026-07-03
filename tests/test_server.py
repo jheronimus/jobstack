@@ -285,7 +285,7 @@ def test_run_status() -> None:
 
 
 def test_dashboard_split_shared_and_me() -> None:
-    """Dashboard shows only Telegram in shared and personal jobs only with me."""
+    """Dashboard shows shared jobs and personal jobs only when a me user exists."""
     import asyncio
 
     import aiosqlite
@@ -299,7 +299,7 @@ def test_dashboard_split_shared_and_me() -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert "Telegram Collection" in response.text
-    assert "Headhunter Collection" in response.text
+    assert "Headhunter Collection" not in response.text
     assert "Digest Pipeline" not in response.text
     assert "Personal jobs" in response.text
 
@@ -333,9 +333,12 @@ def test_dashboard_split_shared_and_me() -> None:
 def test_personal_trigger_requires_me() -> None:
     """Personal job triggers return 409 when no approved me user exists."""
     from jobstack.server.app import app
+    from jobstack.server.jobs import JOBS
+
+    personal_kinds = [job.kind for job in JOBS if job.personal]
 
     client = TestClient(app)
-    for kind in ("pipeline", "hh_collection", "hh_raise", "hh_refresh"):
+    for kind in personal_kinds:
         response = client.post(f"/admin/run/{kind}")
         assert response.status_code == 409, kind
 
@@ -347,7 +350,10 @@ def test_personal_runs_capture_user_id() -> None:
     import aiosqlite
 
     from jobstack.server.app import app
+    from jobstack.server.jobs import JOBS
     from jobstack.settings import DB_PATH
+
+    personal_jobs = [job for job in JOBS if job.personal]
 
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
@@ -363,9 +369,9 @@ def test_personal_runs_capture_user_id() -> None:
     asyncio.run(seed())
 
     client = TestClient(app)
-    for kind in ("pipeline", "hh_collection", "hh_raise", "hh_refresh"):
-        response = client.post(f"/admin/run/{kind}")
-        assert response.status_code == 200, kind
+    for job in personal_jobs:
+        response = client.post(f"/admin/run/{job.kind}")
+        assert response.status_code == 200, job.kind
         run_id = response.json()["run_id"]
 
         async def verify(table: str, rid: int) -> None:
@@ -373,13 +379,13 @@ def test_personal_runs_capture_user_id() -> None:
                 db.row_factory = aiosqlite.Row
                 row = await (
                     await db.execute(
-                        f"SELECT user_id FROM {table}_runs WHERE id = ?;", (rid,)
+                        f"SELECT user_id FROM {table} WHERE id = ?;", (rid,)
                     )
                 ).fetchone()
                 assert row is not None
                 assert row["user_id"] == 6
 
-        asyncio.run(verify(kind, run_id))
+        asyncio.run(verify(job.run_table, run_id))
 
 
 @patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
@@ -557,30 +563,32 @@ def test_personal_save_and_stale_submit() -> None:
 
 
 def test_update_schedule_sets_collection_event() -> None:
-    """POSTing a collection schedule update sets COLLECTION_SCHEDULE_CHANGED."""
+    """POSTing a collection schedule update sets the collection changed event."""
     from jobstack.server.app import app
-    from jobstack.server.runners import COLLECTION_SCHEDULE_CHANGED
+    from jobstack.server.jobs import schedule_changed_event
 
-    COLLECTION_SCHEDULE_CHANGED.clear()
+    event = schedule_changed_event("collection")
+    event.clear()
     client = TestClient(app)
     client.post(
         "/admin/schedule/collection",
         json={"run_at": "01:05", "repeat_hours": 1},
     )
-    assert COLLECTION_SCHEDULE_CHANGED.is_set()
+    assert event.is_set()
 
 
 def test_update_schedule_hh_does_not_set_collection_event() -> None:
-    """POSTing an HH schedule update does NOT set COLLECTION_SCHEDULE_CHANGED."""
+    """POSTing an HH schedule update does NOT set the collection changed event."""
     from jobstack.server.app import app
-    from jobstack.server.runners import COLLECTION_SCHEDULE_CHANGED
+    from jobstack.server.jobs import schedule_changed_event
 
-    COLLECTION_SCHEDULE_CHANGED.clear()
+    event = schedule_changed_event("collection")
+    event.clear()
     client = TestClient(app)
     client.post(
         "/admin/schedule/hh_collection", json={"run_at": "08:00", "repeat_hours": None}
     )
-    assert not COLLECTION_SCHEDULE_CHANGED.is_set()
+    assert not event.is_set()
 
 
 def test_lifespan_starts_and_cancels_scheduler() -> None:

@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
 from croniter import croniter
 
 from jobstack.server.scheduler import cron_expression
-from jobstack.settings import DB_PATH
 
 
-async def get_settings() -> dict[str, Any]:
+async def get_settings(db_path: Path) -> dict[str, Any]:
     """Retrieve global settings from database."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT * FROM global_settings WHERE id = 1;") as cursor:
             row = await cursor.fetchone()
@@ -23,9 +23,9 @@ async def get_settings() -> dict[str, Any]:
     return {}
 
 
-async def get_latest_run(table: str) -> dict[str, Any] | None:
+async def get_latest_run(db_path: Path, table: str) -> dict[str, Any] | None:
     """Retrieve the latest run log from specified table."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         try:
             async with db.execute(
@@ -37,9 +37,11 @@ async def get_latest_run(table: str) -> dict[str, Any] | None:
             return None
 
 
-async def get_latest_run_for_user(table: str, user_id: int) -> dict[str, Any] | None:
+async def get_latest_run_for_user(
+    db_path: Path, table: str, user_id: int
+) -> dict[str, Any] | None:
     """Retrieve the latest personal run log for the specified user."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         try:
             async with db.execute(

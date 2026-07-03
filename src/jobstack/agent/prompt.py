@@ -1,7 +1,8 @@
 """AI agent completions prompting module.
 
 Provides a standard library urllib-based client to send prompts and retrieve
-raw text completions from an OpenAI-compatible API gateway.
+raw text completions from an OpenAI-compatible API gateway, plus a unified
+batch runner used by normalization, classification, and repair.
 """
 
 from __future__ import annotations
@@ -9,9 +10,76 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import sqlite3
 import urllib.error
 import urllib.request
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from jobstack.agent.batch import ContextBudget, run_json_batches
+
+RecordT = TypeVar("RecordT")
+ResultT = TypeVar("ResultT")
+
+
+@dataclass(frozen=True)
+class PromptContext:
+    """Shared runtime context for one prompt-batch call."""
+
+    api_key: str
+    base_url: str
+    model: str
+    budget: ContextBudget
+    run_id: int
+    attempt_conn: sqlite3.Connection
+
+
+async def run_prompt_batch(
+    records: list[RecordT],
+    *,
+    context: PromptContext,
+    system_prompt: str,
+    custom_prompt: str = "",
+    stage: str,
+    serialize: Callable[[list[RecordT]], str],
+    parse: Callable[[str, list[RecordT]], list[ResultT]],
+    reserve_output: Callable[[int], int],
+    fingerprint: Callable[[RecordT], str],
+) -> list[ResultT]:
+    """Run a batched, retried prompt task through one interface.
+
+    Callers supply records and prompt-specific serialize/parse logic. The
+    context carries the API credentials, budget, and diagnostics connection.
+    """
+
+    async def execute(content: str, max_tokens: int) -> str:
+        combined_prompt = f"{system_prompt}\n\n{custom_prompt}".strip()
+        return await execute_prompt(
+            context.api_key,
+            context.base_url,
+            context.model,
+            combined_prompt,
+            content,
+            timeout=180.0,
+            max_tokens=max_tokens,
+            json_mode=True,
+        )
+
+    return await run_json_batches(
+        records,
+        system_prompt=system_prompt,
+        custom_prompt=custom_prompt,
+        serialize=serialize,
+        reserve_output=reserve_output,
+        execute=execute,
+        parse=parse,
+        fingerprint=fingerprint,
+        budget=context.budget,
+        run_id=context.run_id,
+        stage=stage,
+        attempt_conn=context.attempt_conn,
+    )
 
 
 def strip_json_code_fence(text: str) -> str:

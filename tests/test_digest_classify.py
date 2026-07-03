@@ -108,7 +108,7 @@ def test_filter_and_classify_ads(tmp_path: Any) -> None:
 
     async def run() -> None:
         ads = [dict(row) for row in conn.execute("SELECT * FROM ads;").fetchall()]
-        with patch("jobstack.digest.classify.execute_prompt") as mock_execute:
+        with patch("jobstack.agent.prompt.execute_prompt") as mock_execute:
             mock_execute.return_value = mock_raw_completions
             results = await filter_and_classify_ads(
                 ads,
@@ -169,7 +169,7 @@ def test_classification_retries_omitted_fingerprint(tmp_path: Any) -> None:
 
     async def run() -> None:
         with patch(
-            "jobstack.digest.classify.execute_prompt",
+            "jobstack.agent.prompt.execute_prompt",
             side_effect=['{"items": []}', complete],
         ) as mock_execute:
             results = await filter_and_classify_ads(

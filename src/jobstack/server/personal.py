@@ -13,8 +13,6 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from jobstack.settings import DB_PATH
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -33,9 +31,9 @@ class PersonalUser:
     custom_prompt: str
 
 
-async def _approved_me_rows() -> list[aiosqlite.Row]:
+async def _approved_me_rows(db_path: Path) -> list[aiosqlite.Row]:
     """Return all approved users designated as me."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -60,9 +58,9 @@ def _personal_values(row: aiosqlite.Row) -> dict[str, Any]:
     }
 
 
-async def _user_row(telegram_id: int) -> aiosqlite.Row | None:
+async def _user_row(db_path: Path, telegram_id: int) -> aiosqlite.Row | None:
     """Return a single user row joined with preferences."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -78,25 +76,28 @@ async def _user_row(telegram_id: int) -> aiosqlite.Row | None:
     return row
 
 
-async def get_personal_user_by_id(telegram_id: int) -> PersonalUser:
+async def get_personal_user_by_id(
+    telegram_id: int,
+    db_path: Path,
+) -> PersonalUser:
     """Return a personal user snapshot by Telegram ID."""
-    row = await _user_row(telegram_id)
+    row = await _user_row(db_path, telegram_id)
     if row is None:
         raise ValueError(f"User {telegram_id} not found.")
     return PersonalUser(**_personal_values(row))
 
 
-async def get_me_user() -> PersonalUser:
+async def get_me_user(db_path: Path) -> PersonalUser:
     """Return the sole approved me user snapshot."""
-    rows = await _approved_me_rows()
+    rows = await _approved_me_rows(db_path)
     if len(rows) != 1:
         raise ValueError(f"Expected one approved me user; found {len(rows)}.")
     return PersonalUser(**_personal_values(rows[0]))
 
 
-async def get_optional_me_user() -> PersonalUser | None:
+async def get_optional_me_user(db_path: Path) -> PersonalUser | None:
     """Return the me user snapshot or None when none is selected."""
-    rows = await _approved_me_rows()
+    rows = await _approved_me_rows(db_path)
     if not rows:
         return None
     if len(rows) > 1:
@@ -104,9 +105,9 @@ async def get_optional_me_user() -> PersonalUser | None:
     return PersonalUser(**_personal_values(rows[0]))
 
 
-async def _hh_cookie_json(user_id: int) -> str:
+async def _hh_cookie_json(user_id: int, db_path: Path) -> str:
     """Return raw HH cookie JSON for a user; raise if missing."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT cookies_json FROM hh_sessions WHERE telegram_id = ?;",
@@ -118,9 +119,9 @@ async def _hh_cookie_json(user_id: int) -> str:
     return str(row["cookies_json"])
 
 
-async def get_hh_cookies(user_id: int) -> list[dict[str, Any]]:
+async def get_hh_cookies(user_id: int, db_path: Path) -> list[dict[str, Any]]:
     """Return parsed HH cookies for a user."""
-    raw = await _hh_cookie_json(user_id)
+    raw = await _hh_cookie_json(user_id, db_path)
     cookies = json.loads(raw)
     if not isinstance(cookies, list):
         raise ValueError("Stored HH cookies must be a JSON list.")
@@ -130,9 +131,10 @@ async def get_hh_cookies(user_id: int) -> list[dict[str, Any]]:
 async def update_current_me_preferences(
     telegram_id: int,
     custom_prompt: str,
+    db_path: Path,
 ) -> None:
     """Upsert preferences for the current me user; reject stale submissions."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT telegram_id FROM users WHERE is_me = 1 AND status = 'approved';"
@@ -161,7 +163,8 @@ async def update_current_me_preferences(
 @router.get("/admin/personal", response_class=HTMLResponse)
 async def personal_page(request: Request) -> HTMLResponse:
     """Render the Personal settings page for the current me user."""
-    user = await get_optional_me_user()
+    db_path = request.app.state.db_path
+    user = await get_optional_me_user(db_path)
     if user is None:
         raise HTTPException(404, "No approved me user.")
     return templates.TemplateResponse(
@@ -178,7 +181,8 @@ async def save_personal(
     custom_prompt: str = Form(""),
 ) -> RedirectResponse:
     """Save personal preferences for the current me user."""
-    await update_current_me_preferences(telegram_id, custom_prompt.strip())
+    db_path = request.app.state.db_path
+    await update_current_me_preferences(telegram_id, custom_prompt.strip(), db_path)
     return RedirectResponse(
         f"{request.scope.get('root_path', '')}/admin/personal", status_code=303
     )

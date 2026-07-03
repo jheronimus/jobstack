@@ -6,15 +6,17 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jobstack.storage.db import get_connection, run_migrations
-from jobstack.telegram.store import (
-    _build_ad_row,
-    _compute_fingerprint,
+from jobstack.storage.ads import (
     _extract_contacts,
+    build_ad_row,
     detect_work_mode,
-    load_channel_checkpoints,
     parse_salary,
     prune_retained_data,
+)
+from jobstack.storage.db import get_connection, run_migrations
+from jobstack.telegram.store import (
+    _compute_fingerprint,
+    load_channel_checkpoints,
     save_channel_checkpoints,
     save_normalized_ads,
     save_raw_posts,
@@ -264,44 +266,44 @@ def test_save_normalized_ads(tmp_path: Any) -> None:
 
 
 def test_build_ad_row_all_branches() -> None:
-    """Test all branches of _build_ad_row to ensure high coverage."""
+    """Test all branches of build_ad_row to ensure high coverage."""
     now = "2026-07-02T12:00:00Z"
 
     # Test 1: text fallback keys (body, description)
     p1 = {"body": "My Body Text", "source": "custom_source"}
-    r1 = _build_ad_row(p1, now)
+    r1 = build_ad_row(p1, source=p1["source"], now=now)
     assert r1["body"] == "My Body Text"
     assert r1["source"] == "custom_source"
 
     p2 = {"description": "My Description Text"}
-    r2 = _build_ad_row(p2, now)
+    r2 = build_ad_row(p2, source="telegram", now=now)
     assert r2["body"] == "My Description Text"
 
     # Test 2: salary as a valid and invalid JSON string
     p3 = {"text": "Job ad text", "salary": '{"from_amount": 1000, "currency": "$"}'}
-    r3 = _build_ad_row(p3, now)
+    r3 = build_ad_row(p3, source="telegram", now=now)
     assert json.loads(r3["salary"])["from_amount"] == 1000
 
     p4 = {"text": "Job ad text", "salary": "invalid-json-string"}
-    r4 = _build_ad_row(p4, now)
+    r4 = build_ad_row(p4, source="telegram", now=now)
     assert r4["salary"] is None
 
     # Test 3: channel fallbacks (channel_title, channel)
     p5 = {"text": "Job ad text", "channel_title": "My Title"}
-    r5 = _build_ad_row(p5, now)
+    r5 = build_ad_row(p5, source="telegram", now=now)
     assert r5["channel"] == "My Title"
 
     p6 = {"text": "Job ad text", "channel": "My Channel"}
-    r6 = _build_ad_row(p6, now)
+    r6 = build_ad_row(p6, source="telegram", now=now)
     assert r6["channel"] == "My Channel"
 
     # Test 4: work mode/mode and employer/company fallbacks
     p7 = {"text": "Job ad text", "mode": "remote", "company": "My Company"}
-    r7 = _build_ad_row(p7, now)
+    r7 = build_ad_row(p7, source="telegram", now=now)
     assert r7["work_mode"] == "remote"
     assert r7["employer"] == "My Company"
 
     # Test 5: custom fingerprint
     p8 = {"text": "Job ad text", "fingerprint": "custom_fp"}
-    r8 = _build_ad_row(p8, now)
+    r8 = build_ad_row(p8, source="telegram", now=now)
     assert r8["fingerprint"] == "custom_fp"

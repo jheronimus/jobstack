@@ -11,7 +11,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from jobstack.server.personal import get_optional_me_user
-from jobstack.settings import DB_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +23,8 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 @router.get("", response_class=HTMLResponse)
 async def list_users(request: Request) -> HTMLResponse:
     """Render the user list page."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = request.app.state.db_path
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -39,7 +39,7 @@ async def list_users(request: Request) -> HTMLResponse:
             rows = await cursor.fetchall()
             users = [dict(row) for row in rows]
 
-    me_user = await get_optional_me_user()
+    me_user = await get_optional_me_user(db_path)
     return templates.TemplateResponse(
         request=request,
         name="users.html",
@@ -55,7 +55,8 @@ async def update_status(
     if status not in ("approved", "blocked", "pending"):
         status = "pending"
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = request.app.state.db_path
+    async with aiosqlite.connect(db_path) as db:
         await db.execute(
             "UPDATE users SET status = ? WHERE telegram_id = ?;",
             (status, telegram_id),
@@ -76,7 +77,8 @@ async def update_status(
 @router.post("/{telegram_id}/set-me")
 async def set_me(request: Request, telegram_id: int) -> RedirectResponse:
     """Designate a user as 'me'."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = request.app.state.db_path
+    async with aiosqlite.connect(db_path) as db:
         async with db.execute(
             "SELECT status FROM users WHERE telegram_id = ?;", (telegram_id,)
         ) as cursor:
@@ -98,7 +100,8 @@ async def set_me(request: Request, telegram_id: int) -> RedirectResponse:
 @router.post("/{telegram_id}/delete")
 async def delete_user(request: Request, telegram_id: int) -> RedirectResponse:
     """Delete a user."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    db_path = request.app.state.db_path
+    async with aiosqlite.connect(db_path) as db:
         await db.execute("DELETE FROM users WHERE telegram_id = ?;", (telegram_id,))
         await db.commit()
 
