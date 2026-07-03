@@ -142,7 +142,7 @@ async def test_bot_auth_middleware() -> None:
     event.answer = AsyncMock()
 
     bot_mock = MagicMock()
-    bot_mock.__getitem__.return_value = DB_PATH
+    bot_mock.db_path = DB_PATH
     data: dict = {"bot": bot_mock}
 
     # 1. New user registration
@@ -236,7 +236,7 @@ async def test_bot_setup_handlers() -> None:
     message.from_user.id = 777
     message.answer = AsyncMock()
     message.bot = MagicMock()
-    message.bot.__getitem__.return_value = DB_PATH
+    message.bot.db_path = DB_PATH
     state = AsyncMock()
 
     # /start /help

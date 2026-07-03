@@ -40,7 +40,7 @@ async def start_bot_task(
     from jobstack.bot.setup import router as bot_router
 
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
-    bot["db_path"] = db_path  # type: ignore[index]
+    bot.db_path = db_path  # type: ignore[attr-defined]
     dp = Dispatcher()
     dp.message.middleware(AuthMiddleware())
     dp.include_router(bot_router)

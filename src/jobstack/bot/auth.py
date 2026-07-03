@@ -35,9 +35,9 @@ class AuthMiddleware(BaseMiddleware):
         full_name = f"{first_name} {last_name}".strip() or username or str(telegram_id)
 
         bot = data.get("bot")
-        db_path = bot["db_path"] if bot is not None else None
+        db_path = getattr(bot, "db_path", None) if bot is not None else None
         if db_path is None:
-            logger.error("db_path not found in bot data")
+            logger.error("db_path not found on bot instance")
             return
 
         async with aiosqlite.connect(db_path) as db:

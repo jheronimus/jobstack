@@ -38,9 +38,9 @@ def _db_path(message: Message) -> Path:
     bot = message.bot
     if bot is None:
         raise RuntimeError("Bot instance is not available.")
-    db_path = bot["db_path"]  # type: ignore[index]
+    db_path = getattr(bot, "db_path", None)
     if db_path is None:
-        raise RuntimeError("db_path not found in bot data.")
+        raise RuntimeError("db_path not found on bot instance.")
     return db_path
 
 
