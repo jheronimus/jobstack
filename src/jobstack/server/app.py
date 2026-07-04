@@ -33,7 +33,11 @@ from jobstack.server.personal import (
 )
 from jobstack.server.personal import router as personal_router
 from jobstack.server.schedule import router as schedule_router
-from jobstack.server.scheduler import run_scheduler
+from jobstack.server.scheduler import (
+    catch_up_if_missed,
+    cleanup_stuck_runs,
+    run_scheduler,
+)
 from jobstack.server.status import (
     check_ai_accessible,
     check_hh_authenticated,
@@ -70,6 +74,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         conn.close()
 
     bot_task = await start_bot_task(app, DB_PATH)
+
+    # Mark any runs left "running" from a previous crashed process as failed.
+    await asyncio.gather(*(cleanup_stuck_runs(DB_PATH, job.run_table) for job in JOBS))
+
+    # Catch up any scheduled slots missed while the process was down.
+    await asyncio.gather(
+        *(
+            catch_up_if_missed(
+                DB_PATH, job.kind, job.run_table, job.runner, personal=job.personal
+            )
+            for job in JOBS
+        )
+    )
+
     scheduler_tasks = [
         asyncio.create_task(
             run_scheduler(
