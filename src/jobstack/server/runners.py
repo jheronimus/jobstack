@@ -137,7 +137,6 @@ async def _run_collection(run_id: int, db_path: Path) -> None:
                 api_hash=TELEGRAM_API_HASH,
                 checkpoints=checkpoints,
                 bootstrap_since=started_at - timedelta(hours=24),
-                folder_name="HR",
             )
             save_raw_posts(conn, result.posts)
             normalized = await filter_raw_telegram_posts(

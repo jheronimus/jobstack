@@ -177,7 +177,6 @@ def test_fetch_jobs_bootstraps_every_channel(
             api_hash="hash",
             checkpoints={},
             bootstrap_since=cutoff,
-            folder_name="HR",
             delay_seconds=0.0,
         )
         assert [job["message_id"] for job in result.posts] == [3, 19]
@@ -238,7 +237,6 @@ def test_fetch_jobs_unauthorized(monkeypatch: pytest.MonkeyPatch) -> None:
                 api_hash="hash",
                 checkpoints={},
                 bootstrap_since=datetime.now(timezone.utc) - timedelta(hours=24),
-                folder_name="HR",
                 delay_seconds=0.0,
             )
 
@@ -262,7 +260,6 @@ def test_fetch_jobs_flood_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -
             api_hash="hash",
             checkpoints={},
             bootstrap_since=datetime.now(timezone.utc) - timedelta(hours=24),
-            folder_name="HR",
             delay_seconds=0.0,
         )
         assert result.posts == []
@@ -297,5 +294,60 @@ def test_fetch_jobs_isolates_failed_channel(
         assert result.failed_channels == [123]
         assert result.checkpoints == {456: 9}
         assert [post["message_id"] for post in result.posts] == [9]
+
+    asyncio.run(run())
+
+
+def test_fetch_jobs_multiple_folders_mapping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Fetch from multiple folders, defaulting duplicate channels to 'shared'."""
+    mock_client = MockTelegramClient("session", 1, "hash")
+    mock_client.folders = [
+        FakeDialogFilter(
+            title="FolderA",
+            include_peers=[
+                FakePeerChannel(channel_id=123),
+                FakePeerChannel(channel_id=789),
+            ],
+        ),
+        FakeDialogFilter(
+            title="FolderB",
+            include_peers=[
+                FakePeerChannel(channel_id=456),
+                FakePeerChannel(channel_id=789),
+            ],
+        ),
+    ]
+    mock_client.dialogs = [
+        FakeDialog(name="Chan 123", entity=FakeEntity(id=123, username="chan123")),
+        FakeDialog(name="Chan 456", entity=FakeEntity(id=456, username="chan456")),
+        FakeDialog(name="Chan 789", entity=FakeEntity(id=789, username="chan789")),
+    ]
+    now = datetime(2026, 7, 2, 12, tzinfo=timezone.utc)
+    mock_client.messages_by_channel = {
+        123: [FakeMessage(1, "Post A", now)],
+        456: [FakeMessage(2, "Post B", now)],
+        789: [FakeMessage(3, "Post C", now)],
+    }
+
+    monkeypatch.setattr(
+        "jobstack.telegram.auth.TelegramClient",
+        lambda session, api_id, api_hash: mock_client,
+    )
+
+    async def run() -> None:
+        result = await fetch_jobs(
+            session_path="dummy",
+            api_id=1,
+            api_hash="hash",
+            checkpoints={},
+            bootstrap_since=now - timedelta(hours=24),
+            delay_seconds=0.0,
+        )
+        posts_by_id = {post["message_id"]: post for post in result.posts}
+        assert posts_by_id[1]["folder"] == "FolderA"
+        assert posts_by_id[2]["folder"] == "FolderB"
+        assert posts_by_id[3]["folder"] == "shared"
 
     asyncio.run(run())

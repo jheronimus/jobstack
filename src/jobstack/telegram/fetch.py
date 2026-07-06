@@ -38,17 +38,15 @@ async def fetch_jobs(
     api_hash: str,
     checkpoints: Mapping[int, int],
     bootstrap_since: datetime,
-    folder_name: str = "HR",
     delay_seconds: float = 0.5,
 ) -> FetchResult:
     """
-    Fetch jobs from channels in the specified folder.
+    Fetch jobs from channels across all user folders.
 
     Params:
         session_path: Path to the Telethon session file.
         api_id: Telegram API ID.
         api_hash: Telegram API hash.
-        folder_name: Name of the Telegram folder to fetch from.
         checkpoints: Last successfully processed message ID by channel.
         bootstrap_since: Oldest message time for channels without checkpoints.
         delay_seconds: Delay in seconds between reading different channels.
@@ -57,41 +55,53 @@ async def fetch_jobs(
     """
     client = await connect_client(session_path, api_id, api_hash)
     try:
-        peer_ids = await _resolve_folder_peers(client, folder_name)
+        channel_to_folder = await _resolve_all_folders(client)
         result = await _fetch_all_channels(
             client,
-            peer_ids,
+            channel_to_folder,
             checkpoints,
             bootstrap_since,
             delay_seconds,
-            folder_name,
         )
         return result
     finally:
         await client.disconnect()
 
 
-async def _resolve_folder_peers(client: TelegramClient, folder_name: str) -> set[int]:
+async def _resolve_all_folders(client: TelegramClient) -> dict[int, str]:
     """
-    Resolve the peer IDs of channels inside a given Telegram folder.
+    Resolve all user folders and their channel IDs.
+
+    If a channel is present in multiple folders, it defaults to 'shared'.
 
     Params:
         client: The authorized Telethon client.
-        folder_name: The target folder name.
 
     Returns:
-        Set of integer peer IDs.
+        Mapping of channel ID to folder name.
     """
     result = await client(GetDialogFiltersRequest())
     filters = getattr(result, "filters", result) or []
+    channel_folders: dict[int, list[str]] = {}
     for filt in filters:
         title = getattr(filt, "title", None)
         title_text = (
             getattr(title, "text", title) if not isinstance(title, str) else title
         )
-        if title_text and title_text.upper() == folder_name.upper():
-            return _extract_peer_ids(filt)
-    raise ValueError(f"Telegram folder '{folder_name}' not found.")
+        if not title_text:
+            continue
+        for pid in _extract_peer_ids(filt):
+            if pid not in channel_folders:
+                channel_folders[pid] = []
+            channel_folders[pid].append(title_text)
+
+    resolved = {}
+    for pid, folders in channel_folders.items():
+        if len(folders) == 1:
+            resolved[pid] = folders[0]
+        else:
+            resolved[pid] = "shared"
+    return resolved
 
 
 def _extract_peer_ids(filt: Any) -> set[int]:
@@ -131,22 +141,20 @@ def _input_peer_id(peer: Any) -> int | None:
 
 async def _fetch_all_channels(
     client: TelegramClient,
-    peer_ids: set[int],
+    channel_to_folder: dict[int, str],
     checkpoints: Mapping[int, int],
     bootstrap_since: datetime,
     delay: float,
-    folder_name: str,
 ) -> FetchResult:
     """
     Iterate dialogs, match folder peer IDs, and fetch messages from each.
 
     Params:
         client: The authorized Telethon client.
-        peer_ids: Set of folder peer IDs.
+        channel_to_folder: Mapping of channel ID to its target folder name.
         checkpoints: Last successfully processed message ID by channel.
         bootstrap_since: Oldest message time for unseen channels.
         delay: Delay between channel fetches.
-        folder_name: Folder name.
     Returns:
         Aggregated text posts and per-channel progress.
     """
@@ -156,10 +164,11 @@ async def _fetch_all_channels(
     discovered = 0
     async for dialog in client.iter_dialogs():
         peer_id = getattr(dialog.entity, "id", None)
-        if peer_id not in peer_ids:
+        if peer_id not in channel_to_folder:
             continue
         channel_id = int(peer_id)
         discovered += 1
+        folder_name = channel_to_folder[channel_id]
         channel_result = await _fetch_channel_messages(
             client,
             dialog,
