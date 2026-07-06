@@ -22,16 +22,9 @@ env/
 .Spotlight-V100
 .Trashes
 
-# IDE / editor
-.idea/
-.vscode/
-*.swp
-
 # Secrets & operator-only bundles
 .env
 .env.*
-preseed/
-references/
 
 # Agent scratch artifacts
 implementation_plan.md
