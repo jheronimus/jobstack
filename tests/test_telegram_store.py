@@ -43,13 +43,12 @@ def test_detect_work_mode() -> None:
 
 
 def test_extract_contacts() -> None:
-    """Test extracting emails, handles, and urls from text."""
+    """Test extracting emails and handles from text."""
     text = "Contact hr@company.com or @hr_manager or apply at https://company.com/apply"
     contacts = _extract_contacts(text)
     assert "hr@company.com" in contacts
     assert "@hr_manager" in contacts
-    assert "https://company.com/apply" in contacts
-    assert len(contacts) == 3
+    assert len(contacts) == 2
 
 
 def test_parse_salary() -> None:

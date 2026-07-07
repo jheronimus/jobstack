@@ -18,7 +18,6 @@ import aiosqlite
 
 _EMAIL_RE = re.compile(r"[\w\.-]+@[\w\.-]+\.\w+")
 _TG_RE = re.compile(r"(?<!\w)@([A-Za-z0-9_]{4,})\b")
-_URL_RE = re.compile(r"https?://[^\s\)]+")
 
 _CURRENCY_RE = re.compile(r"(руб|₽|rur|usd|\$|eur|€)", re.I)
 _SALARY_RANGE_RE = re.compile(
@@ -54,11 +53,13 @@ def upsert_ads(conn: sqlite3.Connection, ads: list[dict[str, Any]]) -> None:
     INSERT INTO ads (
         fingerprint, source_fingerprint, source, title,
         published_at, added_at, updated_at,
-        body, channel, employer, location, work_mode, salary, contacts, url
+        body, channel, employer, location,
+        work_mode, salary, contacts, url, responsibilities
     ) VALUES (
         :fingerprint, :source_fingerprint, :source, :title,
         :published_at, :added_at, :updated_at,
-        :body, :channel, :employer, :location, :work_mode, :salary, :contacts, :url
+        :body, :channel, :employer, :location,
+        :work_mode, :salary, :contacts, :url, :responsibilities
     )
     ON CONFLICT(fingerprint) DO UPDATE SET
         source_fingerprint = excluded.source_fingerprint,
@@ -73,7 +74,8 @@ def upsert_ads(conn: sqlite3.Connection, ads: list[dict[str, Any]]) -> None:
         work_mode = excluded.work_mode,
         salary = excluded.salary,
         contacts = excluded.contacts,
-        url = excluded.url
+        url = excluded.url,
+        responsibilities = excluded.responsibilities
     """
     with conn:
         conn.executemany(query, ads)
@@ -160,6 +162,7 @@ def build_ad_row(
         "salary": salary,
         "contacts": contacts,
         "url": post.get("url"),
+        "responsibilities": post.get("responsibilities"),
     }
 
 
@@ -227,11 +230,10 @@ def detect_work_mode(text: str) -> str:
 
 
 def _extract_contacts(text: str) -> list[str]:
-    """Extract emails, handles, and URLs from job post text."""
+    """Extract emails and handles from job post text."""
     contacts: list[str] = []
     contacts.extend(_EMAIL_RE.findall(text))
     contacts.extend(f"@{h}" for h in _TG_RE.findall(text))
-    contacts.extend(_URL_RE.findall(text))
     return list(dict.fromkeys(contacts))
 
 
