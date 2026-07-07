@@ -37,7 +37,8 @@ _MIGRATIONS: list[str] = [
         work_mode TEXT NOT NULL,
         salary TEXT,
         contacts TEXT NOT NULL,
-        url TEXT
+        url TEXT,
+        responsibilities TEXT
     );
     """,
     "CREATE INDEX IF NOT EXISTS idx_ads_added_at ON ads(added_at);",
@@ -252,6 +253,46 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_global_settings_columns(conn: sqlite3.Connection) -> None:
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(global_settings);")
+    columns = {row[1] for row in cursor.fetchall()}
+    if not columns:
+        return
+    cols = [
+        ("collection_run_at", "TEXT NOT NULL DEFAULT '00:05'"),
+        ("collection_repeat_hours", "INTEGER"),
+        ("pipeline_run_at", "TEXT NOT NULL DEFAULT '10:00'"),
+        ("pipeline_repeat_hours", "INTEGER"),
+        ("hh_collection_run_at", "TEXT NOT NULL DEFAULT '08:00'"),
+        ("hh_collection_repeat_hours", "INTEGER"),
+        ("hh_raise_run_at", "TEXT NOT NULL DEFAULT '07:00'"),
+        ("hh_raise_repeat_hours", "INTEGER"),
+        ("hh_refresh_run_at", "TEXT NOT NULL DEFAULT '12:00'"),
+        ("hh_refresh_repeat_hours", "INTEGER"),
+        ("hh_search_queries_json", "TEXT NOT NULL DEFAULT '[]'"),
+    ]
+    for name, defn in cols:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE global_settings ADD COLUMN {name} {defn};")
+
+
+def _migrate_ads_columns(conn: sqlite3.Connection) -> None:
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(ads);")
+    ad_columns = {row[1] for row in cursor.fetchall()}
+    if not ad_columns:
+        return
+    if "source_fingerprint" not in ad_columns:
+        conn.execute("ALTER TABLE ads ADD COLUMN source_fingerprint TEXT;")
+    if "responsibilities" not in ad_columns:
+        conn.execute("ALTER TABLE ads ADD COLUMN responsibilities TEXT;")
+    conn.execute(
+        "UPDATE ads SET source_fingerprint = fingerprint "
+        "WHERE source = 'telegram' AND source_fingerprint IS NULL"
+    )
+
+
 def run_migrations(conn: sqlite3.Connection) -> None:
     """
     Execute all predefined schema statements inside a transaction.
@@ -263,43 +304,10 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         for stmt in _MIGRATIONS:
             conn.executescript(stmt)
 
-        # Check and add new schedule columns dynamically if missing
-        cursor = conn.cursor()
-        cursor.execute("PRAGMA table_info(global_settings);")
-        columns = {row[1] for row in cursor.fetchall()}
-        if columns:
-            cols = [
-                ("collection_run_at", "TEXT NOT NULL DEFAULT '00:05'"),
-                ("collection_repeat_hours", "INTEGER"),
-                ("pipeline_run_at", "TEXT NOT NULL DEFAULT '10:00'"),
-                ("pipeline_repeat_hours", "INTEGER"),
-                ("hh_collection_run_at", "TEXT NOT NULL DEFAULT '08:00'"),
-                ("hh_collection_repeat_hours", "INTEGER"),
-                ("hh_raise_run_at", "TEXT NOT NULL DEFAULT '07:00'"),
-                ("hh_raise_repeat_hours", "INTEGER"),
-                ("hh_refresh_run_at", "TEXT NOT NULL DEFAULT '12:00'"),
-                ("hh_refresh_repeat_hours", "INTEGER"),
-                ("hh_search_queries_json", "TEXT NOT NULL DEFAULT '[]'"),
-            ]
-            for name, defn in cols:
-                if name not in columns:
-                    conn.execute(
-                        f"ALTER TABLE global_settings ADD COLUMN {name} {defn};"
-                    )
-
-        cursor.execute("PRAGMA table_info(ads);")
-        ad_columns = {row[1] for row in cursor.fetchall()}
-        if ad_columns and "source_fingerprint" not in ad_columns:
-            conn.execute("ALTER TABLE ads ADD COLUMN source_fingerprint TEXT;")
-        if ad_columns:
-            conn.execute(
-                "UPDATE ads SET source_fingerprint = fingerprint "
-                "WHERE source = 'telegram' AND source_fingerprint IS NULL"
-            )
-
+        _migrate_global_settings_columns(conn)
+        _migrate_ads_columns(conn)
         _migrate_hh_queries_to_global(conn)
         _migrate_hh_run_user_id(conn)
-
         seed_global_settings(conn)
 
 

@@ -17,9 +17,6 @@ from jobstack.agent.prompt import PromptContext, run_prompt_batch, strip_json_co
 
 logger = logging.getLogger(__name__)
 
-# Character limit for the job description to avoid token limits
-_AD_BODY_CHAR_LIMIT = 1200
-
 # Compile safe reject regexes sparingly
 _GENERIC_ROUNDUP_RE = re.compile(
     r"(?i)(актуальные вакансии|лучшие вакансии|вакансии в управлении продуктом|"
@@ -33,6 +30,17 @@ _VACANCY_SIGNAL_RE = re.compile(
     r"(?i)(ваканси|мы ищем|ищем|требуется|обязанности|требования|условия|зарплат|"
     r"резюме|отклик|full.?time|part.?time|remote|удален|гибрид|офис|hh\.ru/vacancy)"
 )
+
+
+def normalise_company_title(company: str | None, title: str | None) -> str | None:
+    """Normalize company and title for duplicate detection."""
+    if not company or not company.strip() or not title or not title.strip():
+        return None
+    c_clean = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ]", "", company.lower())
+    t_clean = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ]", "", title.lower())
+    if not c_clean or not t_clean:
+        return None
+    return f"{c_clean}\0{t_clean}"
 
 
 async def filter_and_classify_ads(
@@ -67,6 +75,10 @@ async def filter_and_classify_ads(
         for p in ads
         if not is_deterministically_rejected(p.get("title") or "", p.get("body") or "")
     ]
+    if not passed:
+        return []
+
+    passed = _post_llm_dedup(passed, attempt_conn)
     if not passed:
         return []
 
@@ -110,16 +122,71 @@ def is_deterministically_rejected(title: str, body: str) -> bool:
     return False
 
 
+def _load_db_ads_last_14_days(attempt_conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    cursor = attempt_conn.cursor()
+    cursor.execute(
+        "SELECT fingerprint, employer, title, published_at, added_at, url "
+        "FROM ads WHERE added_at > datetime('now', '-14 days')"
+    )
+    return [dict(row) for row in cursor.fetchall()]
+
+
+def _group_ads_by_company_title(
+    all_ads: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for ad in all_ads:
+        emp = ad.get("employer") or ad.get("company")
+        key = normalise_company_title(emp, ad.get("title"))
+        if key:
+            groups.setdefault(key, []).append(ad)
+    return groups
+
+
+def _post_llm_dedup(
+    passed: list[dict[str, Any]], attempt_conn: sqlite3.Connection
+) -> list[dict[str, Any]]:
+    db_ads = _load_db_ads_last_14_days(attempt_conn)
+    pending_fps = {str(p["fingerprint"]) for p in passed}
+    all_ads_map = {str(ad["fingerprint"]): ad for ad in db_ads}
+    for p in passed:
+        fp = str(p["fingerprint"])
+        if fp not in all_ads_map:
+            all_ads_map[fp] = p
+
+    groups = _group_ads_by_company_title(list(all_ads_map.values()))
+    to_drop = set()
+    for key, ad_list in groups.items():
+        if len(ad_list) <= 1:
+            continue
+
+        ad_list.sort(key=lambda x: x.get("published_at") or x.get("added_at") or "")
+        oldest_fp = str(ad_list[0]["fingerprint"])
+
+        for other in ad_list[1:]:
+            other_fp = str(other["fingerprint"])
+            if other_fp in pending_fps:
+                to_drop.add(other_fp)
+                logger.info(
+                    "Post-LLM duplicate dropped: fp=%s oldest=%s key=%r",
+                    other_fp,
+                    oldest_fp,
+                    key,
+                )
+
+    return [p for p in passed if str(p["fingerprint"]) not in to_drop]
+
+
 def _normalize_job_for_prompt(job: dict[str, Any]) -> dict[str, Any]:
     """Map raw DB ad to prompt JSON model fields."""
-    body = job.get("body") or ""
+    resp = job.get("responsibilities") or (job.get("body") or "")[:500]
     return {
         "fingerprint": job["fingerprint"],
         "source": job.get("source", "telegram"),
         "title": job.get("title"),
         "company": job.get("employer"),
         "industry": job.get("industry") or "other",
-        "description": body[:_AD_BODY_CHAR_LIMIT].strip(),
+        "responsibilities": resp.strip(),
         "url": job.get("url"),
         "location": job.get("location"),
         "mode": job.get("work_mode") or "unclear",

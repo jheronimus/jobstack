@@ -1,0 +1,65 @@
+# Examples of Malformed/Bad JSON Responses from LLM
+
+This document contains real examples of malformed JSON responses returned by the LLM during the normalization stage on `server.local`.
+
+---
+
+## Example 1: Truncation / Token Cutoff (Batch `normalize-6`, Attempt 1)
+* **Error**: `JSONDecodeError: Expecting ',' delimiter: line 242 column 6 (char 9197)`
+* **Description**: The model outputted a `"description"` key (hallucinating the old schema field) and ran out of output tokens mid-response, cutting off abruptly.
+
+```json
+{
+  "items": [
+    {
+      "source_fingerprint": "9385bbbf5b73cee61c50b12b004cc4b685e05cd9bd9a44b178deeddb887e5e56",
+      "title": "Klaviyo & Retention Marketing Manager",
+      "company": "21phi",
+      "description": "Можно работать удалённо. Зарплата в долларах. Контакт: admin@21phi.com.",
+      "url": null,
+      "location": null,
+      "work_mode": "remote",
+      "salary": {
+        "from_amount": null,
+        "to_amount": null,
+        "currency": "USD"
+      }
+    },
+    ...
+    {
+      "source_fingerprint": "194551cdd3e6491d915725d3e817d2b67af2b403eab06df2b2be7e3adde8641d",
+      "title": "Маркетинговый аналитик",
+      "company": "ЕВРОПЕЙСКИЙ МЕДИЦИНСКИЙ ЧЕНТР",
+      "description": "Маркетинговый аналитик в ЕВРОПЕЙСКИЙ МЕДИЦИНСКИЙ ЦЕНТР. Москва.",
+      "url": "https://hh.ru/vacancy/134894145",
+      "location": "Москва",
+      "work_mode": "unclear",
+```
+
+---
+
+## Example 2: Truncation / Token Cutoff (Batch `normalize-7.L`, Attempt 1)
+* **Error**: `JSONDecodeError: Expecting ',' delimiter: line 72 column 6 (char 2162)`
+* **Description**: The model cut off mid-key due to output limits.
+
+```json
+{
+  "items": [
+    ...
+    {
+      "source_fingerprint": "a8ea5346ea20d4ac33bce40896233cc3bd38cf12988d9f1ca250441a1492cf2b",
+      "title": "Junior Аналитик данных",
+      "company": "Честный знак.рф",
+      "description": null,
+      "url": "https://hh.ru/vacancy/134165581",
+      "location":
+```
+
+---
+
+## Example 3: Empty Response (Batch `normalize-7`, Attempt 1 & 2)
+* **Error**: `JSONDecodeError: Expecting value: line 1 column 1 (char 0)`
+* **Description**: The LLM returned an empty string, possibly due to a gateway/provider timeout or safety block.
+
+```json
+```

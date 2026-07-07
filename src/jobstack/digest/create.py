@@ -64,9 +64,15 @@ def _format_entry(ad: dict[str, Any], classification: dict[str, Any]) -> str:
         )
         for reason in reasons
     )
+
+    responsibilities = ad.get("responsibilities") or (ad.get("body") or "")[:500]
+    resp_text = ""
+    if responsibilities and responsibilities.strip():
+        resp_text = f"\n\n{html.escape(responsibilities.strip())}"
+
     url = html.escape(str(ad["url"]), quote=True)
     return (
-        f"{headline}\n\n{html.escape(reason_line)}\n"
+        f"{headline}{resp_text}\n\n<b>Почему:</b> {html.escape(reason_line)}\n"
         f'<a href="{url}">Открыть вакансию</a>'
     )
 
