@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import aiosqlite
@@ -63,15 +63,25 @@ def cron_expression(run_at: str, repeat_hours: int | None) -> str:
 
 
 def next_occurrence(run_at: str, repeat_hours: int | None, now: datetime) -> datetime:
-    """Return the next future UTC occurrence for the given schedule."""
-    return croniter(cron_expression(run_at, repeat_hours), now).get_next(datetime)
+    """Return next future UTC occurrence, interpreting run_at in UTC+3."""
+    tz_gmt3 = timezone(timedelta(hours=3))
+    now_aware = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    now_gmt3 = now_aware.astimezone(tz_gmt3)
+    cron_expr = cron_expression(run_at, repeat_hours)
+    next_gmt3 = croniter(cron_expr, now_gmt3).get_next(datetime)
+    return next_gmt3.astimezone(timezone.utc)
 
 
 def previous_occurrence(
     run_at: str, repeat_hours: int | None, now: datetime
 ) -> datetime:
-    """Return the most recent past UTC occurrence for the given schedule."""
-    return croniter(cron_expression(run_at, repeat_hours), now).get_prev(datetime)
+    """Return most recent past UTC occurrence, interpreting run_at in UTC+3."""
+    tz_gmt3 = timezone(timedelta(hours=3))
+    now_aware = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    now_gmt3 = now_aware.astimezone(tz_gmt3)
+    cron_expr = cron_expression(run_at, repeat_hours)
+    prev_gmt3 = croniter(cron_expr, now_gmt3).get_prev(datetime)
+    return prev_gmt3.astimezone(timezone.utc)
 
 
 def utc_now() -> datetime:

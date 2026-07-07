@@ -273,15 +273,15 @@ def test_previous_occurrence_after_tick() -> None:
 
 
 def test_previous_occurrence_just_after_tick() -> None:
-    """12:06 UTC with daily 12:00 -> 12:00 UTC."""
+    """12:06 UTC with daily 12:00 -> 12:00 in UTC+3 (09:00 UTC)."""
     result = previous_occurrence("12:00", None, _dt(12, 6))
-    assert result == _dt(12, 0)
+    assert result == _dt(9, 0)
 
 
 def test_previous_occurrence_before_first_tick_of_day() -> None:
-    """06:00 UTC with daily 12:00 -> previous day 12:00."""
+    """06:00 UTC with daily 12:00 -> previous day 12:00 in UTC+3 (09:00 UTC)."""
     result = previous_occurrence("12:00", None, _dt(6, 0))
-    assert result == datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc)
+    assert result == datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc)
 
 
 # ---------------------------------------------------------------------------

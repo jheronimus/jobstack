@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -55,12 +55,13 @@ async def get_latest_run_for_user(
 
 
 def get_next_run_label(cron_expr: str) -> str:
-    """Calculate human-readable next run time from cron expression."""
+    """Calculate human-readable next run time from cron expression in UTC+3."""
     try:
-        now = datetime.now(timezone.utc)
-        iter_cron = croniter(cron_expr, now)
+        tz_gmt3 = timezone(timedelta(hours=3))
+        now_gmt3 = datetime.now(tz_gmt3)
+        iter_cron = croniter(cron_expr, now_gmt3)
         next_dt = iter_cron.get_next(datetime)
-        return next_dt.strftime("%Y-%m-%d %H:%M UTC")
+        return next_dt.strftime("%Y-%m-%d %H:%M UTC+3")
     except Exception:  # noqa: BLE001
         return "Invalid schedule"
 
