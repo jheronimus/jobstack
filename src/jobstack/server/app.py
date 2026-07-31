@@ -123,8 +123,59 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await app.state.bot.session.close()
 
 
+class StripJobstackPrefix:
+    """ASGI middleware serving the app under an optional /jobstack/ subpath.
+
+    Rewrites request paths so root-level routes still resolve when the app is
+    reached as ``/jobstack/...`` (the proxy keeps the prefix). Redirect
+    ``Location`` headers are rewritten back to include the prefix so the
+    browser stays under it. A bare ``/jobstack`` becomes ``/``.
+
+    Accepts the inner ASGI app. Returns an ASGI callable.
+    """
+
+    _PREFIX = "/jobstack"
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.inner(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path != self._PREFIX and not path.startswith(self._PREFIX + "/"):
+            await self.inner(scope, receive, send)
+            return
+        stripped = "/" if path == self._PREFIX else path[len(self._PREFIX) :]
+        scope["path"] = stripped
+        scope["raw_path"] = stripped.encode("latin-1")
+        await self.inner(scope, receive, self._prefixed_send(send))
+
+    def _prefixed_send(self, send: Any) -> Any:
+        prefix = self._PREFIX.encode("latin-1")
+
+        def send_with_prefix(message: dict[str, Any]) -> Any:
+            if message["type"] == "http.response.start":
+                headers = message.get("headers")
+                if headers:
+                    rewritten = [
+                        (key, prefix + value)
+                        if key.lower() == b"location"
+                        and value.startswith(b"/")
+                        and not value.startswith(prefix)
+                        else (key, value)
+                        for key, value in headers
+                    ]
+                    message["headers"] = rewritten
+            return send(message)
+
+        return send_with_prefix
+
+
 root_path = os.getenv("JOBSTACK_ROOT_PATH", "")
 app = FastAPI(title="Jobstack Admin WebUI", lifespan=lifespan, root_path=root_path)
+app.add_middleware(StripJobstackPrefix)
 app.state.db_path = DB_PATH
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
