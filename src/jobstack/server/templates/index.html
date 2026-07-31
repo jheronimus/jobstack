@@ -161,26 +161,27 @@
             <td>
               {% if p.is_active %}
               <span class="status-badge ok">Active</span>
-              {% else %}
-              <span class="status-badge error">Inactive</span>
               {% endif %}
             </td>
             <td>
-              <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/activate" method="post" style="display: inline;">
-                <button type="submit" class="btn btn-secondary" {% if p.is_active %}disabled{% endif %}>Activate</button>
-              </form>
-              <button
-                type="button"
-                class="btn btn-secondary"
-                data-id="{{ p.id }}"
-                data-name="{{ p.name }}"
-                data-endpoint="{{ p.endpoint }}"
-                data-model="{{ p.model }}"
-                onclick="editProfile(this)"
-              >Edit</button>
-              <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/delete" method="post" style="display: inline;" onsubmit="return confirm('Delete AI provider {{ p.name }}?');">
-                <button type="submit" class="btn btn-secondary">Delete</button>
-              </form>
+              <div class="btn-group">
+                <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/activate" method="post">
+                  <button type="submit" class="btn btn-secondary btn-sm" {% if p.is_active %}disabled{% endif %}>Activate</button>
+                </form>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  data-id="{{ p.id }}"
+                  data-name="{{ p.name }}"
+                  data-endpoint="{{ p.endpoint }}"
+                  data-model="{{ p.model }}"
+                  data-has-key="{% if p.api_key %}1{% else %}0{% endif %}"
+                  onclick="editProfile(this)"
+                >Edit</button>
+                <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/delete" method="post" onsubmit="return confirm('Delete AI provider {{ p.name }}?');">
+                  <button type="submit" class="btn btn-secondary btn-sm">Delete</button>
+                </form>
+              </div>
             </td>
           </tr>
           {% endfor %}
@@ -203,9 +204,11 @@
         <label for="profile_model">Model Identifier</label>
         <input type="text" id="profile_model" name="model" placeholder="deepseek-v4-flash" required>
       </div>
-      <div class="form-group">
-        <label for="profile_api_key">API Key</label>
-        <input type="password" id="profile_api_key" name="api_key" placeholder="sk-...">
+      <div class="api-key-field">
+        <div class="form-group">
+          <label for="profile_api_key">API Key</label>
+          <input type="password" id="profile_api_key" name="api_key" placeholder="Enter API key">
+        </div>
       </div>
       <div class="btn-container">
         <button type="submit" id="profile-save-btn" class="btn">Save Provider</button>
@@ -270,7 +273,9 @@
     document.getElementById('profile_name').value = btn.dataset.name;
     document.getElementById('profile_endpoint').value = btn.dataset.endpoint;
     document.getElementById('profile_model').value = btn.dataset.model;
-    document.getElementById('profile_api_key').value = '';
+    const keyInput = document.getElementById('profile_api_key');
+    keyInput.value = '';
+    keyInput.placeholder = btn.dataset.hasKey === '1' ? 'Update API key' : 'Enter API key';
     document.getElementById('profile-form-title').textContent = 'Edit AI Provider';
     document.getElementById('profile-save-btn').textContent = 'Update Provider';
     document.getElementById('profile-cancel-btn').style.display = 'inline-block';
@@ -283,6 +288,7 @@
     document.getElementById('profile_endpoint').value = '';
     document.getElementById('profile_model').value = '';
     document.getElementById('profile_api_key').value = '';
+    document.getElementById('profile_api_key').placeholder = 'Enter API key';
     document.getElementById('profile-form-title').textContent = 'Add AI Provider';
     document.getElementById('profile-save-btn').textContent = 'Save Provider';
     document.getElementById('profile-cancel-btn').style.display = 'none';

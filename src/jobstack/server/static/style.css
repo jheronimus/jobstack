@@ -177,6 +177,36 @@ header .version {
   border-radius: 0.25rem;
 }
 
+/* AI provider action buttons: single compact row */
+.btn-group {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  align-items: center;
+}
+
+.btn-group form {
+  display: inline;
+  margin: 0;
+}
+
+.btn-group .btn-secondary {
+  margin-right: 0;
+}
+
+/* API key input stands out from the other provider fields */
+.api-key-field {
+  border: 1px solid var(--accent-purple);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background-color: rgba(139, 92, 246, 0.08);
+}
+
+.api-key-field .form-group {
+  margin-bottom: 0;
+}
+
 @media (max-width: 600px) {
   .status-bar {
     flex-direction: column;
