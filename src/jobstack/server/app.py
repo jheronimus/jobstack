@@ -79,14 +79,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await asyncio.gather(*(cleanup_stuck_runs(DB_PATH, job.run_table) for job in JOBS))
 
     # Catch up any scheduled slots missed while the process was down.
-    await asyncio.gather(
-        *(
+    catch_up_tasks = [
+        asyncio.create_task(
             catch_up_if_missed(
                 DB_PATH, job.kind, job.run_table, job.runner, personal=job.personal
             )
-            for job in JOBS
         )
-    )
+        for job in JOBS
+    ]
 
     scheduler_tasks = [
         asyncio.create_task(
@@ -105,6 +105,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
+        for t in catch_up_tasks:
+            t.cancel()
+        for t in catch_up_tasks:
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
         for task in scheduler_tasks:
             task.cancel()
         for task in scheduler_tasks:
