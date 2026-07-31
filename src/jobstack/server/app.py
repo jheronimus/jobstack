@@ -287,23 +287,35 @@ async def save_ai_profile(
     endpoint: str = Form(...),
     model: str = Form(...),
     api_key: str = Form(""),
-    activate: int = Form(0),
 ) -> RedirectResponse:
-    """Insert or update an AI provider profile and optionally activate it."""
+    """Insert or update an AI provider profile.
+
+    When editing an existing profile and no new key is supplied, the stored
+    key is preserved so re-saving a profile does not wipe its credentials.
+    Activation is handled separately via the Activate button in the table.
+    """
     db_path = request.app.state.db_path
 
     def _do() -> None:
         conn = get_connection(db_path)
         try:
             with conn:
+                resolved_key = api_key.strip()
+                if profile_id and not resolved_key:
+                    existing = conn.execute(
+                        "SELECT api_key FROM ai_profiles WHERE id = ?;",
+                        (profile_id,),
+                    ).fetchone()
+                    if existing:
+                        resolved_key = existing["api_key"] or ""
                 upsert_ai_profile(
                     conn,
                     profile_id=profile_id or None,
                     name=name.strip(),
                     endpoint=endpoint.strip(),
                     model=model.strip(),
-                    api_key=api_key.strip(),
-                    is_active=activate == 1,
+                    api_key=resolved_key,
+                    is_active=False,
                 )
         finally:
             conn.close()

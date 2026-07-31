@@ -68,8 +68,8 @@ def test_save_settings() -> None:
     assert row["classify_prompt"] == "Classify test prompt"
 
 
-def test_save_ai_profile_creates_and_activates() -> None:
-    """Test that POST to /admin/ai-profiles inserts a profile and activates it."""
+def test_save_ai_profile_creates_inactive() -> None:
+    """Test that POST to /admin/ai-profiles inserts a profile (not activated)."""
     from jobstack.server.app import app
     from jobstack.settings import DB_PATH
 
@@ -79,7 +79,6 @@ def test_save_ai_profile_creates_and_activates() -> None:
         "endpoint": "https://api.test.ai/v1",
         "model": "test-model-large",
         "api_key": "testkey-123",
-        "activate": "1",
     }
     response = client.post("/admin/ai-profiles", data=payload, follow_redirects=False)
     assert response.status_code == 303
@@ -95,7 +94,55 @@ def test_save_ai_profile_creates_and_activates() -> None:
     assert row["endpoint"] == "https://api.test.ai/v1"
     assert row["api_key"] == "testkey-123"
     assert row["model"] == "test-model-large"
-    assert row["is_active"] == 1
+    assert row["is_active"] == 0
+
+
+def test_edit_ai_profile_preserves_key() -> None:
+    """Test that editing a profile without a key keeps the stored key."""
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+    client.post(
+        "/admin/ai-profiles",
+        data={
+            "name": "Keep Key",
+            "endpoint": "https://a.test/v1",
+            "model": "m1",
+            "api_key": "secret-key-123",
+        },
+        follow_redirects=False,
+    )
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    pid = conn.execute(
+        "SELECT id FROM ai_profiles WHERE name = 'Keep Key';"
+    ).fetchone()["id"]
+    conn.close()
+
+    # Edit without supplying a key; key must be preserved.
+    client.post(
+        "/admin/ai-profiles",
+        data={
+            "profile_id": str(pid),
+            "name": "Keep Key",
+            "endpoint": "https://b.test/v1",
+            "model": "m2",
+            "api_key": "",
+        },
+        follow_redirects=False,
+    )
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "SELECT endpoint, model, api_key FROM ai_profiles WHERE id = ?;", (pid,)
+    ).fetchone()
+    conn.close()
+    assert row["endpoint"] == "https://b.test/v1"
+    assert row["model"] == "m2"
+    assert row["api_key"] == "secret-key-123"
 
 
 def test_activate_ai_profile_switches_single_active() -> None:
@@ -106,24 +153,26 @@ def test_activate_ai_profile_switches_single_active() -> None:
     client = TestClient(app)
     client.post(
         "/admin/ai-profiles",
-        data={
-            "name": "First",
-            "endpoint": "https://a.test/v1",
-            "model": "m1",
-            "activate": "1",
-        },
+        data={"name": "First", "endpoint": "https://a.test/v1", "model": "m1"},
         follow_redirects=False,
     )
     client.post(
         "/admin/ai-profiles",
-        data={
-            "name": "Second",
-            "endpoint": "https://b.test/v1",
-            "model": "m2",
-            "activate": "1",
-        },
+        data={"name": "Second", "endpoint": "https://b.test/v1", "model": "m2"},
         follow_redirects=False,
     )
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    second_id = conn.execute(
+        "SELECT id FROM ai_profiles WHERE name = 'Second';"
+    ).fetchone()["id"]
+    conn.close()
+
+    response = client.post(
+        f"/admin/ai-profiles/{second_id}/activate", follow_redirects=False
+    )
+    assert response.status_code == 303
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
