@@ -518,7 +518,7 @@
 
     const interval = setInterval(async () => {
       try {
-        const response = await fetch(`${ROOT_PATH}/admin/run-status/${runId}`);
+        const response = await fetch(`${ROOT_PATH}/admin/run-status/${kind}/${runId}`);
         const data = await response.json();
 
         if (response.ok) {

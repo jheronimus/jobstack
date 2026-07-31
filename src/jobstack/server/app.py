@@ -504,31 +504,36 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
     }
 
 
-@app.get("/admin/run-status/{run_id}")
-async def run_status(run_id: int) -> dict[str, Any]:
-    """Get status of a specific run by looking up all run tables."""
+@app.get("/admin/run-status/{kind}/{run_id}")
+async def run_status(kind: str, run_id: int) -> dict[str, Any]:
+    """Get status of a specific run for a specific job kind.
+
+    The run id is scoped to the job's own run table: ids are per-table
+    autoincrement, so looking up a bare id across all tables can match a
+    different job's run (e.g. a collection row) and report its message.
+    """
+    try:
+        job = get_job_spec(kind)
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail="Invalid job kind") from exc
+
     async with aiosqlite.connect(DB_PATH, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
-
-        for job in JOBS:
-            try:
-                async with db.execute(
-                    f"SELECT * FROM {job.run_table} WHERE id = ?;", (run_id,)
-                ) as cursor:
-                    row = await cursor.fetchone()
-                    if row:
-                        r = dict(row)
-                        msg = (
-                            job.success_fmt.format(r.get(job.success_key, 0))
-                            if r["status"] == "success"
-                            else r.get("error_message") or ""
-                        )
-                        return {
-                            "status": r["status"],
-                            "run_id": r["id"],
-                            "message": msg,
-                        }
-            except Exception:  # noqa: BLE001
-                pass
+        async with db.execute(
+            f"SELECT * FROM {job.run_table} WHERE id = ?;", (run_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row:
+                r = dict(row)
+                msg = (
+                    job.success_fmt.format(r.get(job.success_key, 0))
+                    if r["status"] == "success"
+                    else r.get("error_message") or ""
+                )
+                return {
+                    "status": r["status"],
+                    "run_id": r["id"],
+                    "message": msg,
+                }
 
     raise HTTPException(status_code=404, detail="Run ID not found")

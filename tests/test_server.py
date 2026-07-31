@@ -403,31 +403,44 @@ def test_trigger_run() -> None:
 
 
 def test_run_status() -> None:
-    """Test that GET /admin/run-status/{run_id} returns status details from DB."""
+    """Test that GET /admin/run-status/{kind}/{run_id} returns status details."""
     from jobstack.server.app import app
     from jobstack.settings import DB_PATH
 
-    # Seed a collection run
+    # Seed a collection run and a hh_raise run with the SAME id to prove
+    # the lookup is scoped to the job's own table (ids collide across tables).
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute(
         "INSERT INTO collection_runs (started_at, status, posts_collected) "
         "VALUES ('2026-07-01T00:00:00Z', 'success', 42);"
     )
-    run_id = cursor.lastrowid
+    collection_id = cursor.lastrowid
+    cursor.execute(
+        "INSERT INTO hh_raise_runs (user_id, started_at, status, resumes_raised) "
+        "VALUES (1, '2026-07-01T00:00:00Z', 'success', 7);"
+    )
+    raise_id = cursor.lastrowid
     conn.commit()
     conn.close()
+    assert raise_id == collection_id  # identical ids across run tables
 
     client = TestClient(app)
-    response = client.get(f"/admin/run-status/{run_id}")
+    response = client.get(f"/admin/run-status/collection/{collection_id}")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
-    assert data["run_id"] == run_id
     assert "Collected 42 posts" in data["message"]
 
+    # Same numeric id but scoped to hh_raise must NOT report the collection row.
+    response = client.get(f"/admin/run-status/hh_raise/{raise_id}")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "success"
+    assert "Raised 7 times" in data["message"]
+
     # Query non-existing run
-    response2 = client.get("/admin/run-status/99999")
+    response2 = client.get("/admin/run-status/collection/99999")
     assert response2.status_code == 404
 
 
