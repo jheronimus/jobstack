@@ -5,205 +5,36 @@ Owns the SQLite connection factory and incremental schema migration runner.
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from importlib.resources import files as resource_files
 from pathlib import Path
 
-_MIGRATIONS: list[str] = [
-    "PRAGMA journal_mode = WAL;",
+_SQL_DIR = resource_files("jobstack.sql")
+
+
+def _is_migration_filename(name: str) -> bool:
+    """Return True for numbered migration files such as ``021_foo.sql``.
+
+    Only explicit ``NNN_<snake_case>.sql`` names are loaded, so tooling
+    artifacts like macOS AppleDouble files (``._000_x.sql``) are ignored.
     """
-    CREATE TABLE IF NOT EXISTS raw_telegram_posts (
-        channel_id INTEGER,
-        message_id INTEGER,
-        folder TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        fetched_at TEXT NOT NULL,
-        fingerprint TEXT NOT NULL,
-        PRIMARY KEY (channel_id, message_id)
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS ads (
-        fingerprint TEXT PRIMARY KEY,
-        source_fingerprint TEXT,
-        source TEXT NOT NULL,
-        title TEXT,
-        published_at TEXT NOT NULL,
-        added_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        body TEXT NOT NULL,
-        channel TEXT,
-        employer TEXT,
-        location TEXT,
-        work_mode TEXT NOT NULL,
-        salary TEXT,
-        contacts TEXT NOT NULL,
-        url TEXT,
-        responsibilities TEXT
-    );
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_ads_added_at ON ads(added_at);",
-    """
-    CREATE TABLE IF NOT EXISTS global_settings (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        openai_endpoint TEXT NOT NULL,
-        openai_api_key TEXT NOT NULL,
-        openai_model TEXT NOT NULL,
-        filter_prompt TEXT NOT NULL,
-        classify_prompt TEXT NOT NULL,
-        collection_run_at TEXT NOT NULL DEFAULT '00:05',
-        collection_repeat_hours INTEGER DEFAULT 1,
-        pipeline_run_at TEXT NOT NULL DEFAULT '10:00',
-        pipeline_repeat_hours INTEGER,
-        hh_collection_run_at TEXT NOT NULL DEFAULT '08:00',
-        hh_collection_repeat_hours INTEGER,
-        hh_raise_run_at TEXT NOT NULL DEFAULT '07:00',
-        hh_raise_repeat_hours INTEGER,
-        hh_refresh_run_at TEXT NOT NULL DEFAULT '12:00',
-        hh_refresh_repeat_hours INTEGER,
-        hh_search_queries_json TEXT NOT NULL DEFAULT '[]'
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS collection_runs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        status TEXT NOT NULL,
-        posts_collected INTEGER DEFAULT 0,
-        error_message TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS pipeline_runs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        status TEXT NOT NULL,
-        ads_processed INTEGER DEFAULT 0,
-        error_message TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS raw_headhunter_jobs (
-        vacancy_id TEXT PRIMARY KEY,
-        payload_json TEXT NOT NULL,
-        fetched_at TEXT NOT NULL,
-        fingerprint TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS hh_collection_runs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        status TEXT NOT NULL,
-        jobs_collected INTEGER DEFAULT 0,
-        error_message TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS hh_raise_runs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        status TEXT NOT NULL,
-        resumes_raised INTEGER DEFAULT 0,
-        error_message TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS hh_refresh_runs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        status TEXT NOT NULL,
-        pages_visited INTEGER DEFAULT 0,
-        error_message TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS users (
-        telegram_id INTEGER PRIMARY KEY,
-        telegram_name TEXT,
-        full_name TEXT,
-        status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'blocked')),
-        is_me INTEGER NOT NULL DEFAULT 0 CHECK (is_me IN (0, 1))
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS user_prefs (
-        telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
-        custom_prompt TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS hh_sessions (
-        telegram_id INTEGER PRIMARY KEY REFERENCES users(telegram_id) ON DELETE CASCADE,
-        cookies_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS digests (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        telegram_id INTEGER NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE,
-        created_at TEXT NOT NULL,
-        digest_text TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_one_me
-    ON users(is_me) WHERE is_me = 1;
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_pipeline_runs_user_id
-    ON pipeline_runs(user_id, id);
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS ai_attempts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        run_id INTEGER NOT NULL,
-        stage TEXT NOT NULL,
-        batch_id TEXT NOT NULL,
-        attempt INTEGER NOT NULL,
-        fingerprints_json TEXT NOT NULL,
-        item_count INTEGER NOT NULL,
-        input_tokens INTEGER NOT NULL,
-        reserved_output_tokens INTEGER NOT NULL,
-        duration_ms INTEGER NOT NULL,
-        reason TEXT,
-        action TEXT NOT NULL,
-        outcome TEXT NOT NULL,
-        error_type TEXT,
-        error_message TEXT,
-        response_excerpt TEXT,
-        repaired_fields_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS telegram_channel_checkpoints (
-        channel_id INTEGER PRIMARY KEY,
-        last_message_id INTEGER NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS ai_profiles (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        endpoint TEXT NOT NULL,
-        api_key TEXT NOT NULL DEFAULT '',
-        model TEXT NOT NULL,
-        is_active INTEGER NOT NULL DEFAULT 0
-    );
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_ai_profiles_active ON ai_profiles(is_active);",
-]
+    return re.fullmatch(r"\d{3}_[a-z0-9_]+\.sql", name) is not None
+
+
+def _load_sql_migrations() -> list[str]:
+    """Read schema migration statements from the packaged .sql files."""
+    migrations_dir = _SQL_DIR.joinpath("migrations")
+    paths = sorted(
+        (p for p in migrations_dir.iterdir() if _is_migration_filename(p.name)),
+        key=lambda p: p.name,
+    )
+    if not paths:
+        raise RuntimeError("no migration files found in jobstack/sql/migrations")
+    return [path.read_text(encoding="utf-8") for path in paths]
+
+
+_MIGRATIONS: list[str] = _load_sql_migrations()
 
 
 def get_connection(db_path: Path) -> sqlite3.Connection:

@@ -24,6 +24,10 @@ dead-code:
 duplicate-check:
     uv run pylint --disable=all --enable=duplicate-code --recursive=y src/
 
+# Lint SQL migration files with SQLFluff (dialect: sqlite)
+sql-lint:
+    uv run sqlfluff lint src/jobstack/sql
+
 # Run pytest with code coverage tracking
 test:
     uv run pytest --cov=src --cov-report=json --cov-report=term tests/
@@ -33,7 +37,7 @@ crap-check:
     uv run python scripts/crap_gate.py
 
 # Run all code quality checks in sequence
-verify: lint fmt-check typecheck dead-code duplicate-check test crap-check
+verify: lint fmt-check typecheck dead-code duplicate-check test crap-check sql-lint
     @echo "All quality checks passed successfully!"
 
 # Setup local development environment and install Git pre-push hook

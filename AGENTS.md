@@ -49,7 +49,8 @@ Detailed quality-gate composition is documented in `docs/QUALITY.md`.
 ### Layout rules
 
 - `src/jobstack/` contains one subdirectory per domain. Current set:
-  `telegram/`, `headhunter/`, `agent/`, `digest/`, `bot/`, `server/`, `storage/`.
+  `telegram/`, `headhunter/`, `agent/`, `digest/`, `bot/`, `server/`, `storage/`,
+  `sql/`.
   The full layout is in `docs/ARCHITECTURE.md` § Source layout.
 - `__init__.py` files stay empty — no re-exports, no side effects.
 - Import directly from namespaced submodules:

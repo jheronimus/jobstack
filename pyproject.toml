@@ -28,6 +28,7 @@ dev = [
     "pylint>=3.2",
     "radon>=6.0.0",
     "httpx2>=2.5.0",
+    "sqlfluff>=3.5.0",
 ]
 
 [tool.pytest.ini_options]

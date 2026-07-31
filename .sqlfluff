@@ -1,0 +1,4 @@
+[sqlfluff]
+dialect = sqlite
+templater = raw
+rules = all

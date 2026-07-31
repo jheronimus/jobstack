@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS ai_profiles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    api_key TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 0
+);
