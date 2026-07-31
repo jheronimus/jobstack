@@ -52,7 +52,7 @@ async def _mark_run_success(
     db_path: Path,
 ) -> None:
     """Write a completed-at timestamp, 'success' status, and count."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             f"UPDATE {table} SET completed_at = ?, status = 'success', "
             f"{count_column} = ? WHERE id = ?;",
@@ -63,7 +63,7 @@ async def _mark_run_success(
 
 async def _mark_run_failed(run_id: int, table: str, error: str, db_path: Path) -> None:
     """Write a completed-at timestamp, 'failed' status, and error message."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             f"UPDATE {table} SET completed_at = ?, status = 'failed', "
             "error_message = ? WHERE id = ?;",
@@ -76,7 +76,7 @@ async def _get_run_user(table: str, run_id: int, db_path: Path) -> int:
     """Return the captured user_id for a personal run row."""
     if table not in PERSONAL_RUN_TABLES:
         raise ValueError("Invalid personal run table.")
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         row = await (
             await db.execute(f"SELECT user_id FROM {table} WHERE id = ?;", (run_id,))
         ).fetchone()
@@ -96,7 +96,7 @@ async def run_collection_in_background(
 ) -> None:
     """Public entry point: skip if another collection is running, else run."""
     if COLLECTION_LOCK.locked():
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             await db.execute(
                 "UPDATE collection_runs SET "
                 "completed_at = ?, status = 'skipped', "
@@ -226,7 +226,7 @@ async def run_pipeline_in_background(
         finally:
             conn.close()
 
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             await save_digest(db, result.user_id, result.digest_text)
         await _mark_run_success(
             run_id,

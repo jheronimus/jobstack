@@ -35,7 +35,7 @@ async def update_schedule(
     col_repeat = f"{kind}_repeat_hours"
 
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             f"UPDATE global_settings SET {col_run_at} = ?, {col_repeat} = ? "
             "WHERE id = 1;",

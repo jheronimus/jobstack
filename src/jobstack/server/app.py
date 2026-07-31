@@ -256,7 +256,7 @@ async def save_settings(
 ) -> RedirectResponse:
     """Update global settings in database."""
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             """
             UPDATE global_settings SET
@@ -345,7 +345,7 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
 
     now = datetime.now(timezone.utc).isoformat()
 
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(DB_PATH, timeout=5.0) as db:
         if spec.personal:
             cursor = await db.execute(
                 f"INSERT INTO {spec.run_table} (user_id, started_at, status) "
@@ -375,7 +375,7 @@ async def trigger_run(kind: str, background_tasks: BackgroundTasks) -> dict[str,
 @app.get("/admin/run-status/{run_id}")
 async def run_status(run_id: int) -> dict[str, Any]:
     """Get status of a specific run by looking up all run tables."""
-    async with aiosqlite.connect(DB_PATH) as db:
+    async with aiosqlite.connect(DB_PATH, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
 
         for job in JOBS:

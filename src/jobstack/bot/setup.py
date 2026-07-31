@@ -72,7 +72,7 @@ async def cmd_custom_prompt(message: Message, state: FSMContext) -> None:
     """Handle /custom_prompt command."""
     telegram_id = message.from_user.id if message.from_user else 0
     db_path = _db_path(message)
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT custom_prompt FROM user_prefs WHERE telegram_id = ?;",
@@ -101,7 +101,7 @@ async def process_custom_prompt(message: Message, state: FSMContext) -> None:
     telegram_id = message.from_user.id if message.from_user else 0
     db_path = _db_path(message)
 
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             """
             INSERT INTO user_prefs (telegram_id, custom_prompt)
@@ -122,7 +122,7 @@ async def cmd_hh_auth(message: Message, state: FSMContext) -> None:
     """Handle /hh_auth command."""
     telegram_id = message.from_user.id if message.from_user else 0
     db_path = _db_path(message)
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT updated_at FROM hh_sessions WHERE telegram_id = ?;",
@@ -200,7 +200,7 @@ async def process_cookies(message: Message, state: FSMContext) -> None:
 
     now = datetime.now(timezone.utc).isoformat()
     db_path = _db_path(message)
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             """
             INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at)

@@ -24,7 +24,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 async def list_users(request: Request) -> HTMLResponse:
     """Render the user list page."""
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -56,7 +56,7 @@ async def update_status(
         status = "pending"
 
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             "UPDATE users SET status = ? WHERE telegram_id = ?;",
             (status, telegram_id),
@@ -78,7 +78,7 @@ async def update_status(
 async def set_me(request: Request, telegram_id: int) -> RedirectResponse:
     """Designate a user as 'me'."""
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         async with db.execute(
             "SELECT status FROM users WHERE telegram_id = ?;", (telegram_id,)
         ) as cursor:
@@ -101,7 +101,7 @@ async def set_me(request: Request, telegram_id: int) -> RedirectResponse:
 async def delete_user(request: Request, telegram_id: int) -> RedirectResponse:
     """Delete a user."""
     db_path = request.app.state.db_path
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute("DELETE FROM users WHERE telegram_id = ?;", (telegram_id,))
         await db.commit()
 

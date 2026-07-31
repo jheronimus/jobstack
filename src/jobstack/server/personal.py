@@ -33,7 +33,7 @@ class PersonalUser:
 
 async def _approved_me_rows(db_path: Path) -> list[aiosqlite.Row]:
     """Return all approved users designated as me."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -60,7 +60,7 @@ def _personal_values(row: aiosqlite.Row) -> dict[str, Any]:
 
 async def _user_row(db_path: Path, telegram_id: int) -> aiosqlite.Row | None:
     """Return a single user row joined with preferences."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             """
@@ -107,7 +107,7 @@ async def get_optional_me_user(db_path: Path) -> PersonalUser | None:
 
 async def _hh_cookie_json(user_id: int, db_path: Path) -> str:
     """Return raw HH cookie JSON for a user; raise if missing."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT cookies_json FROM hh_sessions WHERE telegram_id = ?;",
@@ -134,7 +134,7 @@ async def update_current_me_preferences(
     db_path: Path,
 ) -> None:
     """Upsert preferences for the current me user; reject stale submissions."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT telegram_id FROM users WHERE is_me = 1 AND status = 'approved';"

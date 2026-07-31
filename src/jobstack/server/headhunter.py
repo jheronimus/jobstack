@@ -37,7 +37,7 @@ async def headhunter_page(request: Request) -> HTMLResponse:
     db_path = request.app.state.db_path
     me_user = await get_optional_me_user(db_path)
 
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
             "SELECT hh_search_queries_json FROM global_settings WHERE id = 1;"
@@ -71,7 +71,7 @@ async def save_headhunter(
     db_path = request.app.state.db_path
     queries = [line.strip() for line in hh_search_queries.splitlines() if line.strip()]
 
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         await db.execute(
             "UPDATE global_settings SET hh_search_queries_json = ? WHERE id = 1;",
             (json.dumps(queries, ensure_ascii=False),),

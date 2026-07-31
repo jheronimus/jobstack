@@ -40,7 +40,7 @@ class AuthMiddleware(BaseMiddleware):
             logger.error("db_path not found on bot instance")
             return
 
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
                 "SELECT status FROM users WHERE telegram_id = ?;", (telegram_id,)

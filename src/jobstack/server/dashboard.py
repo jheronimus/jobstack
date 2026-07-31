@@ -14,7 +14,7 @@ from jobstack.server.scheduler import cron_expression
 
 async def get_settings(db_path: Path) -> dict[str, Any]:
     """Retrieve global settings from database."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT * FROM global_settings WHERE id = 1;") as cursor:
             row = await cursor.fetchone()
@@ -25,7 +25,7 @@ async def get_settings(db_path: Path) -> dict[str, Any]:
 
 async def get_latest_run(db_path: Path, table: str) -> dict[str, Any] | None:
     """Retrieve the latest run log from specified table."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         try:
             async with db.execute(
@@ -41,7 +41,7 @@ async def get_latest_run_for_user(
     db_path: Path, table: str, user_id: int
 ) -> dict[str, Any] | None:
     """Retrieve the latest personal run log for the specified user."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         db.row_factory = aiosqlite.Row
         try:
             async with db.execute(

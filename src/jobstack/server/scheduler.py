@@ -28,7 +28,7 @@ async def cleanup_stuck_runs(db_path: Path, run_table: str) -> int:
 
     Returns the number of rows updated.
     """
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         cur = await db.execute(
             f"UPDATE {run_table} SET status = 'failed', "
             "error_message = 'Previous process terminated unexpectedly', "
@@ -107,7 +107,7 @@ async def _fire_shared(
     runner: Callable[[int, Path], Awaitable[None]],
 ) -> None:
     """Insert one shared run row and await the runner."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         cur = await db.execute(
             f"INSERT INTO {run_table} (started_at, status) VALUES (?, 'running');",
             (utc_now().isoformat(),),
@@ -133,7 +133,7 @@ async def _fire_personal(
     When *user_ids* is None all approved users are used.
     """
     if user_ids is None:
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             async with db.execute(
                 "SELECT telegram_id FROM users WHERE status = 'approved';"
             ) as cur:
@@ -143,7 +143,7 @@ async def _fire_personal(
         logger.warning("Scheduler %s: no approved users, skipping.", kind)
         return
     for user_id in user_ids:
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             cur = await db.execute(
                 f"INSERT INTO {run_table} (user_id, started_at, status) "
                 "VALUES (?, ?, 'running');",
@@ -167,7 +167,7 @@ async def _catch_up_personal(
     prev: datetime,
 ) -> bool:
     """Check each approved user for a missed slot; fire for any that missed."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         cur = await db.execute(
             "SELECT telegram_id FROM users WHERE status = 'approved';"
         )
@@ -175,7 +175,7 @@ async def _catch_up_personal(
     all_user_ids = [r[0] for r in user_rows]
     missed: list[int] = []
     for uid in all_user_ids:
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             cur = await db.execute(
                 f"SELECT started_at FROM {run_table} "
                 "WHERE user_id = ? AND status = 'success' "
@@ -209,7 +209,7 @@ async def _catch_up_shared(
     prev: datetime,
 ) -> bool:
     """Check for a missed shared-job slot; fire if missed."""
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         cur = await db.execute(
             f"SELECT started_at FROM {run_table} "
             "WHERE status = 'success' "
@@ -246,7 +246,7 @@ async def catch_up_if_missed(
     run_at_col = f"{kind}_run_at"
     repeat_col = f"{kind}_repeat_hours"
 
-    async with aiosqlite.connect(db_path) as db:
+    async with aiosqlite.connect(db_path, timeout=5.0) as db:
         cur = await db.execute(
             f"SELECT {run_at_col}, {repeat_col} FROM global_settings WHERE id = 1;"
         )
@@ -299,7 +299,7 @@ async def run_scheduler(
         run_at: str = "00:05"
         repeat_hours: int | None = None
 
-        async with aiosqlite.connect(db_path) as db:
+        async with aiosqlite.connect(db_path, timeout=5.0) as db:
             async with db.execute(
                 f"SELECT {run_at_col}, {repeat_col} FROM global_settings WHERE id = 1;"
             ) as cur:
