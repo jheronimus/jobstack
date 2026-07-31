@@ -25,10 +25,17 @@ def test_jobstack_subpath_middleware() -> None:
     from jobstack.server.app import app
 
     client = TestClient(app)
-    # Bare prefix and prefixed pages resolve to root-level routes.
-    for path in ("/jobstack/", "/jobstack", "/jobstack/admin/users"):
+    # Prefixed pages resolve to root-level routes.
+    for path in ("/jobstack/", "/jobstack/admin/users", "/jobstack/static/style.css"):
         response = client.get(path)
         assert response.status_code == 200, f"{path} -> {response.status_code}"
+    # A bare prefix redirects to the trailing-slash form under the prefix.
+    response = client.get("/jobstack", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"].endswith("/jobstack/")
+    # The HTML renders root_path-prefixed URLs.
+    response = client.get("/jobstack/")
+    assert "/jobstack/static/style.css" in response.text
     # A redirect from a prefixed route keeps the prefix in Location.
     response = client.post(
         "/jobstack/settings",
@@ -37,7 +44,7 @@ def test_jobstack_subpath_middleware() -> None:
     )
     assert response.status_code == 303
     assert response.headers["location"].startswith("/jobstack/")
-    # Non-prefixed paths pass through untouched.
+    # Non-prefixed paths also resolve (root_path is advertised, not enforced).
     response = client.get("/api/status")
     assert response.status_code == 200
 

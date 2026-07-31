@@ -175,10 +175,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 class StripJobstackPrefix:
     """ASGI middleware serving the app under an optional /jobstack/ subpath.
 
-    Rewrites request paths so root-level routes still resolve when the app is
-    reached as ``/jobstack/...`` (the proxy keeps the prefix). Redirect
-    ``Location`` headers are rewritten back to include the prefix so the
-    browser stays under it. A bare ``/jobstack`` becomes ``/``.
+    Advertises the subpath as the ASGI ``root_path`` so templates render
+    ``/jobstack/``-prefixed URLs and Starlette matches routes and mounts with
+    the prefix stripped. Redirect ``Location`` headers are rewritten to keep
+    the prefix so the browser stays under it.
 
     Accepts the inner ASGI app. Returns an ASGI callable.
     """
@@ -192,13 +192,12 @@ class StripJobstackPrefix:
         if scope["type"] != "http":
             await self.inner(scope, receive, send)
             return
-        path = scope.get("path", "")
-        if path != self._PREFIX and not path.startswith(self._PREFIX + "/"):
-            await self.inner(scope, receive, send)
-            return
-        stripped = "/" if path == self._PREFIX else path[len(self._PREFIX) :]
-        scope["path"] = stripped
-        scope["raw_path"] = stripped.encode("latin-1")
+        # Advertise the subpath as root_path: templates and JS render
+        # /jobstack/-prefixed URLs, and Starlette's get_route_path() strips the
+        # prefix when matching routes and mounts. Paths are left untouched so
+        # mounted apps (StaticFiles) can resolve the remaining path via
+        # their own root_path.
+        scope["root_path"] = self._PREFIX
         await self.inner(scope, receive, self._prefixed_send(send))
 
     def _prefixed_send(self, send: Any) -> Any:
