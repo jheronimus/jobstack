@@ -6,15 +6,13 @@ import asyncio
 import logging
 from typing import Any
 
-from telethon import TelegramClient
-
 from jobstack.agent.prompt import execute_prompt
 from jobstack.headhunter.auth import check_hh_auth
 from jobstack.settings import (
     TELEGRAM_API_HASH,
     TELEGRAM_API_ID,
-    TELEGRAM_SESSION_PATH,
 )
+from jobstack.telegram.client import get_shared_client
 
 logger = logging.getLogger(__name__)
 
@@ -54,27 +52,25 @@ async def check_ai_accessible(
 
 async def check_telegram_authenticated() -> tuple[bool, str]:
     """
-    Check if the Telegram Telethon client is authorized and ready.
+    Check if the shared Telegram Telethon client is authorized and ready.
+
+    Uses the single application-wide Telethon client to avoid opening the
+    session database from multiple concurrent clients (which raises
+    "database is locked").
 
     Returns:
         A tuple of (is_authenticated, message/error details).
     """
     if not TELEGRAM_API_ID or not TELEGRAM_API_HASH:
         return False, "Telegram API ID/Hash are not configured in environment."
+    client = get_shared_client()
+    if client is None:
+        return False, "Telegram client is not connected."
     try:
-        client = TelegramClient(
-            str(TELEGRAM_SESSION_PATH),
-            TELEGRAM_API_ID,
-            TELEGRAM_API_HASH,
-        )
-        await client.connect()
-        try:
-            authorized = await client.is_user_authorized()
-            if authorized:
-                return True, "Authenticated"
-            return False, "Authorized session not found."
-        finally:
-            await client.disconnect()
+        authorized = await client.is_user_authorized()
+        if authorized:
+            return True, "Authenticated"
+        return False, "Authorized session not found."
     except Exception as exc:  # noqa: BLE001
         logger.warning("Telegram authentication check failed: %s", exc)
         return False, f"Telegram client connection error: {exc}"

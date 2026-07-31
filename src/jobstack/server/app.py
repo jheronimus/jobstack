@@ -45,13 +45,20 @@ from jobstack.server.status import (
     check_telegram_authenticated,
 )
 from jobstack.server.users import router as users_router
-from jobstack.settings import DB_PATH, TELEGRAM_BOT_TOKEN
+from jobstack.settings import (
+    DB_PATH,
+    TELEGRAM_API_HASH,
+    TELEGRAM_API_ID,
+    TELEGRAM_BOT_TOKEN,
+    TELEGRAM_SESSION_PATH,
+)
 from jobstack.storage.db import get_connection, run_migrations
 from jobstack.storage.profiles import (
     delete_ai_profile,
     set_active_ai_profile,
     upsert_ai_profile,
 )
+from jobstack.telegram.client import get_shared_client, set_shared_client
 
 logger = logging.getLogger(__name__)
 _js_logger = logging.getLogger("jobstack")
@@ -70,6 +77,60 @@ TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 
+async def _connect_shared_telegram_client() -> Any | None:
+    """Connect the single shared Telethon user client, or return None.
+
+    Opening the Telethon session file from multiple clients concurrently
+    locks the session database, so exactly one client is owned for the whole
+    process and reused for both status checks and channel collection.
+    """
+    if not TELEGRAM_API_ID or not TELEGRAM_API_HASH:
+        return None
+    from telethon import TelegramClient
+
+    client = TelegramClient(
+        str(TELEGRAM_SESSION_PATH),
+        TELEGRAM_API_ID,
+        TELEGRAM_API_HASH,
+    )
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            await client.disconnect()
+            return None
+        return client
+    except Exception:  # noqa: BLE001
+        logger.warning("Shared Telegram client failed to connect", exc_info=True)
+        try:
+            await client.disconnect()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+async def _shutdown_shared_telegram_client() -> None:
+    """Disconnect the shared Telethon client if one is installed."""
+    shared_client = get_shared_client()
+    if shared_client is None:
+        return
+    try:
+        await shared_client.disconnect()
+    except Exception:  # noqa: BLE001
+        logger.warning("Shared Telegram client disconnect failed", exc_info=True)
+    set_shared_client(None)
+
+
+async def _cancel_tasks(tasks: list[asyncio.Task[Any]]) -> None:
+    """Cancel and await asyncio tasks, swallowing cancellation."""
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Run database migrations and concurrently run the Telegram Bot polling."""
@@ -80,6 +141,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         conn.close()
 
     bot_task = await start_bot_task(app, DB_PATH)
+    set_shared_client(await _connect_shared_telegram_client())
 
     # Mark any runs left "running" from a previous crashed process as failed.
     await asyncio.gather(*(cleanup_stuck_runs(DB_PATH, job.run_table) for job in JOBS))
@@ -101,22 +163,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        for task in scheduler_tasks:
-            task.cancel()
-        for task in scheduler_tasks:
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+        await _cancel_tasks(scheduler_tasks)
         if bot_task:
-            bot_task.cancel()
-            try:
-                await bot_task
-            except asyncio.CancelledError:
-                pass
+            await _cancel_tasks([bot_task])
             logger.info("Telegram Bot stopped.")
         if TELEGRAM_BOT_TOKEN and hasattr(app.state, "bot"):
             await app.state.bot.session.close()
+        await _shutdown_shared_telegram_client()
 
 
 class StripJobstackPrefix:

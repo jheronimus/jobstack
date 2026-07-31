@@ -39,6 +39,7 @@ async def fetch_jobs(
     checkpoints: Mapping[int, int],
     bootstrap_since: datetime,
     delay_seconds: float = 0.5,
+    client: TelegramClient | None = None,
 ) -> FetchResult:
     """
     Fetch jobs from channels across all user folders.
@@ -50,10 +51,15 @@ async def fetch_jobs(
         checkpoints: Last successfully processed message ID by channel.
         bootstrap_since: Oldest message time for channels without checkpoints.
         delay_seconds: Delay in seconds between reading different channels.
+        client: Optional pre-connected Telethon client to reuse. When given,
+            the client is not disconnected after the fetch; ownership stays
+            with the caller (used to share a single session across the app).
     Returns:
         Text posts plus proposed per-channel high-water marks.
     """
-    client = await connect_client(session_path, api_id, api_hash)
+    owns_client = client is None
+    if client is None:
+        client = await connect_client(session_path, api_id, api_hash)
     try:
         channel_to_folder = await _resolve_all_folders(client)
         result = await _fetch_all_channels(
@@ -65,7 +71,8 @@ async def fetch_jobs(
         )
         return result
     finally:
-        await client.disconnect()
+        if owns_client:
+            await client.disconnect()
 
 
 async def _resolve_all_folders(client: TelegramClient) -> dict[int, str]:

@@ -25,6 +25,7 @@ from jobstack.settings import (
 )
 from jobstack.storage.ads import save_digest
 from jobstack.storage.db import get_connection
+from jobstack.telegram.client import get_shared_client
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,7 @@ async def _run_collection(run_id: int, db_path: Path) -> None:
                 api_hash=TELEGRAM_API_HASH,
                 checkpoints=checkpoints,
                 bootstrap_since=started_at - timedelta(hours=24),
+                client=get_shared_client(),
             )
             save_raw_posts(conn, result.posts)
             normalized = await filter_raw_telegram_posts(

@@ -250,14 +250,14 @@ async def test_check_telegram_authenticated_missing_env() -> None:
 
 
 @pytest.mark.anyio
-@patch("jobstack.server.status.TelegramClient")
+@patch("jobstack.server.status.get_shared_client")
 async def test_check_telegram_authenticated_success(
-    mock_client_cls: AsyncMock,
+    mock_get_client: AsyncMock,
 ) -> None:
-    """Test check_telegram_authenticated when Telethon returns user is authorized."""
+    """Test check_telegram_authenticated when the shared client is authorized."""
     mock_client = AsyncMock()
     mock_client.is_user_authorized.return_value = True
-    mock_client_cls.return_value = mock_client
+    mock_get_client.return_value = mock_client
 
     from jobstack.server.status import check_telegram_authenticated
 
@@ -268,19 +268,19 @@ async def test_check_telegram_authenticated_success(
         ok, msg = await check_telegram_authenticated()
         assert ok is True
         assert msg == "Authenticated"
-        mock_client.connect.assert_called_once()
-        mock_client.disconnect.assert_called_once()
+        mock_client.is_user_authorized.assert_awaited_once()
+        mock_get_client.assert_called_once()
 
 
 @pytest.mark.anyio
-@patch("jobstack.server.status.TelegramClient")
+@patch("jobstack.server.status.get_shared_client")
 async def test_check_telegram_authenticated_unauthorized(
-    mock_client_cls: AsyncMock,
+    mock_get_client: AsyncMock,
 ) -> None:
-    """Test check_telegram_authenticated when user is unauthorized."""
+    """Test check_telegram_authenticated when the user is unauthorized."""
     mock_client = AsyncMock()
     mock_client.is_user_authorized.return_value = False
-    mock_client_cls.return_value = mock_client
+    mock_get_client.return_value = mock_client
 
     from jobstack.server.status import check_telegram_authenticated
 
@@ -291,19 +291,36 @@ async def test_check_telegram_authenticated_unauthorized(
         ok, msg = await check_telegram_authenticated()
         assert ok is False
         assert "Authorized session not found" in msg
-        mock_client.connect.assert_called_once()
-        mock_client.disconnect.assert_called_once()
 
 
 @pytest.mark.anyio
-@patch("jobstack.server.status.TelegramClient")
-async def test_check_telegram_authenticated_exception(
-    mock_client_cls: AsyncMock,
+@patch("jobstack.server.status.get_shared_client")
+async def test_check_telegram_authenticated_not_connected(
+    mock_get_client: AsyncMock,
 ) -> None:
-    """Test check_telegram_authenticated handles connection exceptions gracefully."""
+    """Test check_telegram_authenticated when no shared client is connected."""
+    mock_get_client.return_value = None
+
+    from jobstack.server.status import check_telegram_authenticated
+
+    with (
+        patch("jobstack.server.status.TELEGRAM_API_ID", 12345),
+        patch("jobstack.server.status.TELEGRAM_API_HASH", "hash"),
+    ):
+        ok, msg = await check_telegram_authenticated()
+        assert ok is False
+        assert "not connected" in msg.lower()
+
+
+@pytest.mark.anyio
+@patch("jobstack.server.status.get_shared_client")
+async def test_check_telegram_authenticated_exception(
+    mock_get_client: AsyncMock,
+) -> None:
+    """Test check_telegram_authenticated handles client errors gracefully."""
     mock_client = AsyncMock()
-    mock_client.connect.side_effect = RuntimeError("Connection timed out")
-    mock_client_cls.return_value = mock_client
+    mock_client.is_user_authorized.side_effect = RuntimeError("Connection timed out")
+    mock_get_client.return_value = mock_client
 
     from jobstack.server.status import check_telegram_authenticated
 
