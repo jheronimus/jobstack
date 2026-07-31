@@ -235,3 +235,83 @@ def test_migrate_hh_queries_to_global(tmp_path: Any) -> None:
     assert "hh_search_queries_json" not in cols
 
     conn.close()
+
+
+def test_ai_profiles_table_created(tmp_path: Any) -> None:
+    """Test that migrations create the ai_profiles table."""
+    db_file = tmp_path / "test.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    cursor = conn.execute("SELECT name FROM sqlite_master WHERE name = 'ai_profiles';")
+    assert cursor.fetchone() is not None
+    conn.close()
+
+
+def test_seed_ai_profiles_adds_defaults(tmp_path: Any) -> None:
+    """Test that seeding adds OpenCode Go and Deepseek V4 Flash profiles."""
+    db_file = tmp_path / "test.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+
+    rows = conn.execute(
+        "SELECT name, endpoint, model, api_key FROM ai_profiles ORDER BY id;"
+    ).fetchall()
+    names = [r["name"] for r in rows]
+    assert "OpenCode Go" in names
+    assert "Deepseek V4 Flash" in names
+
+    active = conn.execute("SELECT id FROM ai_profiles WHERE is_active = 1;").fetchone()
+    assert active is not None
+
+    # The imported legacy profile had no key, so OpenCode Go becomes active.
+    ocg = conn.execute(
+        "SELECT is_active FROM ai_profiles WHERE name = 'OpenCode Go';"
+    ).fetchone()
+    assert ocg["is_active"] == 1
+    conn.close()
+
+
+def test_seed_ai_profiles_idempotent(tmp_path: Any) -> None:
+    """Test that re-running migrations does not duplicate profiles."""
+    db_file = tmp_path / "test.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+    run_migrations(conn)
+    count = conn.execute("SELECT COUNT(*) FROM ai_profiles;").fetchone()[0]
+    assert count == 3  # Imported + OpenCode Go + Deepseek V4 Flash
+    conn.close()
+
+
+def test_upsert_and_activate_ai_profile(tmp_path: Any) -> None:
+    """Test upserting, activating, and deleting profiles."""
+    from jobstack.storage.profiles import (
+        delete_ai_profile,
+        get_active_ai_profile,
+        upsert_ai_profile,
+    )
+
+    db_file = tmp_path / "test.db"
+    conn = get_connection(db_file)
+    run_migrations(conn)
+
+    pid = upsert_ai_profile(
+        conn,
+        profile_id=None,
+        name="Custom",
+        endpoint="https://custom.test/v1",
+        model="custom-model",
+        api_key="k1",
+        is_active=True,
+    )
+    assert pid > 0
+
+    active = get_active_ai_profile(conn)
+    assert active is not None
+    assert active["name"] == "Custom"
+
+    # Deleting the active profile activates the first remaining one.
+    delete_ai_profile(conn, pid)
+    active = get_active_ai_profile(conn)
+    assert active is not None
+    assert active["name"] == "Imported"
+    conn.close()

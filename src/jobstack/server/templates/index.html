@@ -140,22 +140,76 @@
   </div>
 
   <div id="settings-tab" class="tab-content{% if active_tab == 'settings' %} active{% endif %}">
+    <h2>AI Providers</h2>
+    <div class="table-responsive">
+      <table class="run-log-table">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Endpoint</th>
+            <th>Model</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in ai_profiles %}
+          <tr>
+            <td><strong>{{ p.name }}</strong></td>
+            <td style="word-break: break-all;">{{ p.endpoint }}</td>
+            <td>{{ p.model }}</td>
+            <td>
+              {% if p.is_active %}
+              <span class="status-badge ok">Active</span>
+              {% else %}
+              <span class="status-badge error">Inactive</span>
+              {% endif %}
+            </td>
+            <td>
+              <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/activate" method="post" style="display: inline;">
+                <button type="submit" class="btn btn-secondary" {% if p.is_active %}disabled{% endif %}>Activate</button>
+              </form>
+              <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles/{{ p.id }}/delete" method="post" style="display: inline;" onsubmit="return confirm('Delete AI provider {{ p.name }}?');">
+                <button type="submit" class="btn btn-secondary">Delete</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h2 style="margin-top: 1.5rem;">Add / Edit AI Provider</h2>
+    <form action="{{ request.scope.get('root_path', '') }}/admin/ai-profiles" method="post">
+      <div class="form-group">
+        <label for="profile_name">Profile name</label>
+        <input type="text" id="profile_name" name="name" placeholder="e.g. OpenCode Go" required>
+      </div>
+      <div class="form-group">
+        <label for="profile_endpoint">Base URL / Endpoint</label>
+        <input type="text" id="profile_endpoint" name="endpoint" placeholder="https://opencode.ai/zen/go/v1" required>
+      </div>
+      <div class="form-group">
+        <label for="profile_model">Model Identifier</label>
+        <input type="text" id="profile_model" name="model" placeholder="deepseek-v4-flash" required>
+      </div>
+      <div class="form-group">
+        <label for="profile_api_key">API Key</label>
+        <input type="password" id="profile_api_key" name="api_key" placeholder="sk-...">
+      </div>
+      <div class="form-group">
+        <label>
+          <input type="checkbox" name="activate" value="1" checked>
+          Activate this profile
+        </label>
+      </div>
+      <div class="btn-container">
+        <button type="submit" class="btn">Save Provider</button>
+      </div>
+    </form>
+
+    <h2 style="margin-top: 1.5rem;">Prompts</h2>
     <form action="{{ request.scope.get('root_path', '') }}/settings" method="post">
-      <div class="form-group">
-        <label for="openai_endpoint">OpenAI Base URL / Endpoint</label>
-        <input type="text" id="openai_endpoint" name="openai_endpoint" value="{{ settings.openai_endpoint }}" required>
-      </div>
-
-      <div class="form-group">
-        <label for="openai_api_key">OpenAI API Key</label>
-        <input type="password" id="openai_api_key" name="openai_api_key" value="{{ settings.openai_api_key }}" placeholder="sk-...">
-      </div>
-
-      <div class="form-group">
-        <label for="openai_model">Model Identifier</label>
-        <input type="text" id="openai_model" name="openai_model" value="{{ settings.openai_model }}" required>
-      </div>
-
       <div class="form-group">
         <label for="filter_prompt">Filter rules</label>
         <textarea id="filter_prompt" name="filter_prompt" required>{{ settings.filter_prompt }}</textarea>

@@ -14,13 +14,58 @@ from jobstack.server.scheduler import cron_expression
 
 async def get_settings(db_path: Path) -> dict[str, Any]:
     """Retrieve global settings from database."""
-    async with aiosqlite.connect(db_path, timeout=5.0) as db:
+    async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT * FROM global_settings WHERE id = 1;") as cursor:
             row = await cursor.fetchone()
             if row:
                 return dict(row)
     return {}
+
+
+async def get_ai_credentials(db_path: Path) -> dict[str, str]:
+    """Resolve the AI credentials used by all AI-backed jobs.
+
+    Returns the active ``ai_profiles`` row mapped to the legacy
+    ``openai_*`` settings keys so existing consumers keep working. Falls
+    back to the legacy ``global_settings.openai_*`` values when no profile
+    is active or the table is empty (pre-migration databases).
+    """
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT api_key, endpoint, model "
+            "FROM ai_profiles WHERE is_active = 1 LIMIT 1;"
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row:
+                return {
+                    "openai_api_key": row["api_key"],
+                    "openai_endpoint": row["endpoint"],
+                    "openai_model": row["model"],
+                }
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT openai_api_key, openai_endpoint, openai_model "
+            "FROM global_settings WHERE id = 1;"
+        ) as cursor:
+            row = await cursor.fetchone()
+            if row:
+                return dict(row)
+    return {}
+
+
+async def get_ai_profiles(db_path: Path) -> list[dict[str, Any]]:
+    """Return all AI profiles (active first) for the web UI."""
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT id, name, endpoint, api_key, model, is_active "
+            "FROM ai_profiles ORDER BY is_active DESC, id ASC;"
+        ) as cursor:
+            rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
 
 
 async def get_latest_run(db_path: Path, table: str) -> dict[str, Any] | None:

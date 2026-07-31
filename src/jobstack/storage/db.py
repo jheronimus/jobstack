@@ -192,6 +192,17 @@ _MIGRATIONS: list[str] = [
         updated_at TEXT NOT NULL
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ai_profiles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        api_key TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 0
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_profiles_active ON ai_profiles(is_active);",
 ]
 
 
@@ -253,6 +264,60 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
     )
 
 
+def seed_ai_profiles(conn: sqlite3.Connection) -> None:
+    """Seed default AI provider profiles on first run.
+
+    Imports the legacy single-provider config from ``global_settings`` as an
+    "Imported" profile (active if it has a key), then always adds the OpenCode
+    Go and Deepseek V4 Flash profiles so multi-provider switching is available
+    out of the box. API keys for the bundled profiles are left empty for the
+    operator to fill in via the web UI.
+    """
+
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM ai_profiles;")
+    if cursor.fetchone()[0] > 0:
+        return
+
+    active_id: int | None = None
+
+    row = cursor.execute(
+        "SELECT openai_endpoint, openai_api_key, openai_model "
+        "FROM global_settings WHERE id = 1;"
+    ).fetchone()
+    if row and row["openai_endpoint"]:
+        cursor.execute(
+            "INSERT INTO ai_profiles (name, endpoint, api_key, model, is_active) "
+            "VALUES (?, ?, ?, ?, 0);",
+            (
+                "Imported",
+                row["openai_endpoint"],
+                row["openai_api_key"],
+                row["openai_model"],
+            ),
+        )
+        if row["openai_api_key"]:
+            active_id = cursor.lastrowid
+
+    defaults = [
+        ("OpenCode Go", "https://opencode.ai/zen/go/v1", "deepseek-v4-flash"),
+        ("Deepseek V4 Flash", "https://opencode.ai/zen/v1", "deepseek-v4-flash-free"),
+    ]
+    for name, endpoint, model in defaults:
+        cursor.execute(
+            "INSERT INTO ai_profiles (name, endpoint, api_key, model, is_active) "
+            "VALUES (?, ?, ?, ?, 0);",
+            (name, endpoint, "", model),
+        )
+        if active_id is None:
+            active_id = cursor.lastrowid
+
+    if active_id is not None:
+        cursor.execute(
+            "UPDATE ai_profiles SET is_active = 1 WHERE id = ?;", (active_id,)
+        )
+
+
 def _migrate_global_settings_columns(conn: sqlite3.Connection) -> None:
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(global_settings);")
@@ -309,6 +374,7 @@ def run_migrations(conn: sqlite3.Connection) -> None:
         _migrate_hh_queries_to_global(conn)
         _migrate_hh_run_user_id(conn)
         seed_global_settings(conn)
+        seed_ai_profiles(conn)
 
 
 def _migrate_hh_queries_to_global(conn: sqlite3.Connection) -> None:

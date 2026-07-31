@@ -19,6 +19,8 @@ from fastapi.templating import Jinja2Templates
 
 from jobstack.server.bot import start_bot_task
 from jobstack.server.dashboard import (
+    get_ai_credentials,
+    get_ai_profiles,
     get_latest_run,
     get_latest_run_for_user,
     get_settings,
@@ -34,7 +36,6 @@ from jobstack.server.personal import (
 from jobstack.server.personal import router as personal_router
 from jobstack.server.schedule import router as schedule_router
 from jobstack.server.scheduler import (
-    catch_up_if_missed,
     cleanup_stuck_runs,
     run_scheduler,
 )
@@ -46,6 +47,11 @@ from jobstack.server.status import (
 from jobstack.server.users import router as users_router
 from jobstack.settings import DB_PATH, TELEGRAM_BOT_TOKEN
 from jobstack.storage.db import get_connection, run_migrations
+from jobstack.storage.profiles import (
+    delete_ai_profile,
+    set_active_ai_profile,
+    upsert_ai_profile,
+)
 
 logger = logging.getLogger(__name__)
 _js_logger = logging.getLogger("jobstack")
@@ -78,9 +84,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Mark any runs left "running" from a previous crashed process as failed.
     await asyncio.gather(*(cleanup_stuck_runs(DB_PATH, job.run_table) for job in JOBS))
 
-    # Catch up any scheduled slots missed while the process was down.
-    catch_up_tasks: list[asyncio.Task[None]] = []
-
     scheduler_tasks = [
         asyncio.create_task(
             run_scheduler(
@@ -98,13 +101,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        for t in catch_up_tasks:
-            t.cancel()
-        for t in catch_up_tasks:
-            try:
-                await t
-            except asyncio.CancelledError:
-                pass
         for task in scheduler_tasks:
             task.cancel()
         for task in scheduler_tasks:
@@ -196,6 +192,7 @@ async def index_page(request: Request, tab: str = "dashboard") -> HTMLResponse:
     db_path = request.app.state.db_path
     settings = await get_settings(db_path)
     me_user = await get_optional_me_user(db_path)
+    ai_profiles = await get_ai_profiles(db_path)
 
     active_tab = "settings" if tab == "settings" else "dashboard"
 
@@ -232,6 +229,7 @@ async def index_page(request: Request, tab: str = "dashboard") -> HTMLResponse:
         name="index.html",
         context={
             "settings": settings,
+            "ai_profiles": ai_profiles,
             "shared_jobs": shared_jobs,
             "me_jobs": me_jobs,
             "me_user": me_user,
@@ -248,9 +246,6 @@ async def index_page(request: Request, tab: str = "dashboard") -> HTMLResponse:
 @app.post("/settings")
 async def save_settings(
     request: Request,
-    openai_endpoint: str = Form(...),
-    openai_api_key: str = Form(""),
-    openai_model: str = Form(...),
     filter_prompt: str = Form(...),
     classify_prompt: str = Form(...),
 ) -> RedirectResponse:
@@ -260,25 +255,97 @@ async def save_settings(
         await db.execute(
             """
             UPDATE global_settings SET
-                openai_endpoint = ?,
-                openai_api_key = ?,
-                openai_model = ?,
                 filter_prompt = ?,
                 classify_prompt = ?
             WHERE id = 1;
             """,
-            (
-                openai_endpoint,
-                openai_api_key,
-                openai_model,
-                filter_prompt,
-                classify_prompt,
-            ),
+            (filter_prompt, classify_prompt),
         )
         await db.commit()
     return RedirectResponse(
         url=f"{request.scope.get('root_path', '')}/?tab=settings", status_code=303
     )
+
+
+# ---------------------------------------------------------------------------
+# AI provider profiles
+# ---------------------------------------------------------------------------
+
+
+def _profile_redirect(request: Request) -> RedirectResponse:
+    """Redirect back to the settings tab under the active subpath."""
+    return RedirectResponse(
+        url=f"{request.scope.get('root_path', '')}/?tab=settings", status_code=303
+    )
+
+
+@app.post("/admin/ai-profiles")
+async def save_ai_profile(
+    request: Request,
+    profile_id: int = Form(0),
+    name: str = Form(...),
+    endpoint: str = Form(...),
+    model: str = Form(...),
+    api_key: str = Form(""),
+    activate: int = Form(0),
+) -> RedirectResponse:
+    """Insert or update an AI provider profile and optionally activate it."""
+    db_path = request.app.state.db_path
+
+    def _do() -> None:
+        conn = get_connection(db_path)
+        try:
+            with conn:
+                upsert_ai_profile(
+                    conn,
+                    profile_id=profile_id or None,
+                    name=name.strip(),
+                    endpoint=endpoint.strip(),
+                    model=model.strip(),
+                    api_key=api_key.strip(),
+                    is_active=activate == 1,
+                )
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_do)
+    return _profile_redirect(request)
+
+
+@app.post("/admin/ai-profiles/{profile_id}/activate")
+async def activate_ai_profile(request: Request, profile_id: int) -> RedirectResponse:
+    """Mark the given AI provider profile as the single active one."""
+    db_path = request.app.state.db_path
+
+    def _do() -> None:
+        conn = get_connection(db_path)
+        try:
+            with conn:
+                set_active_ai_profile(conn, profile_id)
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_do)
+    return _profile_redirect(request)
+
+
+@app.post("/admin/ai-profiles/{profile_id}/delete")
+async def delete_ai_profile_route(
+    request: Request, profile_id: int
+) -> RedirectResponse:
+    """Delete an AI provider profile."""
+    db_path = request.app.state.db_path
+
+    def _do() -> None:
+        conn = get_connection(db_path)
+        try:
+            with conn:
+                delete_ai_profile(conn, profile_id)
+        finally:
+            conn.close()
+
+    await asyncio.to_thread(_do)
+    return _profile_redirect(request)
 
 
 # ---------------------------------------------------------------------------
@@ -289,10 +356,10 @@ async def save_settings(
 @app.get("/api/status")
 async def api_status() -> dict[str, Any]:
     """Check and return status for shared external service integrations."""
-    settings = await get_settings(DB_PATH)
-    api_key = settings.get("openai_api_key", "")
-    base_url = settings.get("openai_endpoint", "https://api.openai.com/v1")
-    model = settings.get("openai_model", "gpt-4o-mini")
+    ai_creds = await get_ai_credentials(DB_PATH)
+    api_key = ai_creds.get("openai_api_key", "")
+    base_url = ai_creds.get("openai_endpoint", "https://api.openai.com/v1")
+    model = ai_creds.get("openai_model", "gpt-4o-mini")
 
     ai_ok, ai_msg = await check_ai_accessible(
         api_key=api_key,

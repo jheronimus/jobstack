@@ -111,7 +111,7 @@ async def run_collection_in_background(
 
 async def _run_collection(run_id: int, db_path: Path) -> None:
     """Collect, AI-filter, normalize, and persist Telegram vacancies."""
-    from jobstack.server.dashboard import get_settings
+    from jobstack.server.dashboard import get_ai_credentials, get_settings
 
     try:
         from jobstack.storage.ads import prune_retained_data
@@ -125,6 +125,7 @@ async def _run_collection(run_id: int, db_path: Path) -> None:
         )
 
         settings = await get_settings(db_path)
+        settings.update(await get_ai_credentials(db_path))
         conn = get_connection(db_path)
         try:
             from datetime import timedelta
@@ -196,13 +197,14 @@ async def run_pipeline_in_background(
 ) -> None:
     """Run digest classification pipeline and deliver via bot."""
     from jobstack.server.bot import get_bot
-    from jobstack.server.dashboard import get_settings
+    from jobstack.server.dashboard import get_ai_credentials, get_settings
     from jobstack.server.personal import get_personal_user_by_id
 
     try:
         user_id = await _get_run_user("pipeline_runs", run_id, db_path)
         user = await get_personal_user_by_id(user_id, db_path)
         settings = await get_settings(db_path)
+        settings.update(await get_ai_credentials(db_path))
         if not settings:
             raise ValueError("Global settings not found.")
 

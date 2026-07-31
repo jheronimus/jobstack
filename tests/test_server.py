@@ -20,16 +20,35 @@ def test_index_page() -> None:
     assert "gpt-4o-mini" in response.text
 
 
+def test_jobstack_subpath_middleware() -> None:
+    """Test that the app serves under the /jobstack/ prefix via ASGI middleware."""
+    from jobstack.server.app import app
+
+    client = TestClient(app)
+    # Bare prefix and prefixed pages resolve to root-level routes.
+    for path in ("/jobstack/", "/jobstack", "/jobstack/admin/users"):
+        response = client.get(path)
+        assert response.status_code == 200, f"{path} -> {response.status_code}"
+    # A redirect from a prefixed route keeps the prefix in Location.
+    response = client.post(
+        "/jobstack/settings",
+        data={"filter_prompt": "a", "classify_prompt": "b"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/jobstack/")
+    # Non-prefixed paths pass through untouched.
+    response = client.get("/api/status")
+    assert response.status_code == 200
+
+
 def test_save_settings() -> None:
-    """Test that POST to /settings updates values in the database."""
+    """Test that POST to /settings updates prompt values in the database."""
     from jobstack.server.app import app
     from jobstack.settings import DB_PATH
 
     client = TestClient(app)
     payload = {
-        "openai_endpoint": "https://api.test.ai/v1",
-        "openai_api_key": "testkey-123",
-        "openai_model": "test-model-large",
         "filter_prompt": "Filter test prompt",
         "classify_prompt": "Classify test prompt",
     }
@@ -45,11 +64,73 @@ def test_save_settings() -> None:
     conn.close()
 
     assert row is not None
-    assert row["openai_endpoint"] == "https://api.test.ai/v1"
-    assert row["openai_api_key"] == "testkey-123"
-    assert row["openai_model"] == "test-model-large"
     assert row["filter_prompt"] == "Filter test prompt"
     assert row["classify_prompt"] == "Classify test prompt"
+
+
+def test_save_ai_profile_creates_and_activates() -> None:
+    """Test that POST to /admin/ai-profiles inserts a profile and activates it."""
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+    payload = {
+        "name": "Test Provider",
+        "endpoint": "https://api.test.ai/v1",
+        "model": "test-model-large",
+        "api_key": "testkey-123",
+        "activate": "1",
+    }
+    response = client.post("/admin/ai-profiles", data=payload, follow_redirects=False)
+    assert response.status_code == 303
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute(
+        "SELECT * FROM ai_profiles WHERE name = 'Test Provider';"
+    ).fetchone()
+    conn.close()
+
+    assert row is not None
+    assert row["endpoint"] == "https://api.test.ai/v1"
+    assert row["api_key"] == "testkey-123"
+    assert row["model"] == "test-model-large"
+    assert row["is_active"] == 1
+
+
+def test_activate_ai_profile_switches_single_active() -> None:
+    """Test that activating a profile deactivates all others."""
+    from jobstack.server.app import app
+    from jobstack.settings import DB_PATH
+
+    client = TestClient(app)
+    client.post(
+        "/admin/ai-profiles",
+        data={
+            "name": "First",
+            "endpoint": "https://a.test/v1",
+            "model": "m1",
+            "activate": "1",
+        },
+        follow_redirects=False,
+    )
+    client.post(
+        "/admin/ai-profiles",
+        data={
+            "name": "Second",
+            "endpoint": "https://b.test/v1",
+            "model": "m2",
+            "activate": "1",
+        },
+        follow_redirects=False,
+    )
+
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT name, is_active FROM ai_profiles;").fetchall()
+    conn.close()
+    active = [r["name"] for r in rows if r["is_active"] == 1]
+    assert active == ["Second"]
 
 
 @patch("jobstack.server.app.check_ai_accessible", new_callable=AsyncMock)
