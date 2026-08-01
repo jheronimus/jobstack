@@ -40,3 +40,38 @@ jobs:
 
       - name: Run verification checks
         run: just verify
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [quality-gate]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Build container image
+        run: docker build -t jobstack .
+
+      - name: Smoke test (boot + API)
+        run: |
+          docker run -d --name jobstack-smoke \
+            -p 8000:8000 \
+            -e TELEGRAM_BOT_TOKEN="12345:FAKE" \
+            -e JOBSTACK_ROOT_PATH="" \
+            -e TELEGRAM_API_ID="0" \
+            -e TELEGRAM_API_HASH="" \
+            jobstack
+          for _ in $(seq 1 20); do
+            if curl -sf -o /dev/null http://localhost:8000/api/status; then
+              echo "API reachable"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "TIMEOUT: API never came up"
+          docker logs jobstack-smoke
+          exit 1
+
+      - name: Clean up container
+        if: always()
+        run: docker stop jobstack-smoke || true

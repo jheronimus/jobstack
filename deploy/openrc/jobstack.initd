@@ -1,44 +1,60 @@
 #!/sbin/openrc-run
 name="jobstack"
-description="Jobstack job-search daemon"
-: ${JOBSTACK_USER:="jobstack"}
+description="Jobstack job-search daemon (podman container)"
+
+: ${JOBSTACK_USER:="agent"}
 : ${JOBSTACK_HOME:="/home/${JOBSTACK_USER}"}
-: ${JOBSTACK_DIR:="${JOBSTACK_HOME}/.local/src/jobstack"}
+: ${JOBSTACK_CODE_DIR:="${JOBSTACK_HOME}/.local/src/jobstack"}
 : ${JOBSTACK_CONFIG_DIR:="${JOBSTACK_HOME}/.config/jobstack"}
 : ${JOBSTACK_DATA_DIR:="${JOBSTACK_HOME}/.local/share/jobstack"}
-: ${JOBSTACK_LOG_DIR:="/var/log/jobstack"}
-: ${JOBSTACK_HOST:="127.0.0.1"}
-: ${JOBSTACK_PORT:="8000"}
-command="${JOBSTACK_DIR}/.venv/bin/python"
-command_args="${JOBSTACK_DIR}/deploy/openrc/jobstack_entrypoint.py"
-command_user="${JOBSTACK_USER}"
-directory="${JOBSTACK_DIR}"
-command_background="yes"
-pidfile="/run/${RC_SVCNAME}.pid"
-# The app's graceful shutdown can stall (e.g. while disconnecting the
-# Telegram client). Escalate to SIGKILL so `rc-service jobstack restart`
-# always completes instead of reporting "process refused to stop".
-retry="SIGTERM/20/SIGKILL/5"
-output_log="${JOBSTACK_LOG_DIR}/jobstack.log"
-error_log="${JOBSTACK_LOG_DIR}/jobstack.err"
-export JOBSTACK_CONFIG_DIR JOBSTACK_DATA_DIR JOBSTACK_ROOT_PATH JOBSTACK_HOST JOBSTACK_PORT TELEGRAM_SESSION_PATH
+: ${JOBSTACK_IMAGE:="localhost/jobstack:latest"}
+
 depend() {
-	need net
-	after firewall
+    need net
+    after firewall
 }
-start_pre() {
-	checkpath -d -m 0755 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${JOBSTACK_CONFIG_DIR}"
-	checkpath -d -m 0755 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${JOBSTACK_DATA_DIR}"
-	checkpath -d -m 0755 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${JOBSTACK_DATA_DIR}/headhunter"
-	checkpath -d -m 0755 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${JOBSTACK_LOG_DIR}"
-	checkpath -f -m 0644 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${output_log}"
-	checkpath -f -m 0644 -o "${JOBSTACK_USER}:${JOBSTACK_USER}" "${error_log}"
-	if [ ! -x "${command}" ]; then
-		eerror "Missing executable: ${command}"
-		return 1
-	fi
-	if [ ! -f "${JOBSTACK_DIR}/deploy/openrc/jobstack_entrypoint.py" ]; then
-		eerror "Missing entry point wrapper: ${JOBSTACK_DIR}/deploy/openrc/jobstack_entrypoint.py"
-		return 1
-	fi
+
+start() {
+    ebegin "Starting jobstack container"
+    if podman ps -a --filter name=jobstack --format '{{.Names}}' \
+            | grep -qx jobstack; then
+        einfo "Removing stale container"
+        podman rm -f jobstack >/dev/null 2>&1
+    fi
+    podman run -d --name jobstack \
+        --user 1001:1001 \
+        --env-file "${JOBSTACK_CODE_DIR}/.env" \
+        -e JOBSTACK_ROOT_PATH=/jobstack \
+        -e TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session \
+        -v "${JOBSTACK_CONFIG_DIR}:/etc/jobstack" \
+        -v "${JOBSTACK_DATA_DIR}:/var/lib/jobstack" \
+        -p 8000:8000 \
+        "${JOBSTACK_IMAGE}"
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping jobstack container"
+    podman stop -t 10 jobstack
+    eend $?
+    ebegin "Removing jobstack container"
+    podman rm -f jobstack >/dev/null 2>&1
+    eend $?
+}
+
+status() {
+    local running
+    running="$(podman ps --filter name=jobstack --format '{{.Status}}' 2>/dev/null)"
+    if [ -n "${running}" ]; then
+        einfo "Container running: ${running}"
+        return 0
+    fi
+    local exists
+    exists="$(podman ps -a --filter name=jobstack --format '{{.Status}}' 2>/dev/null)"
+    if [ -n "${exists}" ]; then
+        einfo "Container exists but not running: ${exists}"
+        return 1
+    fi
+    einfo "No container found"
+    return 3
 }

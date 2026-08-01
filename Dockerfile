@@ -1,35 +1,35 @@
-FROM python:3.13-slim
+FROM python:3.14-alpine
 
-# Install system dependencies (Firefox, curl/wget, and CA certificates for SSL verification/Selenium Manager)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN echo "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" >> /etc/apk/repositories \
+    && apk add --no-cache \
     firefox-esr \
     ca-certificates \
     curl \
-    wget \
-    && rm -rf /var/lib/apt/lists/*
+    wget
 
-# Install uv
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
-# Set working directory
+RUN addgroup -g 1001 jobstack \
+    && adduser -u 1001 -G jobstack -h /app -D jobstack \
+    && mkdir -p /etc/jobstack /var/lib/jobstack/headhunter /var/lib/jobstack/backups \
+    && chown -R jobstack:jobstack /etc/jobstack /var/lib/jobstack
+
 WORKDIR /app
 
-# Copy dependency definition files
 COPY pyproject.toml uv.lock requirements.txt ./
-
-# Install python dependencies system-wide
 RUN uv pip install --system --no-cache -r requirements.txt
 
-# Copy application source
-COPY src/ ./src
-COPY deploy/ ./deploy
+COPY --chown=jobstack:jobstack src/ ./src
+COPY --chown=jobstack:jobstack deploy/ ./deploy
 
-# Expose port
-EXPOSE 8000
-
-# Set environment defaults
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV JOBSTACK_DATA_DIR=/var/lib/jobstack
+ENV JOBSTACK_CONFIG_DIR=/etc/jobstack
 ENV JOBSTACK_HOST=0.0.0.0
 ENV JOBSTACK_PORT=8000
-ENV PYTHONUNBUFFERED=1
+ENV TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session
 
+EXPOSE 8000
+
+USER jobstack
 ENTRYPOINT ["python", "deploy/podman/entrypoint.py"]

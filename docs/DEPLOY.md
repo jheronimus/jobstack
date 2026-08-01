@@ -1,8 +1,7 @@
 # Deployment on HTPC
 
-Jobstack on `server.local`: Alpine host, OpenRC service, a direct Python
-process under user `agent`, and a Caddy reverse proxy. No containers,
-no systemd.
+Jobstack on `server.local`: Alpine host, OpenRC service, a Podman container
+under user `agent`, and a Caddy reverse proxy. No .venv, no chown-per-deploy.
 
 ## Host & access
 
@@ -13,29 +12,17 @@ no systemd.
 
 ## Layout
 
-The init script and its overrides are versioned in the repo
-(`deploy/openrc/`) and installed to:
-
 | Path | Purpose |
 |---|---|
-| `/home/user/.local/src/jobstack` | Code checkout, `agent`-owned, `.venv` inside |
-| `/home/user/.config/jobstack` | Config (`telegram.session`, etc.) |
-| `/home/user/.local/share/jobstack` | Data (`jobstack.db`, backups, `headhunter/`) |
-| `/var/log/jobstack/jobstack.log` | Service stdout |
-| `/var/log/jobstack/jobstack.err` | Service stderr |
-| `/etc/init.d/jobstack` | Init script (source `deploy/openrc/jobstack.initd`) |
-| `/etc/conf.d/jobstack` | Overrides: user, paths, host, port (source `deploy/openrc/jobstack.confd`) |
+| `/home/user/.local/src/jobstack` | Code checkout for building the container image |
+| `/home/user/.config/jobstack` | Config (`.env`, `telegram.session`) — mounted at `/etc/jobstack` |
+| `/home/user/.local/share/jobstack` | Data (`jobstack.db`, `headhunter/`, backups) — mounted at `/var/lib/jobstack` |
+| `/etc/init.d/jobstack` | Init script — thin Podman wrapper (source `deploy/openrc/jobstack.initd`) |
+| `/etc/conf.d/jobstack` | Overrides (source `deploy/openrc/jobstack.confd`) |
 
-The service runs the app directly:
-
-```
-$JOBSTACK_DIR/.venv/bin/python $JOBSTACK_DIR/deploy/openrc/jobstack_entrypoint.py
-```
-
-`deploy/openrc/jobstack_entrypoint.py` runs migrations, then starts
-FastAPI/uvicorn. The venv is a plain `python3 -m venv` (Python 3.14);
-deps install from `requirements.txt` with pip. `Dockerfile` and
-`deploy/podman/` are an unused alternative.
+The container image is `localhost/jobstack:latest`. It includes
+python:3.14-slim, all pip deps, Firefox, and the app source — no host-level
+.venv or pip management.
 
 ## Web access
 
@@ -52,17 +39,17 @@ ssh server "doas -n rc-service jobstack status"    # status
 ssh server "doas -n rc-service jobstack restart"   # restart
 ```
 
+Restart calls `podman stop jobstack && podman rm -f jobstack`, then
+`podman run -d`. The initd sets `retry="SIGTERM/20/SIGKILL/5"` in the
+old .venv scheme; Podman's native `-t 10` stop timeout replaces it.
+
+Logs: `podman logs jobstack` (stdout + stderr of the container).
+
 ## Update & deploy procedure
 
 From the repository root on the dev machine:
 
-1. **Back up the live DB and snapshot row counts** (online SQLite backup,
-   safe while running). Helpers on the box:
-   `/home/user/backup_live.py` and `/home/user/preflight.py`:
-
-   ```sh
-   ssh server "doas -n /home/user/.local/src/jobstack/.venv/bin/python /home/user/backup_live.py"
-   ```
+1. **Push changes** so the server can pull or sync the repo.
 
 2. **Sync the code** (no rsync; `tar` over SSH). On macOS use
    `COPYFILE_DISABLE=1 --no-xattrs` to avoid AppleDouble `._*` junk:
@@ -76,39 +63,29 @@ From the repository root on the dev machine:
        && doas -n chown -R agent:agent /home/user/.local/src/jobstack"
    ```
 
-3. **Install init script / service config** when `deploy/openrc/` changed:
+3. **Build the container image** on the server:
+
+   ```sh
+   ssh server "doas -n podman build -t jobstack:latest /home/user/.local/src/jobstack"
+   ```
+
+4. **Install init script / service config** when `deploy/openrc/` changed:
 
    ```sh
    ssh server "doas -n sh -c 'cp /home/user/.local/src/jobstack/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp /home/user/.local/src/jobstack/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack'"
    ```
 
-4. **Update dependencies** if `pyproject.toml`/`requirements.txt` changed:
-
-   ```sh
-   ssh server "doas -n sh -c '/home/user/.local/src/jobstack/.venv/bin/pip install -r /home/user/.local/src/jobstack/requirements.txt && chown -R agent:agent /home/user/.local/src/jobstack/.venv'"
-   ```
-
-5. **Preflight migrations on a copy of the DB** (recommended). Point
-   `preflight.py` at the step-1 backup; it fails on any count change:
-
-   ```sh
-   ssh server "doas -n /home/user/.local/src/jobstack/.venv/bin/python /home/user/preflight.py /home/user/.local/share/jobstack/jobstack.db.pre-sqlfiles-<TIMESTAMP>"
-   ```
-
-6. **Restart** and **verify**:
+5. **Restart** and **verify**:
 
    ```sh
    ssh server "doas -n rc-service jobstack restart"
-   ssh server "doas -n sh -c 'tail -20 /var/log/jobstack/jobstack.err'"
    curl -s -o /dev/null -w '%{http_code}\n' http://server.local/jobstack/
    ```
 
-   Re-run step 1 and compare counts with the pre-deploy snapshot to
-   confirm no data was lost.
-
 ## Troubleshooting
 
-- The app does not exit promptly on SIGTERM (its graceful shutdown hangs,
-  e.g. on the Telegram client). The init script sets
-  `retry="SIGTERM/20/SIGKILL/5"`, so restart escalates to SIGKILL after
-  20 s and always completes. SQLite WAL mode makes the forced kill safe.
+- Container logs: `ssh server "doas -n podman logs jobstack"`
+- Shell inside the container: `ssh server "doas -n podman exec -it jobstack sh"`
+- `podman stop -t 10` gives the app 10 s to shut down gracefully.
+  If the init script reports "Container exists but not running" the stop
+  failed; run `podman rm -f jobstack` and restart.
