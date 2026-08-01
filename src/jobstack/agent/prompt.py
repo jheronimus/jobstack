@@ -109,6 +109,27 @@ def strip_json_code_fence(text: str) -> str:
 logger = logging.getLogger(__name__)
 
 
+def _ensure_json_directive(
+    system_prompt: str, user_content: str, json_mode: bool
+) -> str:
+    """Append a JSON directive when JSON mode requires the word in the prompt.
+
+    DeepSeek-backed gateways require the literal word "json" to appear in the
+    prompt when ``response_format`` json_object is requested, or they reject
+    the request with HTTP 400. Inject a directive when the configured prompts
+    do not already mention JSON.
+    """
+    if not json_mode:
+        return user_content
+    combined = f"{system_prompt}\n{user_content}"
+    if "json" not in combined.lower():
+        user_content = (
+            f"{user_content}\n\n"
+            "Всегда отвечай одним валидным JSON-объектом без пояснений."
+        )
+    return user_content
+
+
 async def execute_prompt(
     api_key: str,
     base_url: str,
@@ -140,6 +161,7 @@ async def execute_prompt(
         url = f"{url}/chat/completions"
     else:
         url = f"{url}/v1/chat/completions"
+    user_content = _ensure_json_directive(system_prompt, user_content, json_mode)
     payload = {
         "model": model,
         "messages": [
