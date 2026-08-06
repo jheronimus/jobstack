@@ -21,6 +21,10 @@ Each formatted entry uses this information when available:
 ```text
 <Job title> in <Company>, <Work format>, <Salary if specified>
 
+- responsibility or requirement 1
+- responsibility or requirement 2
+- responsibility or requirement 3
+
 <Reasons for inclusion>
 <Vacancy link>
 ```
@@ -29,6 +33,13 @@ The title is the job-position title, not an article or Telegram post headline.
 Unknown fields are omitted without leaving empty labels or separators. The title
 and vacancy link come from the normalized source record, not generated LLM
 output. Entries within a section keep their classifier ranking.
+
+Responsibilities render as a dash-bulleted list. The renderer converts
+newline-, semicolon-, or prose-separated source text into bullets
+deterministically, so every entry looks the same regardless of how the
+collector produced the field. When responsibilities are missing, a short body
+excerpt is used as a fallback, except for multi-vacancy posts where the shared
+post body would misattribute another vacancy's text.
 
 ## Repair and omission
 

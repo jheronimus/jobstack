@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
@@ -10,11 +11,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from jobstack.agent.batch import ContextBudget
 from jobstack.headhunter.auth import (
     check_hh_auth,
     get_firefox_binary,
     is_unauthenticated,
     make_hh_session,
+)
+from jobstack.headhunter.enrich import (
+    _parse_responsibilities_response,
+    enrich_hh_responsibilities,
 )
 from jobstack.headhunter.fetch import fetch_vacancies, find_first_ld_json
 from jobstack.headhunter.refresh import (
@@ -89,6 +95,92 @@ def test_save_normalized_ads(db_conn: sqlite3.Connection) -> None:
     assert row["employer"] == "TestCorp"
     assert row["location"] == "Moscow"
     assert row["work_mode"] == "remote"
+
+
+def test_parse_responsibilities_response_maps_known_ids() -> None:
+    raw = (
+        '{"items": [{"source_fingerprint": "111", "responsibilities": "- A\\n- B"},'
+        '{"source_fingerprint": "999", "responsibilities": "- C"}]}'
+    )
+    prepared = [
+        {
+            "fingerprint": "fp111",
+            "source_fingerprint": "111",
+            "payload": {"source_fingerprint": "111", "text": "x"},
+        }
+    ]
+    assert _parse_responsibilities_response(raw, prepared) == [("111", "- A\n- B")]
+
+
+def test_parse_responsibilities_response_skips_unknown_and_empty() -> None:
+    raw = (
+        '{"items": [{"source_fingerprint": "111", "responsibilities": "  "},'
+        '{"source_fingerprint": "unknown", "responsibilities": "- X"}]}'
+    )
+    prepared = [
+        {
+            "fingerprint": "fp111",
+            "source_fingerprint": "111",
+            "payload": {"source_fingerprint": "111", "text": "x"},
+        }
+    ]
+    assert _parse_responsibilities_response(raw, prepared) == []
+
+
+def test_enrich_hh_responsibilities_merges_and_passes_through(
+    db_conn: sqlite3.Connection,
+) -> None:
+    """Assert enrichment merges extracted responsibilities per vacancy id."""
+    vacancies = [
+        {"_vacancy_id": "111", "description": "Full text", "title": "PM"},
+        {"_vacancy_id": "222", "description": "Full text", "title": "PO"},
+        {
+            "_vacancy_id": "333",
+            "description": "Full text",
+            "title": "Done",
+            "responsibilities": "- Already there",
+        },
+    ]
+    with patch(
+        "jobstack.headhunter.enrich.run_prompt_batch",
+        new_callable=lambda: _FakeRunPromptBatch({"111": "- A\n- B", "222": "- C"}),
+    ):
+        enriched = asyncio.run(
+            enrich_hh_responsibilities(
+                vacancies,
+                "key",
+                "https://endpoint/v1",
+                "model",
+                "prompt",
+                run_id=1,
+                attempt_conn=db_conn,
+                budget=ContextBudget(),
+            )
+        )
+
+    by_id = {str(v["_vacancy_id"]): v for v in enriched}
+    assert by_id["111"]["responsibilities"] == "- A\n- B"
+    assert by_id["222"]["responsibilities"] == "- C"
+    assert by_id["333"]["responsibilities"] == "- Already there"
+
+
+def test_save_normalized_ads_persists_enriched_responsibilities(
+    db_conn: sqlite3.Connection,
+) -> None:
+    """Assert HH ads persist an extracted responsibilities value."""
+    job = {
+        "_vacancy_id": "777",
+        "title": "Product Lead",
+        "description": "<div>Leading role</div>",
+        "responsibilities": "- Веди проект\n- Соблюдай сроки",
+    }
+    save_normalized_ads(db_conn, [job])
+    row = db_conn.execute(
+        "SELECT responsibilities FROM ads WHERE source = 'hh' "
+        "AND title = 'Product Lead';"
+    ).fetchone()
+    assert row is not None
+    assert row[0] == "- Веди проект\n- Соблюдай сроки"
 
 
 def test_get_firefox_binary() -> None:
@@ -384,3 +476,22 @@ async def test_fetch_vacancies(tmp_path: Path) -> None:
         )
         assert len(vacancies) == 1
         assert vacancies[0]["_vacancy_id"] == "111"
+
+
+class _FakeRunPromptBatch:
+    """Async-callable stand-in for run_prompt_batch."""
+
+    def __init__(self, results: dict[str, str]) -> None:
+        self._results = results
+
+    async def __call__(
+        self, records: list[dict[str, Any]], **kwargs: object
+    ) -> list[tuple[str, str]]:
+        return [
+            (
+                str(record["source_fingerprint"]),
+                self._results[record["source_fingerprint"]],
+            )
+            for record in records
+            if record["source_fingerprint"] in self._results
+        ]

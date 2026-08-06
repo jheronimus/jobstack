@@ -254,9 +254,10 @@ async def run_hh_collection_in_background(
     db_path: Path,
 ) -> None:
     """Run Headhunter job collection in background."""
+    from jobstack.headhunter.enrich import enrich_hh_responsibilities
     from jobstack.headhunter.fetch import fetch_vacancies
     from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
-    from jobstack.server.dashboard import get_settings
+    from jobstack.server.dashboard import get_ai_credentials, get_settings
     from jobstack.server.headhunter import parse_queries
     from jobstack.server.personal import get_hh_cookies
 
@@ -264,6 +265,7 @@ async def run_hh_collection_in_background(
         user_id = await _get_run_user("hh_collection_runs", run_id, db_path)
         cookies = await get_hh_cookies(user_id, db_path)
         settings = await get_settings(db_path)
+        settings.update(await get_ai_credentials(db_path))
         try:
             queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
         except ValueError:
@@ -273,6 +275,21 @@ async def run_hh_collection_in_background(
             queries,
             cookies=cookies,
         )
+        if vacancies:
+            conn = get_connection(db_path)
+            try:
+                vacancies = await enrich_hh_responsibilities(
+                    vacancies,
+                    settings["openai_api_key"],
+                    settings["openai_endpoint"],
+                    settings["openai_model"],
+                    settings["filter_prompt"],
+                    run_id=run_id,
+                    attempt_conn=conn,
+                    budget=_context_budget(),
+                )
+            finally:
+                conn.close()
         conn = get_connection(db_path)
         try:
             save_raw_jobs(conn, vacancies)

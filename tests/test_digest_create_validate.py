@@ -81,6 +81,178 @@ def test_repair_ad_omits_still_invalid_result() -> None:
     assert fields == []
 
 
+def test_assemble_digest_strips_markdown_and_entities_from_body() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = "**Trust** the __model__: trust'n'safety"
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "strong",
+                "score": 90,
+                "reasons": ["**Хорошая роль** и `код`"],
+            }
+        ],
+    )
+
+    assert "**" not in message
+    assert "__" not in message
+    assert "`" not in message
+    assert "&#x27;" not in message
+    assert "trust'n'safety" in message
+    assert "Хорошая роль" in message
+    assert "- Trust the model: trust'n'safety" in message
+    validate_digest(message)
+
+
+def test_assemble_digest_flattens_markdown_links_in_body_fallback() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = None
+    ad["body"] = "[**SMM-менеджер**](https://dreamjob.ru/135869861) в Байбол"
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "weak",
+                "score": 50,
+                "reasons": ["Смежная роль"],
+            }
+        ],
+    )
+
+    assert "**" not in message
+    assert "dreamjob.ru" not in message
+    assert "- SMM-менеджер в Байбол" in message
+    validate_digest(message)
+
+
+def test_assemble_digest_bulletizes_semicolon_joined_responsibilities() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = "Закупка рекламы в VK; поиск площадок; ведение отчетности"
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "strong",
+                "score": 90,
+                "reasons": ["Подходит"],
+            }
+        ],
+    )
+
+    assert "- Закупка рекламы в VK" in message
+    assert "- поиск площадок" in message
+    assert "- ведение отчетности" in message
+    assert "; поиск площадок" not in message
+    validate_digest(message)
+
+
+def test_assemble_digest_bulletizes_newline_list_responsibilities() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = (
+        "- Развитие механики «Колесо призов»\n- Взаимодействие с командами\n- Контроль"
+    )
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "strong",
+                "score": 90,
+                "reasons": ["Подходит"],
+            }
+        ],
+    )
+
+    assert "- Развитие механики «Колесо призов»" in message
+    assert "- Взаимодействие с командами" in message
+    assert "- Контроль" in message
+    validate_digest(message)
+
+
+def test_assemble_digest_splits_long_prose_responsibilities_into_sentences() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = (
+        "Придумывать идеи для интеграций, писать сценарии, адаптировать под блогера "
+        "и площадку, дорабатывать по правкам и следить за сроками всех этапов. "
+        "Требования: опыт написания сценариев для рекламы, понимание площадок, "
+        "внимательность к деталям."
+    )
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "strong",
+                "score": 90,
+                "reasons": ["Подходит"],
+            }
+        ],
+    )
+
+    assert message.count("\n- ") >= 2
+    assert (
+        "- Требования: опыт написания сценариев для рекламы, понимание площадок,"
+        in message
+    )
+    validate_digest(message)
+
+
+def test_assemble_digest_bulletizes_body_fallback_for_single_job_post() -> None:
+    ad = _ad("1", "Product Manager")
+    ad["responsibilities"] = None
+    ad["body"] = "Полное описание вакансии единственной в посте"
+    message, _ = assemble_digest(
+        [ad],
+        [
+            {
+                "fingerprint": "1",
+                "fit": "strong",
+                "score": 90,
+                "reasons": ["Подходит"],
+            }
+        ],
+    )
+
+    assert "- Полное описание вакансии единственной в посте" in message
+    validate_digest(message)
+
+
+def test_assemble_digest_omits_body_fallback_for_split_multi_job_post() -> None:
+    shared = "multi-post-fingerprint"
+    first = _ad("a", "Head of product analytics")
+    first["source_fingerprint"] = shared
+    first["responsibilities"] = "- Управлять командами"
+    second = _ad("b", "Заместитель коммерческого директора")
+    second["source_fingerprint"] = shared
+    second["responsibilities"] = None
+    second["body"] = "Описание другой вакансии из того же поста"
+    classifications = [
+        {
+            "fingerprint": "a",
+            "fit": "strong",
+            "score": 90,
+            "reasons": ["Подходит"],
+        },
+        {
+            "fingerprint": "b",
+            "fit": "strong",
+            "score": 80,
+            "reasons": ["Тоже подходит"],
+        },
+    ]
+
+    message, _ = assemble_digest([first, second], classifications)
+
+    assert "Управлять командами" in message
+    assert "Описание другой вакансии из того же поста" not in message
+    assert "Заместитель коммерческого директора" in message
+    validate_digest(message)
+
+
 def test_assemble_digest_uses_agreed_format_and_score_order() -> None:
     ads = [_ad("low", "Lower"), _ad("high", "Higher")]
     classifications = [

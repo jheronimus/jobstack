@@ -95,4 +95,5 @@ def _normalize_job(job: dict[str, Any]) -> dict[str, Any]:
         "work_mode": detect_work_mode(body),
         "salary": None,
         "contacts": "[]",
+        "responsibilities": job.get("responsibilities"),
     }
