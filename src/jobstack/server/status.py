@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 import urllib.error
 import urllib.request
 from typing import Any
+
+import anyio
 
 from jobstack.agent.prompt import execute_prompt
 from jobstack.settings import (
@@ -103,7 +104,7 @@ async def check_hh_authenticated(
 
     cookie_str = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
     try:
-        await asyncio.to_thread(_hh_http_check, cookie_str, timeout=5)
+        await anyio.to_thread.run_sync(lambda: _hh_http_check(cookie_str, timeout=5))
     except OSError:
         return False, "Headhunter cookies are valid, but hh.ru is unreachable."
 

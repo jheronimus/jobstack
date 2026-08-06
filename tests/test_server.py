@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -338,6 +338,52 @@ async def test_check_telegram_authenticated_exception(
         ok, msg = await check_telegram_authenticated()
         assert ok is False
         assert "Connection timed out" in msg
+
+
+@pytest.mark.anyio
+async def test_check_hh_authenticated_no_cookies() -> None:
+    """Test check_hh_authenticated when no cookies are provided."""
+    from jobstack.server.status import check_hh_authenticated
+
+    ok, msg = await check_hh_authenticated([])
+    assert ok is False
+    assert "No Headhunter cookies" in msg
+
+
+@pytest.mark.anyio
+async def test_check_hh_authenticated_expired_cookies() -> None:
+    """Test check_hh_authenticated when auth cookies are missing or expired."""
+    from jobstack.server.status import check_hh_authenticated
+
+    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 1}]
+    ok, msg = await check_hh_authenticated(cookies)
+    assert ok is False
+    assert "missing or expired" in msg
+
+
+@pytest.mark.anyio
+@patch("jobstack.server.status._hh_http_check")
+async def test_check_hh_authenticated_unreachable(mock_http: MagicMock) -> None:
+    """Test check_hh_authenticated when hh.ru is unreachable."""
+    from jobstack.server.status import check_hh_authenticated
+
+    mock_http.side_effect = OSError("timeout")
+    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 10**10}]
+    ok, msg = await check_hh_authenticated(cookies)
+    assert ok is False
+    assert "unreachable" in msg
+
+
+@pytest.mark.anyio
+@patch("jobstack.server.status._hh_http_check")
+async def test_check_hh_authenticated_success(mock_http: MagicMock) -> None:
+    """Test check_hh_authenticated with valid, reachable cookies."""
+    from jobstack.server.status import check_hh_authenticated
+
+    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 10**10}]
+    ok, msg = await check_hh_authenticated(cookies)
+    assert ok is True
+    assert msg == "Authenticated"
 
 
 def test_update_schedule() -> None:
