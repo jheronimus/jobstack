@@ -108,27 +108,45 @@ async def _connect_shared_telegram_client() -> Any | None:
         return None
 
 
-async def _shutdown_shared_telegram_client() -> None:
-    """Disconnect the shared Telethon client if one is installed."""
+async def _shutdown_shared_telegram_client(timeout: float = 5.0) -> None:
+    """Disconnect the shared Telethon client if one is installed.
+
+    Bounded so a mid-activity MTProto connection cannot hang shutdown.
+    """
     shared_client = get_shared_client()
     if shared_client is None:
         return
     try:
-        await shared_client.disconnect()
+        await asyncio.wait_for(shared_client.disconnect(), timeout=timeout)
     except Exception:  # noqa: BLE001
         logger.warning("Shared Telegram client disconnect failed", exc_info=True)
     set_shared_client(None)
 
 
-async def _cancel_tasks(tasks: list[asyncio.Task[Any]]) -> None:
-    """Cancel and await asyncio tasks, swallowing cancellation."""
+async def _cancel_tasks(
+    tasks: list[asyncio.Task[Any]], *, timeout: float = 5.0
+) -> None:
+    """Cancel asyncio tasks and wait up to *timeout* seconds for them to unwind.
+
+    Tasks still pending after the deadline are abandoned rather than awaited,
+    so blocking work (e.g. ``asyncio.to_thread``) cannot stall shutdown.
+    """
+    if not tasks:
+        return
     for task in tasks:
         task.cancel()
-    for task in tasks:
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+    done, pending = await asyncio.wait(tasks, timeout=timeout)
+    for task in pending:
+        logger.warning(
+            "Task %r did not stop within %.1fs; leaving it to unwind",
+            task,
+            timeout,
+        )
+    for task in done:
+        if task.cancelled():
+            continue
+        if task.exception() is not None:
+            logger.warning("Task %r raised during shutdown", task, exc_info=True)
 
 
 @asynccontextmanager
@@ -168,7 +186,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _cancel_tasks([bot_task])
             logger.info("Telegram Bot stopped.")
         if TELEGRAM_BOT_TOKEN and hasattr(app.state, "bot"):
-            await app.state.bot.session.close()
+            await asyncio.wait_for(app.state.bot.session.close(), timeout=5.0)
         await _shutdown_shared_telegram_client()
 
 

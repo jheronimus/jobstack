@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -874,3 +876,101 @@ def test_headhunter_save_queries() -> None:
     import asyncio
 
     asyncio.run(verify())
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Force anyio to use asyncio backend (aiosqlite requires it)."""
+    return "asyncio"
+
+
+# ---------------------------------------------------------------------------
+# Bounded shutdown helpers
+# ---------------------------------------------------------------------------
+
+
+async def _stubborn() -> None:
+    """Swallow cancellation and await a future that never completes."""
+    try:
+        await asyncio.sleep(3600)
+    except asyncio.CancelledError:
+        await asyncio.Event().wait()
+        raise
+
+
+@pytest.mark.anyio
+async def test_cancel_tasks_empty() -> None:
+    """An empty task list is a no-op."""
+    from jobstack.server.app import _cancel_tasks
+
+    await _cancel_tasks([])
+
+
+@pytest.mark.anyio
+async def test_cancel_tasks_stops_prompt_tasks() -> None:
+    """A sleeping task is cancelled promptly and reported done."""
+    from jobstack.server.app import _cancel_tasks
+
+    task = asyncio.create_task(asyncio.sleep(60))
+    await _cancel_tasks([task])
+    assert task.done()
+    assert task.cancelled()
+
+
+@pytest.mark.anyio
+async def test_cancel_tasks_abandons_stubborn_task() -> None:
+    """A task that swallows cancellation is abandoned after the deadline."""
+    from jobstack.server.app import _cancel_tasks
+
+    task = asyncio.create_task(_stubborn())
+    await asyncio.sleep(0.01)
+    started = time.monotonic()
+    await _cancel_tasks([task], timeout=0.05)
+    elapsed = time.monotonic() - started
+    assert elapsed < 2.0
+    assert not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.anyio
+async def test_shutdown_shared_client_none() -> None:
+    """No shared client installed -> nothing to disconnect."""
+    from jobstack.server.app import _shutdown_shared_telegram_client
+    from jobstack.telegram.client import set_shared_client
+
+    set_shared_client(None)
+    await _shutdown_shared_telegram_client()
+
+
+@pytest.mark.anyio
+async def test_shutdown_shared_client_disconnects() -> None:
+    """The shared client is disconnected and cleared."""
+    from jobstack.server.app import _shutdown_shared_telegram_client
+    from jobstack.telegram.client import get_shared_client, set_shared_client
+
+    client = MagicMock()
+    client.disconnect = AsyncMock()
+    set_shared_client(client)
+    await _shutdown_shared_telegram_client()
+    client.disconnect.assert_awaited_once()
+    assert get_shared_client() is None
+
+
+@pytest.mark.anyio
+async def test_shutdown_shared_client_bounded() -> None:
+    """A client whose disconnect hangs is bounded by the timeout."""
+    from jobstack.server.app import _shutdown_shared_telegram_client
+    from jobstack.telegram.client import set_shared_client
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    client = MagicMock()
+    client.disconnect = AsyncMock(side_effect=never)
+    set_shared_client(client)
+    started = time.monotonic()
+    await _shutdown_shared_telegram_client(timeout=0.05)
+    elapsed = time.monotonic() - started
+    assert elapsed < 2.0
