@@ -4,6 +4,22 @@ set shell := ["bash", "-uc"]
 default:
     @just --list
 
+# Deploy configuration lives in deploy.cfg (gitignored, copied from
+# deploy_sample.cfg). Missing keys fall back to the placeholder defaults.
+set dotenv-filename := "deploy.cfg"
+
+# SSH host alias from ~/.ssh/config
+remote := env("DEPLOY_REMOTE", "my-host")
+
+# Remote directory holding the code checkout
+remote_src := env("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
+
+# Container name of the running jobstack container
+container := env("DEPLOY_CONTAINER", "jobstack")
+
+# WebUI URL to verify after restart
+deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
+
 # Lint Python code using Ruff
 lint:
     uv run ruff check src scripts tests
@@ -48,15 +64,6 @@ setup:
     @chmod +x .git/hooks/pre-push
     @echo "Git pre-push hook installed successfully!"
 
-# Deploy host (SSH alias from ~/.ssh/config)
-remote := "server"
-
-# Remote directory holding the code checkout
-remote_src := "/home/user/.local/src/jobstack"
-
-# WebUI URL to verify after restart
-deploy_url := "http://server.local/jobstack/"
-
 # Sync the checkout, rebuild the image, install OpenRC scripts, restart, verify
 deploy:
     #!/bin/bash
@@ -67,7 +74,7 @@ deploy:
       --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
       --exclude='.agents' --exclude='.DS_Store' \
       --exclude='.coverage' --exclude='coverage.json' \
-      --exclude='*.egg-info' --exclude='.env' \
+      --exclude='*.egg-info' --exclude='.env' --exclude='deploy.cfg' \
       . | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
         && doas -n chown -R agent:agent {{ remote_src }}"
     ssh {{ remote }} "doas -n podman build -t jobstack:latest {{ remote_src }}"
@@ -89,4 +96,8 @@ deploy-status:
 
 # Tail container logs on the deploy host
 deploy-logs:
-    ssh {{ remote }} "doas -n podman logs --tail=50 jobstack"
+    ssh {{ remote }} "doas -n podman logs --tail=50 {{ container }}"
+
+# Open an interactive shell inside the running jobstack container
+ssh:
+    ssh -t {{ remote }} "doas -n podman exec -it {{ container }} sh"
