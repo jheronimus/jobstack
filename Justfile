@@ -26,6 +26,15 @@ ghcr_user := env("DEPLOY_GHCR_USER", "jheronimus")
 # WebUI URL to verify after restart
 deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
 
+# Phone number of the Telegram account used for channel retrieval (optional).
+# `just auth` prefills it so you only have to type the login code.
+phone := env("DEPLOY_TG_PHONE", "")
+
+# Host directories mounted into the container (config holds the Telegram
+# session, data holds the SQLite database).
+config_dir := env("DEPLOY_CONFIG_DIR", "/home/user/.config/jobstack")
+data_dir := env("DEPLOY_DATA_DIR", "/home/user/.local/share/jobstack")
+
 # Verify code meets CRAP complexity score threshold
 crap-check:
     uv run python scripts/crap_gate.py
@@ -114,6 +123,29 @@ update TAG='latest':
     done
     echo "TIMEOUT: WebUI never came up after restart" >&2
     exit 1
+
+# Authorize the Telegram user session and verify the digest-delivery bot.
+# Runs interactively in a throwaway container: you'll be prompted for the
+# login code (and 2FA password if enabled). Prefill the phone number in
+# deploy.cfg as DEPLOY_TG_PHONE to skip typing it. Stops and restarts the
+# service around the login so the running app does not hold the session DB.
+auth:
+    #!/bin/bash
+    os="$(ssh {{ remote }} "sed -n 's/^ID=//p' /etc/os-release | tr -d '\"'")"
+    esc="sudo"; svc="systemctl"
+    if [ "$os" = "alpine" ]; then esc="doas"; svc="rc-service"; fi
+    ssh {{ remote }} "$esc -n podman pull {{ image }}" || true
+    ssh {{ remote }} "$esc -n $svc jobstack stop || true"
+    ssh -t {{ remote }} "$esc podman run --rm -it \
+        --name jobstack-auth \
+        --user 1001:1001 \
+        --env-file {{ remote_src }}/.env \
+        -e TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session \
+        -e DEPLOY_TG_PHONE='{{ phone }}' \
+        -v {{ config_dir }}:/etc/jobstack \
+        -v {{ data_dir }}:/var/lib/jobstack \
+        --entrypoint python {{ image }} deploy/podman/auth.py"
+    ssh {{ remote }} "$esc -n $svc jobstack start"
 
 # Show service status on the deploy host
 status:

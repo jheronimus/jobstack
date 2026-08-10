@@ -58,28 +58,19 @@ TG_API_ID=...
 TG_API_HASH=
 ```
 
-### 5. Authorize the Telegram user session
+### 5. Authorize Telegram
 
-The container needs an authorized Telethon session at
-`/etc/jobstack/telegram.session`. Create it once (you'll be asked for the
-phone number and the login code):
+`just auth` logs the user client into Telegram interactively (phone, login
+code, and 2FA password if enabled), writes the session the container uses for
+channel retrieval, then verifies the bot token and sends a test message to the
+*me* user:
 
 ```sh
-ssh my-host
-sudo podman exec -it jobstack python - <<'PY'
-import asyncio
-from telethon import TelegramClient
-async def main():
-    c = TelegramClient("/etc/jobstack/telegram.session", API_ID, "API_HASH")
-    await c.start()
-    await c.disconnect()
-asyncio.run(main())
-PY
+just auth
 ```
 
-(Use your real `api_id`/`api_hash`.) Restart the service afterwards:
-`sudo rc-service jobstack restart` (Alpine) or
-`sudo systemctl restart jobstack` (Debian/Ubuntu).
+To skip typing the phone number each time, set `DEPLOY_TG_PHONE` in
+`deploy.cfg`. The command stops and restarts the service around the login.
 
 ### 6. First-run configuration
 
