@@ -65,17 +65,25 @@ deploy:
       --exclude='.git' --exclude='.venv' --exclude='*.db' \
       --exclude='__pycache__' --exclude='*.pyc' \
       --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
-      . | ssh {{remote}} "doas -n tar xzf - -C {{remote_src}} \
-        && doas -n chown -R agent:agent {{remote_src}}"
-    ssh {{remote}} "doas -n podman build -t jobstack:latest {{remote_src}}"
-    ssh {{remote}} "doas -n sh -c 'cp {{remote_src}}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{remote_src}}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack'"
-    ssh {{remote}} "doas -n rc-service jobstack restart"
-    curl -sf -o /dev/null -w 'WebUI is up: %{http_code}\n' {{deploy_url}}
+      . | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
+        && doas -n chown -R agent:agent {{ remote_src }}"
+    ssh {{ remote }} "doas -n podman build -t jobstack:latest {{ remote_src }}"
+    ssh {{ remote }} "doas -n sh -c 'cp {{ remote_src }}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{ remote_src }}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack'"
+    ssh {{ remote }} "doas -n rc-service jobstack restart"
+    for _ in $(seq 1 30); do
+      if curl -sf -o /dev/null {{ deploy_url }}; then
+        echo "WebUI is up"
+        exit 0
+      fi
+      sleep 2
+    done
+    echo "TIMEOUT: WebUI never came up after restart" >&2
+    exit 1
 
 # Show service status on the deploy host
 deploy-status:
-    ssh {{remote}} "doas -n rc-service jobstack status"
+    ssh {{ remote }} "doas -n rc-service jobstack status"
 
 # Tail container logs on the deploy host
 deploy-logs:
-    ssh {{remote}} "doas -n podman logs --tail=50 jobstack"
+    ssh {{ remote }} "doas -n podman logs --tail=50 jobstack"
