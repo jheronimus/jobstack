@@ -81,6 +81,7 @@ one with fewer transitive dependencies.
 
 ## 9. No Code from Old Jobstack
 
-Do not copy code from the `jobstack-old` branch. Consult it for reference
-only — patterns, data shapes, what worked and what did not. Every module is
-written from scratch unless a specific exception is agreed explicitly.
+The pre-restart implementation was removed entirely (the `jobstack-old` /
+`jobstack-go` branches are deleted). Do not reintroduce patterns from it from
+memory or old backups. Every module is written from scratch unless a specific
+exception is agreed explicitly.
