@@ -81,8 +81,10 @@ exclude = ["\\.venv/"]
 
 [tool.vulture]
 exclude = [".git", ".venv", ".planning", ".agents"]
-min_confidence = 80
+min_confidence = 60
 paths = ["src"]
+ignore_decorators = ["@app.*", "@router.*"]
+ignore_names = ["row_factory", "binary_location", "telegram_name"]
 
 [tool.pylint.similarities]
 min-similarity-lines = 15

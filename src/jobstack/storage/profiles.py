@@ -8,25 +8,6 @@ calls (collection filtering, classification, digest pipeline, health checks).
 from __future__ import annotations
 
 import sqlite3
-from typing import Any
-
-
-def list_ai_profiles(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Return all AI profiles, active first, then by id."""
-    rows = conn.execute(
-        "SELECT id, name, endpoint, api_key, model, is_active "
-        "FROM ai_profiles ORDER BY is_active DESC, id ASC;"
-    ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def get_active_ai_profile(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    """Return the currently active AI profile, or None if none is active."""
-    row = conn.execute(
-        "SELECT id, name, endpoint, api_key, model, is_active "
-        "FROM ai_profiles WHERE is_active = 1 LIMIT 1;"
-    ).fetchone()
-    return dict(row) if row else None
 
 
 def upsert_ai_profile(

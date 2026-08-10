@@ -4,9 +4,9 @@ One ``run_scheduler`` call handles any kind. Pass ``personal=True`` for jobs
 that must fire once per user row in ``users``; ``personal=False`` for shared
 jobs (collection, hh_collection) that insert a single run row with no user.
 
-The public helpers ``cron_expression``, ``next_occurrence``,
-``previous_occurrence``, and ``wait_until`` are stable test seams;
-the scheduler loop delegates through them.
+The public helpers ``cron_expression``, ``next_occurrence``, and
+``wait_until`` are stable test seams; the scheduler loop delegates
+through them.
 """
 
 from __future__ import annotations
@@ -70,18 +70,6 @@ def next_occurrence(run_at: str, repeat_hours: int | None, now: datetime) -> dat
     cron_expr = cron_expression(run_at, repeat_hours)
     next_gmt3 = croniter(cron_expr, now_gmt3).get_next(datetime)
     return next_gmt3.astimezone(timezone.utc)
-
-
-def previous_occurrence(
-    run_at: str, repeat_hours: int | None, now: datetime
-) -> datetime:
-    """Return most recent past UTC occurrence, interpreting run_at in UTC+3."""
-    tz_gmt3 = timezone(timedelta(hours=3))
-    now_aware = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
-    now_gmt3 = now_aware.astimezone(tz_gmt3)
-    cron_expr = cron_expression(run_at, repeat_hours)
-    prev_gmt3 = croniter(cron_expr, now_gmt3).get_prev(datetime)
-    return prev_gmt3.astimezone(timezone.utc)
 
 
 def utc_now() -> datetime:
@@ -157,110 +145,6 @@ async def _fire_personal(
             "Scheduler %s: starting run_id=%s user_id=%s", kind, run_id, user_id
         )
         await runner(run_id, db_path)
-
-
-async def _catch_up_personal(
-    db_path: Path,
-    kind: str,
-    run_table: str,
-    runner: Callable[[int, Path], Awaitable[None]],
-    prev: datetime,
-) -> bool:
-    """Check each approved user for a missed slot; fire for any that missed."""
-    async with aiosqlite.connect(db_path, timeout=5.0) as db:
-        cur = await db.execute(
-            "SELECT telegram_id FROM users WHERE status = 'approved';"
-        )
-        user_rows = await cur.fetchall()
-    all_user_ids = [r[0] for r in user_rows]
-    missed: list[int] = []
-    for uid in all_user_ids:
-        async with aiosqlite.connect(db_path, timeout=5.0) as db:
-            cur = await db.execute(
-                f"SELECT started_at FROM {run_table} "
-                "WHERE user_id = ? AND status = 'success' "
-                "ORDER BY started_at DESC LIMIT 1;",
-                (uid,),
-            )
-            row = await cur.fetchone()
-        if row is None:
-            missed.append(uid)
-        else:
-            last = datetime.fromisoformat(row[0])
-            if last < prev:
-                missed.append(uid)
-    if not missed:
-        return False
-    logger.info(
-        "Catch-up %s: missed slot at %s, firing for %d user(s)",
-        kind,
-        prev.isoformat(),
-        len(missed),
-    )
-    await _fire_personal(db_path, kind, run_table, runner, user_ids=missed)
-    return True
-
-
-async def _catch_up_shared(
-    db_path: Path,
-    kind: str,
-    run_table: str,
-    runner: Callable[[int, Path], Awaitable[None]],
-    prev: datetime,
-) -> bool:
-    """Check for a missed shared-job slot; fire if missed."""
-    async with aiosqlite.connect(db_path, timeout=5.0) as db:
-        cur = await db.execute(
-            f"SELECT started_at FROM {run_table} "
-            "WHERE status = 'success' "
-            "ORDER BY started_at DESC LIMIT 1;"
-        )
-        row = await cur.fetchone()
-    last_run: datetime | None = None
-    if row is not None:
-        last_run = datetime.fromisoformat(row[0])
-    if last_run is not None and last_run >= prev:
-        return False
-    logger.info(
-        "Catch-up %s: missed slot at %s, firing now",
-        kind,
-        prev.isoformat(),
-    )
-    await _fire_shared(db_path, kind, run_table, runner)
-    return True
-
-
-async def catch_up_if_missed(
-    db_path: Path,
-    kind: str,
-    run_table: str,
-    runner: Callable[[int, Path], Awaitable[None]],
-    *,
-    personal: bool = False,
-    now: Callable[[], datetime] = utc_now,
-) -> bool:
-    """Fire the job immediately if the most recent scheduled slot was missed.
-
-    Returns True when a catch-up run was triggered, False otherwise.
-    """
-    run_at_col = f"{kind}_run_at"
-    repeat_col = f"{kind}_repeat_hours"
-
-    async with aiosqlite.connect(db_path, timeout=5.0) as db:
-        cur = await db.execute(
-            f"SELECT {run_at_col}, {repeat_col} FROM global_settings WHERE id = 1;"
-        )
-        row = await cur.fetchone()
-    if not row:
-        return False
-    run_at = str(row[0])
-    repeat_hours = int(row[1]) if row[1] is not None else None
-
-    prev = previous_occurrence(run_at, repeat_hours, now())
-
-    if personal:
-        return await _catch_up_personal(db_path, kind, run_table, runner, prev)
-    return await _catch_up_shared(db_path, kind, run_table, runner, prev)
 
 
 async def run_scheduler(

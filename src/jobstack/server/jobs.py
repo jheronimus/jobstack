@@ -12,7 +12,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from jobstack.server.runners import (
     run_collection_in_background,
@@ -119,25 +118,3 @@ def valid_kinds() -> frozenset[str]:
 def get_job_spec(kind: str) -> JobSpec:
     """Return the JobSpec for *kind*; raise KeyError if unknown."""
     return _JOBS_BY_KIND[kind]
-
-
-def schedule_changed_event(kind: str) -> asyncio.Event:
-    """Return the schedule-change event for *kind*."""
-    return get_job_spec(kind).schedule_changed
-
-
-def as_row_context(spec: JobSpec, settings: dict[str, Any]) -> dict[str, Any]:
-    """Return dashboard row inputs resolved from settings and spec defaults."""
-    return {
-        "kind": spec.kind,
-        "label": spec.label,
-        "description": spec.description,
-        "run_at": settings.get(f"{spec.kind}_run_at", spec.default_run_at),
-        "repeat_hours": settings.get(
-            f"{spec.kind}_repeat_hours", spec.default_repeat_hours
-        ),
-        "success_key": spec.success_key,
-        "success_fmt": spec.success_fmt,
-        "run_table": spec.run_table,
-        "personal": spec.personal,
-    }
