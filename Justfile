@@ -41,13 +41,14 @@ validate: crap-check
     uv run sqlfluff lint src/jobstack/sql
     @echo "All quality checks passed successfully!"
 
-# Setup local development environment and install Git pre-push hook
+# Setup local development environment and point Git at the tracked pre-push
+# hook (core.hooksPath keeps the hook read straight from the working tree,
+# so no copy is needed and edits to scripts/hooks/pre-push take effect
+# immediately). Run once per clone.
 dev-setup:
     uv sync
-    @mkdir -p .git/hooks
-    @cp scripts/pre_push_hook.sh .git/hooks/pre-push
-    @chmod +x .git/hooks/pre-push
-    @echo "Git pre-push hook installed successfully!"
+    @git config core.hooksPath scripts/hooks
+    @echo "Git pre-push hook configured successfully!"
 
 # One-time host provisioning: install podman, a persistent jobstack service
 # (OpenRC on Alpine, systemd on Debian/Ubuntu) and Caddy so the WebUI is

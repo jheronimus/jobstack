@@ -43,7 +43,8 @@ Before proposing commits or reporting tasks as done, run the quality gate:
 just validate
 ```
 
-The gate is automatically enforced locally on `git push` via a pre-push hook.
+The gate is automatically enforced locally on `git push` via a pre-push hook
+(`scripts/hooks/pre-push`, wired in with `core.hooksPath` by `just dev-setup`).
 
 ### Layout rules
 
