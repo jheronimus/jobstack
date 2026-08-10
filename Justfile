@@ -45,7 +45,7 @@ validate: crap-check
 # hook (core.hooksPath keeps the hook read straight from the working tree,
 # so no copy is needed and edits to scripts/hooks/pre-push take effect
 # immediately). Run once per clone.
-dev-setup:
+init:
     uv sync
     @git config core.hooksPath scripts/hooks
     @echo "Git pre-push hook configured successfully!"
@@ -116,7 +116,7 @@ update TAG='latest':
     exit 1
 
 # Show service status on the deploy host
-deploy-status:
+status:
     #!/bin/bash
     os="$(ssh {{ remote }} "sed -n 's/^ID=//p' /etc/os-release | tr -d '\"'")"
     esc="sudo"; svc="systemctl"
@@ -124,7 +124,7 @@ deploy-status:
     ssh {{ remote }} "$esc -n $svc jobstack status"
 
 # Tail container logs on the deploy host
-deploy-logs:
+logs:
     #!/bin/bash
     os="$(ssh {{ remote }} "sed -n 's/^ID=//p' /etc/os-release | tr -d '\"'")"
     esc="sudo"

@@ -44,7 +44,7 @@ just validate
 ```
 
 The gate is automatically enforced locally on `git push` via a pre-push hook
-(`scripts/hooks/pre-push`, wired in with `core.hooksPath` by `just dev-setup`).
+(`scripts/hooks/pre-push`, wired in with `core.hooksPath` by `just init`).
 
 ### Layout rules
 
