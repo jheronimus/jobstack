@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from jobstack.agent.batch import ContextBudget, run_json_batches
+from jobstack.agent.retry import with_retry
 
 RecordT = TypeVar("RecordT")
 ResultT = TypeVar("ResultT")
@@ -174,10 +175,9 @@ async def execute_prompt(
         payload["max_tokens"] = max_tokens
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+
     try:
-        resp_text = await asyncio.to_thread(
-            _post_request, url, payload, api_key, timeout
-        )
+        resp_text = await _post_with_retry(url, payload, api_key, timeout)
     except Exception as exc:
         logger.error("AI gateway completions request failed: %s", exc)
         raise RuntimeError(f"AI completions request failed: {exc}") from exc
@@ -207,3 +207,24 @@ def _post_request(
     )
     with urllib.request.urlopen(req, timeout=timeout) as response:
         return response.read().decode("utf-8")
+
+
+async def _post_with_retry(
+    url: str, payload: dict[str, Any], api_key: str, timeout: float
+) -> str:
+    """POST ``url``, retrying transient HTTP and transport errors."""
+    return await with_retry(
+        lambda: asyncio.to_thread(_post_request, url, payload, api_key, timeout),
+        attempts=3,
+        base_delay=1.0,
+        max_delay=10.0,
+        is_retryable=is_transient_http_error,
+        label="AI gateway completions request",
+    )
+
+
+def is_transient_http_error(exc: Exception) -> bool:
+    """Return True for retryable transport and rate-limit HTTP errors."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 429, 500, 502, 503, 504}
+    return isinstance(exc, (urllib.error.URLError, TimeoutError, OSError))

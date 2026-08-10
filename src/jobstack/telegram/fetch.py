@@ -17,6 +17,7 @@ from telethon import TelegramClient
 from telethon.errors import FloodWaitError
 from telethon.tl.functions.messages import GetDialogFiltersRequest
 
+from jobstack.agent.retry import with_retry
 from jobstack.telegram.auth import connect_client
 
 logger = logging.getLogger(__name__)
@@ -214,30 +215,31 @@ async def _fetch_channel_messages(
         Formatted text posts and observed high-water mark, or None on failure.
     """
     channel_id = getattr(dialog.entity, "id", None)
-    for attempt in range(2):
-        try:
-            return await _get_messages(
+    try:
+        return await with_retry(
+            lambda: _get_messages(
                 client,
                 dialog,
                 checkpoint,
                 bootstrap_since,
                 folder_name,
-            )
-        except FloodWaitError as exc:
-            if attempt == 0:
-                logger.warning("Flood wait hit: sleeping %d seconds", exc.seconds)
-                await asyncio.sleep(exc.seconds)
-                continue
-            error: Exception = exc
-        except Exception as exc:  # noqa: BLE001
-            error = exc
+            ),
+            attempts=3,
+            base_delay=1.0,
+            max_delay=60.0,
+            is_retryable=lambda exc: isinstance(exc, FloodWaitError),
+            delay_for=lambda exc: (
+                exc.seconds if isinstance(exc, FloodWaitError) else None
+            ),
+            label=f"Telegram channel fetch {channel_id}",
+        )
+    except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Telegram channel fetch failed channel_id=%s error=%s",
             channel_id,
-            type(error).__name__,
+            type(exc).__name__,
         )
         return None
-    return None
 
 
 async def _get_messages(

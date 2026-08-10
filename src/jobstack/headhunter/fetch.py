@@ -10,6 +10,7 @@ import asyncio
 import json
 import re
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -17,6 +18,7 @@ from urllib.parse import urlencode
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 
+from jobstack.agent.retry import with_retry_sync
 from jobstack.headhunter.auth import make_hh_session
 
 
@@ -62,7 +64,13 @@ def _fetch_vacancies_sync(
         vacancy_ids = _collect_vacancy_ids(driver, search_queries, limit_per_query)
         for vid in vacancy_ids:
             try:
-                driver.get(f"https://hh.ru/vacancy/{vid}")
+                with_retry_sync(
+                    partial(_navigate, driver, f"https://hh.ru/vacancy/{vid}"),
+                    attempts=3,
+                    base_delay=1.0,
+                    max_delay=10.0,
+                    label=f"HH vacancy page {vid}",
+                )
                 time.sleep(1.0)
                 payload = find_first_ld_json(driver.page_source)
                 if payload and payload.get("@type") == "JobPosting":
@@ -72,6 +80,11 @@ def _fetch_vacancies_sync(
             except Exception:  # noqa: BLE001
                 pass
     return vacancies
+
+
+def _navigate(driver: webdriver.Firefox, url: str) -> None:
+    """Navigate the driver to ``url``."""
+    driver.get(url)
 
 
 def _vacancy_urls_from_page(driver: webdriver.Firefox) -> list[str]:
@@ -111,7 +124,13 @@ def _collect_vacancy_ids(
             }
             url = f"https://hh.ru/search/vacancy?{urlencode(params)}"
             try:
-                driver.get(url)
+                with_retry_sync(
+                    partial(_navigate, driver, url),
+                    attempts=3,
+                    base_delay=1.0,
+                    max_delay=10.0,
+                    label=f"HH search page {url}",
+                )
                 time.sleep(1.5)
                 query_count = _extract_ids_from_links(
                     driver, vids, seen, query_count, limit_per_query
