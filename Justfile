@@ -65,6 +65,9 @@ deploy:
       --exclude='.git' --exclude='.venv' --exclude='*.db' \
       --exclude='__pycache__' --exclude='*.pyc' \
       --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
+      --exclude='.agents' --exclude='.DS_Store' \
+      --exclude='.coverage' --exclude='coverage.json' \
+      --exclude='*.egg-info' --exclude='.env' \
       . | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
         && doas -n chown -R agent:agent {{ remote_src }}"
     ssh {{ remote }} "doas -n podman build -t jobstack:latest {{ remote_src }}"
