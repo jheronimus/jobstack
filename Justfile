@@ -20,6 +20,9 @@ container := env("DEPLOY_CONTAINER", "jobstack")
 # Container image registry/repository built and pushed by CI to GHCR
 image := env("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack")
 
+# GitHub username used to log into GHCR on the deploy host
+ghcr_user := env("DEPLOY_GHCR_USER", "jheronimus")
+
 # WebUI URL to verify after restart
 deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
 
@@ -67,15 +70,21 @@ setup:
     @chmod +x .git/hooks/pre-push
     @echo "Git pre-push hook installed successfully!"
 
-# Sync deploy files, pull the CI-built image from GHCR, restart, verify
+# Deploy to a host that may never have run jobstack before: sync
+# deploy/, ensure a .env, log into GHCR, pull the CI-built image,
+# install OpenRC scripts, restart, prune, verify.
 deploy TAG='latest':
     #!/bin/bash
     set -euo pipefail
+    : "${DEPLOY_GHCR_PAT:?DEPLOY_GHCR_PAT is not set in deploy.cfg}"
     image_ref="{{ image }}:{{ TAG }}"
+    ssh {{ remote }} "mkdir -p {{ remote_src }}"
     COPYFILE_DISABLE=1 tar --no-xattrs -czf - \
       --exclude='.DS_Store' \
       deploy/ | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
         && doas -n chown -R agent:agent {{ remote_src }}"
+    ssh {{ remote }} "doas -n sh -c 'if [ ! -f {{ remote_src }}/.env ]; then cp {{ remote_src }}/deploy/env.example {{ remote_src }}/.env && chown agent:agent {{ remote_src }}/.env && chmod 600 {{ remote_src }}/.env; fi'"
+    printf '%s' "$DEPLOY_GHCR_PAT" | ssh {{ remote }} "doas -n podman login ghcr.io -u {{ ghcr_user }} --password-stdin"
     ssh {{ remote }} "doas -n podman pull \"$image_ref\""
     ssh {{ remote }} "doas -n sh -c 'cp {{ remote_src }}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{ remote_src }}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack && echo \"JOBSTACK_IMAGE=$image_ref\" >> /etc/conf.d/jobstack'"
     ssh {{ remote }} "doas -n rc-service jobstack restart"

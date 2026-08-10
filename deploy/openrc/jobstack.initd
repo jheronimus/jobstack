@@ -15,6 +15,10 @@ depend() {
 }
 
 start() {
+    ebegin "Preparing jobstack data directories"
+    mkdir -p "${JOBSTACK_CONFIG_DIR}" "${JOBSTACK_DATA_DIR}"
+    chown -R 1001:1001 "${JOBSTACK_CONFIG_DIR}" "${JOBSTACK_DATA_DIR}"
+    eend $?
     ebegin "Starting jobstack container"
     if podman ps -a --filter name=jobstack --format '{{.Names}}' \
             | grep -qx jobstack; then
