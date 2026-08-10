@@ -1049,3 +1049,48 @@ async def test_connect_shared_client_returns_client_when_authorized() -> None:
     assert result is client
     client.connect.assert_awaited_once()
     client.is_user_authorized.assert_awaited_once()
+
+
+# ---------------------------------------------------------------------------
+# Bot polling owns signals (uvicorn must keep SIGTERM/SIGINT)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_start_bot_task_disables_aiogram_signal_handling(
+    tmp_path: object,
+) -> None:
+    """Polling must not shadow uvicorn's SIGTERM/SIGINT handlers."""
+    from pathlib import Path
+
+    from jobstack.server.bot import start_bot_task
+
+    fake_bot = MagicMock()
+    fake_dp = MagicMock()
+    fake_dp.message.middleware = MagicMock()
+    fake_dp.include_router = MagicMock()
+    fake_dp.start_polling = AsyncMock()
+
+    async def fake_start(*args: object, **kwargs: object) -> None:
+        await asyncio.sleep(3600)
+
+    fake_dp.start_polling.side_effect = fake_start
+
+    app = MagicMock()
+    app.state = MagicMock()
+
+    with (
+        patch("jobstack.server.bot.TELEGRAM_BOT_TOKEN", "token"),
+        patch("aiogram.Bot", return_value=fake_bot),
+        patch("aiogram.Dispatcher", return_value=fake_dp),
+    ):
+        task = await start_bot_task(app, Path("/tmp/jobstack.db"))
+
+    assert task is not None
+    await asyncio.sleep(0.01)
+    fake_dp.start_polling.assert_awaited_once()
+    call_kwargs = fake_dp.start_polling.await_args[1]
+    assert call_kwargs.get("handle_signals") is False
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
