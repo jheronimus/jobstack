@@ -45,7 +45,7 @@ matching Telegram folders. The source folder supplies an ad's canonical domain.
 **Input:** in-memory classification results for this user
 **Output:** Telegram message delivered to user
 
-1. **Build** — Assemble entries according to `DIGEST.md` (e.g., group by fit level).
+1. **Build** — Assemble entries according to `../DIGEST.md` (e.g., group by fit level).
 2. **Deterministic lint** — Correct escaping, message boundaries, and length.
    Arbitrary vacancy URLs are not fetched for reachability checks.
 3. **Repair** — Use the original vacancy to repair truncated, incoherent, or

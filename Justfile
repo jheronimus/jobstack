@@ -47,3 +47,35 @@ setup:
     @cp scripts/pre_push_hook.sh .git/hooks/pre-push
     @chmod +x .git/hooks/pre-push
     @echo "Git pre-push hook installed successfully!"
+
+# Deploy host (SSH alias from ~/.ssh/config)
+remote := "server"
+
+# Remote directory holding the code checkout
+remote_src := "/home/user/.local/src/jobstack"
+
+# WebUI URL to verify after restart
+deploy_url := "http://server.local/jobstack/"
+
+# Sync the checkout, rebuild the image, install OpenRC scripts, restart, verify
+deploy:
+    #!/bin/bash
+    set -euo pipefail
+    COPYFILE_DISABLE=1 tar --no-xattrs -czf - \
+      --exclude='.git' --exclude='.venv' --exclude='*.db' \
+      --exclude='__pycache__' --exclude='*.pyc' \
+      --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
+      . | ssh {{remote}} "doas -n tar xzf - -C {{remote_src}} \
+        && doas -n chown -R agent:agent {{remote_src}}"
+    ssh {{remote}} "doas -n podman build -t jobstack:latest {{remote_src}}"
+    ssh {{remote}} "doas -n sh -c 'cp {{remote_src}}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{remote_src}}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack'"
+    ssh {{remote}} "doas -n rc-service jobstack restart"
+    curl -sf -o /dev/null -w 'WebUI is up: %{http_code}\n' {{deploy_url}}
+
+# Show service status on the deploy host
+deploy-status:
+    ssh {{remote}} "doas -n rc-service jobstack status"
+
+# Tail container logs on the deploy host
+deploy-logs:
+    ssh {{remote}} "doas -n podman logs --tail=50 jobstack"

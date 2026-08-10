@@ -31,15 +31,14 @@ components.
 ```
 src/jobstack/
   telegram/     Telethon client and channel subscription sync
-  bot/          User preferences and digest delivery
-  hh/           Playwright browser automation with per-user sessions
+  headhunter/   Playwright browser automation with per-user sessions
   agent/        Batched LLM classification and repair calls
   digest/       Digest builder and validator
+  bot/          User preferences and digest delivery
   server/       Operator WebUI routes and templates
   storage/      SQLite queries and migrations
-  scheduler/    Pipeline orchestration
+  sql/          Schema migrations as plain .sql files
   settings.py   Bootstrap environment configuration
-  main.py       Process entry point
 ```
 
 ## User-facing surfaces

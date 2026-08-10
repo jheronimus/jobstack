@@ -44,20 +44,19 @@ just verify
 ```
 
 The gate is automatically enforced locally on `git push` via a pre-push hook.
-Detailed quality-gate composition is documented in `docs/QUALITY.md`.
 
 ### Layout rules
 
 - `src/jobstack/` contains one subdirectory per domain. Current set:
   `telegram/`, `headhunter/`, `agent/`, `digest/`, `bot/`, `server/`, `storage/`,
   `sql/`.
-  The full layout is in `docs/ARCHITECTURE.md` § Source layout.
+  The full layout is in `docs/adr/ARCHITECTURE.md` § Source layout.
 - `__init__.py` files stay empty — no re-exports, no side effects.
 - Import directly from namespaced submodules:
   `from jobstack.telegram.collect import fetch`.
 
 ### See also
 
-- `docs/RULES.md` — project-level principles
-- `docs/STYLE.md` — Python coding standards
+- `docs/adr/RULES.md` — project-level principles
 - `docs/DIGEST.md` — Telegram digest presentation contract
+- `just deploy` — push the checkout to the HTPC, rebuild the container, restart
