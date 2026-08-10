@@ -135,7 +135,7 @@ def build_ad_row(
         now = datetime.now(timezone.utc).isoformat()
 
     text = post.get("text") or post.get("body") or post.get("description") or ""
-    fingerprint = str(post.get("fingerprint") or _compute_fingerprint(text))
+    fingerprint = str(post.get("fingerprint") or compute_fingerprint(text))
     source_fingerprint = str(post.get("source_fingerprint") or fingerprint)
 
     salary = _prepare_salary(post.get("salary"), text, fallback_extract)
@@ -207,7 +207,7 @@ def _prepare_work_mode(
     return mode or "unclear"
 
 
-def _compute_fingerprint(text: str) -> str:
+def compute_fingerprint(text: str) -> str:
     """Compute stable SHA-256 fingerprint for text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

@@ -23,13 +23,14 @@ from jobstack.headhunter.enrich import (
     enrich_hh_responsibilities,
 )
 from jobstack.headhunter.fetch import fetch_vacancies, find_first_ld_json
+from jobstack.headhunter.normalize import strip_html
 from jobstack.headhunter.refresh import (
     build_visit_schedule,
     harvest_live_urls,
     parse_activity_percent,
     run_activity,
 )
-from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs, strip_html
+from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
 from jobstack.storage.db import run_migrations
 
 

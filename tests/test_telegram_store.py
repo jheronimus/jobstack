@@ -9,13 +9,13 @@ from typing import Any
 from jobstack.storage.ads import (
     _extract_contacts,
     build_ad_row,
+    compute_fingerprint,
     detect_work_mode,
     parse_salary,
     prune_retained_data,
 )
 from jobstack.storage.db import get_connection, run_migrations
 from jobstack.telegram.store import (
-    _compute_fingerprint,
     load_channel_checkpoints,
     save_channel_checkpoints,
     save_normalized_ads,
@@ -26,11 +26,11 @@ from jobstack.telegram.store import (
 def test_compute_fingerprint() -> None:
     """Test generating a stable SHA-256 fingerprint from text."""
     text = "Vacancy: Product Manager"
-    fp1 = _compute_fingerprint(text)
-    fp2 = _compute_fingerprint(text)
+    fp1 = compute_fingerprint(text)
+    fp2 = compute_fingerprint(text)
     assert len(fp1) == 64
     assert fp1 == fp2
-    assert fp1 != _compute_fingerprint("different text")
+    assert fp1 != compute_fingerprint("different text")
 
 
 def test_detect_work_mode() -> None:

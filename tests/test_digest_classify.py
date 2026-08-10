@@ -12,8 +12,9 @@ from jobstack.digest.classify import (
     filter_and_classify_ads,
     is_deterministically_rejected,
 )
+from jobstack.storage.ads import compute_fingerprint
 from jobstack.storage.db import get_connection, run_migrations
-from jobstack.telegram.store import _compute_fingerprint, save_normalized_ads
+from jobstack.telegram.store import save_normalized_ads
 
 
 def test_deterministic_rejection() -> None:
@@ -88,7 +89,7 @@ def test_filter_and_classify_ads(tmp_path: Any) -> None:
     ]
 
     save_normalized_ads(conn, posts)
-    fp_strong = _compute_fingerprint(posts[1]["text"])
+    fp_strong = compute_fingerprint(posts[1]["text"])
 
     mock_raw_completions = json.dumps(
         {

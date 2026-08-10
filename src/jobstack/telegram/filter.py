@@ -20,6 +20,7 @@ from jobstack.agent.prompt import (
     run_prompt_batch,
     strip_json_code_fence,
 )
+from jobstack.storage.ads import compute_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -199,9 +200,7 @@ def _exact_body_dedup(
     for post in posts:
         text = post.get("text") or ""
         norm_hash = compute_normalised_hash(text)
-        new_sf = (
-            post.get("fingerprint") or hashlib.sha256(text.encode("utf-8")).hexdigest()
-        )
+        new_sf = post.get("fingerprint") or compute_fingerprint(text)
 
         if norm_hash in normalised_map:
             old_sf, has_ads = normalised_map[norm_hash]
@@ -246,7 +245,7 @@ def _clone_ad(
     ad_dict = dict(old_ad)
     title = ad_dict["title"]
     identity = f"{new_sf}\0{title.casefold()}\0{idx}"
-    new_fp = new_sf if idx == 0 else hashlib.sha256(identity.encode()).hexdigest()
+    new_fp = new_sf if idx == 0 else compute_fingerprint(identity)
     ad_dict["fingerprint"] = new_fp
     ad_dict["source_fingerprint"] = new_sf
     ad_dict["url"] = post.get("url") or ad_dict["url"]
@@ -261,9 +260,7 @@ def _clone_ad(
 
 def _prepare_post(post: dict[str, Any]) -> dict[str, Any]:
     text = str(post.get("text") or "")
-    source_fingerprint = str(
-        post.get("fingerprint") or hashlib.sha256(text.encode()).hexdigest()
-    )
+    source_fingerprint = str(post.get("fingerprint") or compute_fingerprint(text))
     return {
         "source_fingerprint": source_fingerprint,
         "raw": post,
@@ -337,9 +334,7 @@ def _ground_item(
 ) -> dict[str, Any]:
     title = str(item["title"]).strip()
     identity = f"{source_fp}\0{title.casefold()}\0{index}"
-    fingerprint = (
-        source_fp if index == 0 else hashlib.sha256(identity.encode()).hexdigest()
-    )
+    fingerprint = source_fp if index == 0 else compute_fingerprint(identity)
     return {
         "fingerprint": fingerprint,
         "source_fingerprint": source_fp,

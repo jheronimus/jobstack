@@ -9,7 +9,6 @@ persisted as ads.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import sqlite3
@@ -21,7 +20,7 @@ from jobstack.agent.prompt import (
     run_prompt_batch,
     strip_json_code_fence,
 )
-from jobstack.headhunter.store import strip_html
+from jobstack.headhunter.normalize import strip_html, vacancy_fingerprint
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +102,7 @@ async def enrich_hh_responsibilities(
 def _prepare_vacancy(vacancy: dict[str, Any]) -> dict[str, Any]:
     vid = str(vacancy.get("_vacancy_id") or "")
     text = strip_html(vacancy.get("description") or "")
-    fingerprint = hashlib.sha256(f"{vid}|{text[:256]}".encode()).hexdigest()
+    fingerprint = vacancy_fingerprint(vid, text)
     return {
         "fingerprint": fingerprint,
         "source_fingerprint": vid,

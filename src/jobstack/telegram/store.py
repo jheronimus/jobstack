@@ -6,12 +6,11 @@ pool.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from typing import Any
 
-from jobstack.storage.ads import build_ad_row, upsert_ads
+from jobstack.storage.ads import build_ad_row, compute_fingerprint, upsert_ads
 
 
 def load_channel_checkpoints(conn: sqlite3.Connection) -> dict[int, int]:
@@ -71,7 +70,7 @@ def save_raw_posts(
             p["folder"],
             json.dumps(p),
             p["published_at"],
-            _compute_fingerprint(p["text"]),
+            compute_fingerprint(p["text"]),
         )
         for p in posts
     ]
@@ -108,8 +107,3 @@ def load_raw_post(
         return None
     payload = json.loads(row[0])
     return payload if isinstance(payload, dict) else None
-
-
-def _compute_fingerprint(text: str) -> str:
-    """Compute stable SHA-256 fingerprint for text."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
