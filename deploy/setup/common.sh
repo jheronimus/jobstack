@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared helpers for the setup scripts (sourced by alpine.sh / debian.sh).
 
 # Install the jobstack site into /etc/caddy/Caddyfile without clobbering an

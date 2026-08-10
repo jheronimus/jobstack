@@ -89,7 +89,7 @@ setup:
     ssh {{ remote }} "mkdir -p ~/jobstack-setup"
     COPYFILE_DISABLE=1 tar --no-xattrs -czf - --exclude='.DS_Store' deploy/ \
       | ssh {{ remote }} "tar xzf - -C ~/jobstack-setup"
-    ssh -t {{ remote }} "$esc sh ~/jobstack-setup/setup/$script '$host' '{{ remote_src }}' ~/jobstack-setup"
+    ssh -t {{ remote }} "$esc sh ~/jobstack-setup/deploy/setup/$script '$host' '{{ remote_src }}' ~/jobstack-setup"
     echo "Provisioning done; deploying current image..."
     just update
 
