@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,16 +42,33 @@ jobs:
       - name: Run verification checks
         run: just verify
 
-  container-smoke:
+  image:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [quality-gate]
+    env:
+      IMAGE: ghcr.io/jheronimus/jobstack
+      SHORT_SHA: ${{ github.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
+      - name: Login to GHCR
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
       - name: Build container image
-        run: docker build -t jobstack .
+        run: |
+          docker build \
+            -t "$IMAGE:latest" \
+            -t "$IMAGE:sha-${SHORT_SHA:0:7}" \
+            .
+
+      - name: Push to GHCR
+        run: |
+          docker push "$IMAGE:sha-${SHORT_SHA:0:7}"
+          docker push "$IMAGE:latest"
 
       - name: Smoke test (boot + API)
         run: |
@@ -60,7 +78,7 @@ jobs:
             -e JOBSTACK_ROOT_PATH="" \
             -e TELEGRAM_API_ID="0" \
             -e TELEGRAM_API_HASH="" \
-            jobstack
+            "$IMAGE:sha-${SHORT_SHA:0:7}"
           for _ in $(seq 1 20); do
             if curl -sf -o /dev/null http://localhost:8000/api/status; then
               echo "API reachable"

@@ -59,4 +59,4 @@ The gate is automatically enforced locally on `git push` via a pre-push hook.
 
 - `docs/adr/RULES.md` — project-level principles
 - `docs/DIGEST.md` — Telegram digest presentation contract
-- `just deploy` — push the checkout to the HTPC, rebuild the container, restart
+- `just deploy` — pull the CI-built GHCR image to the HTPC, restart, verify

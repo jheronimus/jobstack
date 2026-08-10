@@ -17,6 +17,9 @@ remote_src := env("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
 # Container name of the running jobstack container
 container := env("DEPLOY_CONTAINER", "jobstack")
 
+# Container image registry/repository built and pushed by CI to GHCR
+image := env("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack")
+
 # WebUI URL to verify after restart
 deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
 
@@ -64,22 +67,19 @@ setup:
     @chmod +x .git/hooks/pre-push
     @echo "Git pre-push hook installed successfully!"
 
-# Sync the checkout, rebuild the image, install OpenRC scripts, restart, verify
-deploy:
+# Sync deploy files, pull the CI-built image from GHCR, restart, verify
+deploy TAG='latest':
     #!/bin/bash
     set -euo pipefail
+    image_ref="{{ image }}:{{ TAG }}"
     COPYFILE_DISABLE=1 tar --no-xattrs -czf - \
-      --exclude='.git' --exclude='.venv' --exclude='*.db' \
-      --exclude='__pycache__' --exclude='*.pyc' \
-      --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' \
-      --exclude='.agents' --exclude='.DS_Store' \
-      --exclude='.coverage' --exclude='coverage.json' \
-      --exclude='*.egg-info' --exclude='.env' --exclude='deploy.cfg' \
-      . | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
+      --exclude='.DS_Store' \
+      deploy/ | ssh {{ remote }} "doas -n tar xzf - -C {{ remote_src }} \
         && doas -n chown -R agent:agent {{ remote_src }}"
-    ssh {{ remote }} "doas -n podman build -t jobstack:latest {{ remote_src }}"
-    ssh {{ remote }} "doas -n sh -c 'cp {{ remote_src }}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{ remote_src }}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack'"
+    ssh {{ remote }} "doas -n podman pull \"$image_ref\""
+    ssh {{ remote }} "doas -n sh -c 'cp {{ remote_src }}/deploy/openrc/jobstack.initd /etc/init.d/jobstack && chmod 0755 /etc/init.d/jobstack && cp {{ remote_src }}/deploy/openrc/jobstack.confd /etc/conf.d/jobstack && chmod 0644 /etc/conf.d/jobstack && echo \"JOBSTACK_IMAGE=$image_ref\" >> /etc/conf.d/jobstack'"
     ssh {{ remote }} "doas -n rc-service jobstack restart"
+    ssh {{ remote }} "doas -n podman image prune -f" || true
     for _ in $(seq 1 30); do
       if curl -sf -o /dev/null {{ deploy_url }}; then
         echo "WebUI is up"

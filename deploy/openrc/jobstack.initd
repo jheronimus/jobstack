@@ -7,7 +7,7 @@ description="Jobstack job-search daemon (podman container)"
 : ${JOBSTACK_CODE_DIR:="${JOBSTACK_HOME}/.local/src/jobstack"}
 : ${JOBSTACK_CONFIG_DIR:="${JOBSTACK_HOME}/.config/jobstack"}
 : ${JOBSTACK_DATA_DIR:="${JOBSTACK_HOME}/.local/share/jobstack"}
-: ${JOBSTACK_IMAGE:="localhost/jobstack:latest"}
+: ${JOBSTACK_IMAGE:="ghcr.io/jheronimus/jobstack:latest"}
 
 depend() {
     need net
