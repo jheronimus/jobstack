@@ -346,6 +346,21 @@ async def run_hh_raise_in_background(
             total_raised += result.raised
             if result.actionable == 0:
                 break
+            # Guard against a wedged session: if a pass found actionable
+            # buttons but could not raise any of them, re-raising the same
+            # button in an infinite loop is pointless (and pins the run in
+            # "running" forever). Treat zero-progress as terminal.
+            if result.raised == 0:
+                logger.warning(
+                    "HH raise run_id=%s found %s actionable but raised 0; "
+                    "aborting (likely stale HH session or unclickable button)",
+                    run_id,
+                    result.actionable,
+                )
+                raise RuntimeError(
+                    "Raise made no progress: session likely stale or buttons "
+                    "not actionable."
+                )
         logger.info(
             "HH raise summary run_id=%s discovered=%s actionable=%s raised=%s",
             run_id,

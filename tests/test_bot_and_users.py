@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -503,8 +504,23 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     assert passed_queries == ["pm", "po"]
 
     # 4. HH raise run
-    with patch("jobstack.headhunter.raise.raise_resumes", return_value=1):
+    raise_mod = importlib.import_module("jobstack.headhunter.raise")
+    RaiseResult = raise_mod.RaiseResult
+
+    with patch(
+        "jobstack.headhunter.raise.raise_resumes",
+        return_value=RaiseResult(discovered=1, actionable=0, raised=1),
+    ) as raise_resumes:
         await run_hh_raise_in_background(1, DB_PATH)
+    assert raise_resumes.await_count == 1
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (
+            await db.execute(
+                "SELECT status, resumes_raised FROM hh_raise_runs WHERE id = 1;"
+            )
+        ).fetchone()
+    assert row == ("success", 1)
 
     # 5. HH refresh run propagates stored queries
     with patch(
@@ -512,6 +528,55 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
     ) as refresh_activity:
         await run_hh_refresh_in_background(1, DB_PATH)
     assert refresh_activity.call_args.kwargs["search_queries"] == ["pm", "po"]
+
+
+@pytest.mark.anyio
+async def test_hh_raise_bails_out_on_zero_progress() -> None:
+    """A raise pass that finds actionable buttons but raises none must abort."""
+    import importlib
+
+    from jobstack.server.runners import run_hh_raise_in_background
+    from jobstack.settings import DB_PATH
+
+    raise_mod = importlib.import_module("jobstack.headhunter.raise")
+    RaiseResult = raise_mod.RaiseResult
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO users (telegram_id, status, is_me) "
+            "VALUES (999, 'approved', 1);"
+        )
+        await db.execute(
+            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
+            'VALUES (999, \'[{"name": "c", "value": "v"}]\', '
+            "'2026-07-02T12:00:00Z');"
+        )
+        await db.execute(
+            "INSERT INTO hh_raise_runs (id, user_id, started_at, status) "
+            "VALUES (2, 999, '2026', 'running');"
+        )
+        await db.commit()
+
+    # One pass returns actionable=1 but raised=0 (stale session / unclickable
+    # button). The runner must NOT loop forever; it aborts and fails the run.
+    with patch(
+        "jobstack.headhunter.raise.raise_resumes",
+        return_value=RaiseResult(discovered=1, actionable=1, raised=0),
+    ) as raise_resumes:
+        await run_hh_raise_in_background(2, DB_PATH)
+
+    assert raise_resumes.await_count == 1
+    async with aiosqlite.connect(DB_PATH) as db:
+        row = await (
+            await db.execute(
+                "SELECT status, error_message, resumes_raised "
+                "FROM hh_raise_runs WHERE id = 2;"
+            )
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "failed"
+    assert "no progress" in row[1].lower()
+    assert row[2] == 0
 
 
 @pytest.mark.anyio
