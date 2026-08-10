@@ -7,7 +7,7 @@ and delivers it to the designated me user via Telegram bot.
 Usage:
   JOBSTACK_DATA_DIR=/home/user/.local/share/jobstack \
   TELEGRAM_BOT_TOKEN=... \
-  TELEGRAM_ME_ID=REDACTED \
+  TELEGRAM_ME_ID=<your telegram id> \
   uv run python scripts/run_e2e_digest.py
 """
 
