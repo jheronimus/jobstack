@@ -475,6 +475,48 @@ async def api_personal_status() -> dict[str, Any]:
     return {"hh": {"ok": hh_ok, "message": hh_msg}}
 
 
+@app.get("/api/jobs-status")
+async def api_jobs_status() -> dict[str, Any]:
+    """Return the same per-job status rows the dashboard renders.
+
+    Mirrors index_page so `just status` can surface the scheduler state
+    without opening the WebUI: latest run status, message, and next run
+    for every configured job kind (shared and the designated me user).
+    """
+    settings = await get_settings(DB_PATH)
+    me_user = await get_optional_me_user(DB_PATH)
+
+    shared_jobs: list[dict[str, Any]] = []
+    me_jobs: list[dict[str, Any]] = []
+    for job in JOBS:
+        run_at = settings.get(f"{job.kind}_run_at", job.default_run_at)
+        repeat = settings.get(f"{job.kind}_repeat_hours", job.default_repeat_hours)
+        if job.personal:
+            if me_user is None:
+                continue
+            run = await get_latest_run_for_user(
+                DB_PATH, job.run_table, me_user.telegram_id
+            )
+            target = me_jobs
+        else:
+            run = await get_latest_run(DB_PATH, job.run_table)
+            target = shared_jobs
+        target.append(
+            job_row(
+                job.kind,
+                job.label,
+                job.description,
+                run_at,
+                repeat,
+                run,
+                job.success_key,
+                job.success_fmt,
+            )
+        )
+
+    return {"shared": shared_jobs, "me": me_jobs}
+
+
 # ---------------------------------------------------------------------------
 # Run trigger / status
 # ---------------------------------------------------------------------------

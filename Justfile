@@ -149,14 +149,23 @@ auth:
         --entrypoint python {{ image }} deploy/podman/auth.py"
     ssh {{ remote }} "$esc -n $svc jobstack start"
 
-# Show service status on the deploy host
+# Show service status on the deploy host plus the same integration and
+# per-job statuses the dashboard renders, so a quick check surfaces
+# failures instead of only reporting "the service is up".
 status:
     #!/bin/bash
     os="$(ssh {{ remote }} "sed -n 's/^ID=//p' /etc/os-release | tr -d '\"'")"
     esc="sudo"; svc="systemctl"
     if [ "$os" = "alpine" ]; then esc="doas"; svc="rc-service"; fi
+    echo "== Service =="
     ssh {{ remote }} "$esc -n $svc jobstack status"
-
+    echo
+    base="http://127.0.0.1:8000/jobstack/api"
+    ssh {{ remote }} "$esc -n curl -sf -m 10 $base/status" 2>/dev/null > /tmp/js_status.json || echo '{"ai":{"ok":false,"message":"unreachable"},"telegram":{"ok":false,"message":"unreachable"}}' > /tmp/js_status.json
+    ssh {{ remote }} "$esc -n curl -sf -m 10 $base/personal-status" 2>/dev/null > /tmp/js_personal.json || echo '{"hh":{"ok":false,"message":"unreachable"}}' > /tmp/js_personal.json
+    ssh {{ remote }} "$esc -n curl -sf -m 10 $base/jobs-status" 2>/dev/null > /tmp/js_jobs.json || echo '{"shared":[],"me":[]}' > /tmp/js_jobs.json
+    uv run python scripts/status_report.py
+    rm -f /tmp/js_status.json /tmp/js_personal.json /tmp/js_jobs.json
 # Tail container logs on the deploy host
 logs:
     #!/bin/bash

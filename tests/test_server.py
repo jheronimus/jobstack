@@ -213,6 +213,30 @@ def test_api_status(mock_hh: AsyncMock, mock_tg: AsyncMock, mock_ai: AsyncMock) 
     assert "hh" not in data
 
 
+def test_api_jobs_status() -> None:
+    """Test that per-job status rows mirror the dashboard (kind, status, next run)."""
+    from jobstack.server.app import app
+
+    client = TestClient(app)
+    response = client.get("/api/jobs-status")
+    assert response.status_code == 200
+
+    data = response.json()
+    assert set(data) == {"shared", "me"}
+    kinds = [row["kind"] for row in data["shared"] + data["me"]]
+    assert "collection" in kinds
+    assert set(kinds) <= {
+        "collection",
+        "hh_collection",
+        "pipeline",
+        "hh_raise",
+        "hh_refresh",
+    }
+    for row in data["shared"] + data["me"]:
+        assert {"kind", "label", "status", "message", "next_run", "run_id"} <= set(row)
+        assert row["status"] in {"success", "failed", "running", "—"}
+
+
 @pytest.mark.anyio
 async def test_check_ai_accessible_empty_key() -> None:
     """Test that check_ai_accessible returns False for an empty API key."""
