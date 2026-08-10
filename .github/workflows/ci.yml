@@ -40,7 +40,7 @@ jobs:
         run: uv sync
 
       - name: Run verification checks
-        run: just verify
+        run: just validate
 
   image:
     runs-on: ubuntu-latest

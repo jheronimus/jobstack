@@ -14,7 +14,7 @@ Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and
 
 ```sh
 just setup
-just verify
+just validate
 ```
 
 Architecture and product behavior are documented under `docs/`.

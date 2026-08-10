@@ -26,40 +26,19 @@ ghcr_user := env("DEPLOY_GHCR_USER", "jheronimus")
 # WebUI URL to verify after restart
 deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
 
-# Lint Python code using Ruff
-lint:
-    uv run ruff check src scripts tests
-
-# Check code formatting using Ruff
-fmt-check:
-    uv run ruff format --check src scripts tests
-
-# Run static type checking using Mypy
-typecheck:
-    uv run mypy src tests
-
-# Scan for dead/unused code using Vulture
-dead-code:
-    uv run vulture
-
-# Scan for duplicate code blocks using Pylint similarities detector
-duplicate-check:
-    uv run pylint --disable=all --enable=duplicate-code --recursive=y src/
-
-# Lint SQL migration files with SQLFluff (dialect: sqlite)
-sql-lint:
-    uv run sqlfluff lint src/jobstack/sql
-
-# Run pytest with code coverage tracking
-test:
-    uv run pytest --cov=src --cov-report=json --cov-report=term tests/
-
 # Verify code meets CRAP complexity score threshold
 crap-check:
     uv run python scripts/crap_gate.py
 
 # Run all code quality checks in sequence
-verify: lint fmt-check typecheck dead-code duplicate-check test crap-check sql-lint
+validate: crap-check
+    uv run ruff check src scripts tests
+    uv run ruff format --check src scripts tests
+    uv run mypy src tests
+    uv run vulture
+    uv run pylint --disable=all --enable=duplicate-code --recursive=y src/
+    uv run pytest --cov=src --cov-report=json --cov-report=term tests/
+    uv run sqlfluff lint src/jobstack/sql
     @echo "All quality checks passed successfully!"
 
 # Setup local development environment and install Git pre-push hook

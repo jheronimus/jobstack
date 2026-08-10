@@ -40,7 +40,7 @@ content. This limit does not apply to source code files.
 Before proposing commits or reporting tasks as done, run the quality gate:
 
 ```sh
-just verify
+just validate
 ```
 
 The gate is automatically enforced locally on `git push` via a pre-push hook.
