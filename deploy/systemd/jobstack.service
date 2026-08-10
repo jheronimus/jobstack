@@ -1,0 +1,22 @@
+[Unit]
+Description=Jobstack job-search daemon (podman container)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=JOBSTACK_IMAGE=ghcr.io/jheronimus/jobstack:latest
+Environment=JOBSTACK_CODE_DIR=/home/user/.local/src/jobstack
+Environment=JOBSTACK_CONFIG_DIR=/home/user/.config/jobstack
+Environment=JOBSTACK_DATA_DIR=/home/user/.local/share/jobstack
+EnvironmentFile=-/etc/jobstack.env
+ExecStartPre=/usr/bin/mkdir -p ${JOBSTACK_CONFIG_DIR} ${JOBSTACK_DATA_DIR}
+ExecStartPre=/usr/bin/chown -R 1001:1001 ${JOBSTACK_CONFIG_DIR} ${JOBSTACK_DATA_DIR}
+ExecStartPre=-/usr/bin/podman rm -f jobstack
+ExecStart=/usr/bin/podman run -d --name jobstack --user 1001:1001 --env-file ${JOBSTACK_CODE_DIR}/.env -e JOBSTACK_ROOT_PATH=/jobstack -e TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session -v ${JOBSTACK_CONFIG_DIR}:/etc/jobstack -v ${JOBSTACK_DATA_DIR}:/var/lib/jobstack -p 8000:8000 ${JOBSTACK_IMAGE}
+ExecStop=/usr/bin/podman stop -t 10 jobstack
+ExecStop=/usr/bin/podman rm -f jobstack
+
+[Install]
+WantedBy=multi-user.target
