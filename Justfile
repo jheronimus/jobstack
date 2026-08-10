@@ -39,8 +39,9 @@ data_dir := env("DEPLOY_DATA_DIR", "/home/user/.local/share/jobstack")
 crap-check:
     uv run python scripts/crap_gate.py
 
-# Run all code quality checks in sequence
-validate: crap-check
+# Run all code quality checks in sequence. crap-check runs last because it
+# needs coverage.json produced by the pytest step below.
+validate:
     uv run ruff check src scripts tests
     uv run ruff format --check src scripts tests
     uv run mypy src tests
@@ -48,6 +49,7 @@ validate: crap-check
     uv run pylint --disable=all --enable=duplicate-code --recursive=y src/
     uv run pytest --cov=src --cov-report=json --cov-report=term tests/
     uv run sqlfluff lint src/jobstack/sql
+    just crap-check
     @echo "All quality checks passed successfully!"
 
 # Setup local development environment and point Git at the tracked pre-push
