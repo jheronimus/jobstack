@@ -974,3 +974,78 @@ async def test_shutdown_shared_client_bounded() -> None:
     await _shutdown_shared_telegram_client(timeout=0.05)
     elapsed = time.monotonic() - started
     assert elapsed < 2.0
+
+
+# ---------------------------------------------------------------------------
+# Bounded startup connect
+# ---------------------------------------------------------------------------
+
+
+def _fake_telethon(*, connect: AsyncMock, authorized: AsyncMock) -> MagicMock:
+    """Build a fake ``telethon`` module exposing a controllable TelegramClient."""
+    module = MagicMock()
+    module.TelegramClient = MagicMock(return_value=MagicMock())
+    module.TelegramClient.return_value.connect = connect
+    module.TelegramClient.return_value.is_user_authorized = authorized
+    module.TelegramClient.return_value.disconnect = AsyncMock()
+    return module
+
+
+@pytest.mark.anyio
+async def test_connect_shared_client_skipped_without_credentials() -> None:
+    """No API credentials configured -> returns None without importing telethon."""
+    from jobstack.server.app import _connect_shared_telegram_client
+
+    with (
+        patch("jobstack.server.app.TELEGRAM_API_ID", ""),
+        patch("jobstack.server.app.TELEGRAM_API_HASH", ""),
+    ):
+        assert await _connect_shared_telegram_client() is None
+
+
+@pytest.mark.anyio
+async def test_connect_shared_client_hanging_connect_is_bounded() -> None:
+    """A connect that never resolves is abandoned after the timeout."""
+    import sys
+
+    from jobstack.server.app import _connect_shared_telegram_client
+    from jobstack.telegram.client import set_shared_client
+
+    async def never() -> None:
+        await asyncio.Event().wait()
+
+    fake = _fake_telethon(connect=AsyncMock(side_effect=never), authorized=AsyncMock())
+    set_shared_client(None)
+    with (
+        patch("jobstack.server.app.TELEGRAM_API_ID", 123),
+        patch("jobstack.server.app.TELEGRAM_API_HASH", "hash"),
+        patch.dict(sys.modules, {"telethon": fake}),
+    ):
+        started = time.monotonic()
+        result = await _connect_shared_telegram_client(timeout=0.05)
+        elapsed = time.monotonic() - started
+    assert elapsed < 2.0
+    assert result is None
+
+
+@pytest.mark.anyio
+async def test_connect_shared_client_returns_client_when_authorized() -> None:
+    """An authorized client is returned and left connected."""
+    import sys
+
+    from jobstack.server.app import _connect_shared_telegram_client
+    from jobstack.telegram.client import set_shared_client
+
+    fake = _fake_telethon(connect=AsyncMock(), authorized=AsyncMock(return_value=True))
+    set_shared_client(None)
+    with (
+        patch("jobstack.server.app.TELEGRAM_API_ID", 123),
+        patch("jobstack.server.app.TELEGRAM_API_HASH", "hash"),
+        patch.dict(sys.modules, {"telethon": fake}),
+    ):
+        result = await _connect_shared_telegram_client(timeout=0.05)
+    assert result is not None
+    client = fake.TelegramClient.return_value
+    assert result is client
+    client.connect.assert_awaited_once()
+    client.is_user_authorized.assert_awaited_once()

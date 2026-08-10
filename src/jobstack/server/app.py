@@ -77,12 +77,16 @@ TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 
-async def _connect_shared_telegram_client() -> Any | None:
+async def _connect_shared_telegram_client(timeout: float = 5.0) -> Any | None:
     """Connect the single shared Telethon user client, or return None.
 
     Opening the Telethon session file from multiple clients concurrently
     locks the session database, so exactly one client is owned for the whole
     process and reused for both status checks and channel collection.
+
+    Bounded so a slow or unreachable Telegram network cannot stall app
+    startup; on timeout the client is not made available and startup
+    continues without it.
     """
     if not TELEGRAM_API_ID or not TELEGRAM_API_HASH:
         return None
@@ -94,21 +98,21 @@ async def _connect_shared_telegram_client() -> Any | None:
         TELEGRAM_API_HASH,
     )
     try:
-        await client.connect()
-        if not await client.is_user_authorized():
-            await client.disconnect()
+        await asyncio.wait_for(client.connect(), timeout=timeout)
+        if not await asyncio.wait_for(client.is_user_authorized(), timeout=timeout):
+            await asyncio.wait_for(client.disconnect(), timeout=timeout)
             return None
         return client
     except Exception:  # noqa: BLE001
         logger.warning("Shared Telegram client failed to connect", exc_info=True)
         try:
-            await client.disconnect()
+            await asyncio.wait_for(client.disconnect(), timeout=timeout)
         except Exception:  # noqa: BLE001
             pass
         return None
 
 
-async def _shutdown_shared_telegram_client(timeout: float = 5.0) -> None:
+async def _shutdown_shared_telegram_client(timeout: float = 3.0) -> None:
     """Disconnect the shared Telethon client if one is installed.
 
     Bounded so a mid-activity MTProto connection cannot hang shutdown.
@@ -124,7 +128,7 @@ async def _shutdown_shared_telegram_client(timeout: float = 5.0) -> None:
 
 
 async def _cancel_tasks(
-    tasks: list[asyncio.Task[Any]], *, timeout: float = 5.0
+    tasks: list[asyncio.Task[Any]], *, timeout: float = 3.0
 ) -> None:
     """Cancel asyncio tasks and wait up to *timeout* seconds for them to unwind.
 
@@ -186,7 +190,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await _cancel_tasks([bot_task])
             logger.info("Telegram Bot stopped.")
         if TELEGRAM_BOT_TOKEN and hasattr(app.state, "bot"):
-            await asyncio.wait_for(app.state.bot.session.close(), timeout=5.0)
+            await asyncio.wait_for(app.state.bot.session.close(), timeout=3.0)
         await _shutdown_shared_telegram_client()
 
 
