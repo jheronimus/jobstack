@@ -53,8 +53,9 @@ async def fetch_jobs(
         bootstrap_since: Oldest message time for channels without checkpoints.
         delay_seconds: Delay in seconds between reading different channels.
         client: Optional pre-connected Telethon client to reuse. When given,
-            the client is not disconnected after the fetch; ownership stays
-            with the caller (used to share a single session across the app).
+            the connection is assumed established and authorized; a dropped
+            connection is reconnected before reuse. Ownership stays with the
+            caller (used to share a single session across the app).
     Returns:
         Text posts plus proposed per-channel high-water marks.
     """
@@ -62,18 +63,55 @@ async def fetch_jobs(
     if client is None:
         client = await connect_client(session_path, api_id, api_hash)
     try:
-        channel_to_folder = await _resolve_all_folders(client)
-        result = await _fetch_all_channels(
-            client,
-            channel_to_folder,
-            checkpoints,
-            bootstrap_since,
-            delay_seconds,
+        return await with_retry(
+            lambda: _run_fetch(client, checkpoints, bootstrap_since, delay_seconds),
+            attempts=2,
+            base_delay=1.0,
+            max_delay=5.0,
+            is_retryable=_is_disconnected_error,
+            label="Telegram fetch",
         )
-        return result
     finally:
         if owns_client:
             await client.disconnect()
+
+
+def _is_disconnected_error(exc: Exception) -> bool:
+    """Return True when *exc* means the MTProto connection was unusable."""
+    return isinstance(exc, ConnectionError) and str(exc) == (
+        "Cannot send requests while disconnected"
+    )
+
+
+async def _run_fetch(
+    client: TelegramClient,
+    checkpoints: Mapping[int, int],
+    bootstrap_since: datetime,
+    delay_seconds: float,
+) -> FetchResult:
+    """
+    Run one fetch attempt, reconnecting a dropped shared client first.
+
+    Params:
+        client: The authorized Telethon client to reuse.
+        checkpoints: Last successfully processed message ID by channel.
+        bootstrap_since: Oldest message time for unseen channels.
+        delay_seconds: Delay between channel fetches.
+
+    Returns:
+        One fetch result.
+    """
+    if not client.is_connected():
+        logger.warning("Telegram client disconnected; reconnecting before fetch")
+        await client.connect()
+    channel_to_folder = await _resolve_all_folders(client)
+    return await _fetch_all_channels(
+        client,
+        channel_to_folder,
+        checkpoints,
+        bootstrap_since,
+        delay_seconds,
+    )
 
 
 async def _resolve_all_folders(client: TelegramClient) -> dict[int, str]:

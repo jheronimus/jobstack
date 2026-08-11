@@ -101,6 +101,10 @@ class MockTelegramClient:
         self.messages_by_channel = {123: self.messages}
         self.raise_flood_wait = False
         self.failing_channels: set[int] = set()
+        self.disconnect_times = 0
+
+    def is_connected(self) -> bool:
+        return self.connected
 
     async def connect(self) -> None:
         self.connected = True
@@ -115,6 +119,10 @@ class MockTelegramClient:
         return FakeDialogFiltersResult(filters=self.folders)
 
     async def iter_dialogs(self) -> AsyncGenerator[FakeDialog, None]:
+        if self.disconnect_times > 0:
+            self.disconnect_times -= 1
+            self.connected = False
+            raise ConnectionError("Cannot send requests while disconnected")
         for d in self.dialogs:
             yield d
 
@@ -349,5 +357,52 @@ def test_fetch_jobs_multiple_folders_mapping(
         assert posts_by_id[1]["folder"] == "FolderA"
         assert posts_by_id[2]["folder"] == "FolderB"
         assert posts_by_id[3]["folder"] == "shared"
+
+    asyncio.run(run())
+
+
+def test_fetch_jobs_reconnects_disconnected_shared_client() -> None:
+    """Reconnect a shared client whose connection dropped before reusing it."""
+    mock_client = MockTelegramClient("session", 1, "hash")
+    mock_client.connected = False
+    now = datetime(2026, 7, 2, 12, tzinfo=timezone.utc)
+    mock_client.messages_by_channel = {123: [FakeMessage(1, "Post", now)]}
+
+    async def run() -> None:
+        result = await fetch_jobs(
+            session_path="dummy",
+            api_id=1,
+            api_hash="hash",
+            checkpoints={},
+            bootstrap_since=now - timedelta(hours=24),
+            delay_seconds=0.0,
+            client=mock_client,
+        )
+        assert mock_client.connected is True
+        assert [post["message_id"] for post in result.posts] == [1]
+        assert result.checkpoints == {123: 1}
+
+    asyncio.run(run())
+
+
+def test_fetch_jobs_retries_once_after_disconnect() -> None:
+    """Recover when the shared client drops mid-fetch by reconnecting once."""
+    mock_client = MockTelegramClient("session", 1, "hash")
+    mock_client.disconnect_times = 1
+    now = datetime(2026, 7, 2, 12, tzinfo=timezone.utc)
+    mock_client.messages_by_channel = {123: [FakeMessage(7, "Post", now)]}
+
+    async def run() -> None:
+        result = await fetch_jobs(
+            session_path="dummy",
+            api_id=1,
+            api_hash="hash",
+            checkpoints={},
+            bootstrap_since=now - timedelta(hours=24),
+            delay_seconds=0.0,
+            client=mock_client,
+        )
+        assert [post["message_id"] for post in result.posts] == [7]
+        assert result.checkpoints == {123: 7}
 
     asyncio.run(run())
