@@ -499,27 +499,13 @@ async def test_run_identity_is_durable() -> None:
     from jobstack.server.runners import run_hh_collection_in_background
     from jobstack.settings import DB_PATH
 
-    # Seed two approved users with different cookies and queries
+    # Seed a run owned by user 10 plus global search queries
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             "INSERT INTO users (telegram_id, status, is_me) VALUES (10, 'approved', 1);"
         )
         await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (10, 'ten');"
-        )
-        await db.execute(
-            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            "VALUES (10, '[{\"name\": \"ten-cookie\"}]', '2026-07-02T12:00:00Z');"
-        )
-        await db.execute(
             "INSERT INTO users (telegram_id, status, is_me) VALUES (20, 'approved', 0);"
-        )
-        await db.execute(
-            "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (20, 'twenty');"
-        )
-        await db.execute(
-            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            "VALUES (20, '[{\"name\": \"twenty-cookie\"}]', '2026-07-02T12:00:00Z');"
         )
         await db.execute(
             "INSERT INTO hh_collection_runs (id, user_id, started_at, status) "
@@ -540,12 +526,12 @@ async def test_run_identity_is_durable() -> None:
     with patch("jobstack.headhunter.fetch.fetch_vacancies", return_value=[]) as fetch:
         await run_hh_collection_in_background(1, DB_PATH)
 
-    # Runner must use user 10's queries and cookies, not the new me (20)
+    # Fetch is cookie-free and uses the global queries, not the new me (20)
     passed_queries = (
         fetch.call_args.kwargs.get("search_queries") or fetch.call_args.args[1]
     )
     assert passed_queries == ["ten-query"]
-    assert fetch.call_args.kwargs["cookies"] == [{"name": "ten-cookie"}]
+    assert "cookies" not in fetch.call_args.kwargs
 
 
 @pytest.mark.anyio

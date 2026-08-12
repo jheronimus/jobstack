@@ -17,6 +17,7 @@ dependencies = [
     "selenium>=4.20.0",
     "aiogram>=3.29.1",
     "qrcode>=8.0",
+    "curl-cffi>=0.16.0",
 ]
 
 [dependency-groups]

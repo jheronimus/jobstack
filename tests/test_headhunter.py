@@ -241,33 +241,29 @@ def test_find_first_ld_json() -> None:
 
 
 @pytest.mark.anyio
-async def test_fetch_vacancies(tmp_path: Path) -> None:
-    """Assert fetch_vacancies scrapes IDs and detail pages."""
-    cookies_path = tmp_path / "cookies.json"
-    cookies_path.write_text(json.dumps([{"name": "a", "value": "b"}]))
+async def test_fetch_vacancies() -> None:
+    """Assert fetch_vacancies scrapes IDs from search pages and ld+json details."""
+    search_html = (
+        '<a class="serp-item" href="https://hh.ru/vacancy/111">One</a>'
+        '<a class="serp-item" href="https://hh.ru/vacancy/222">Two</a>'
+    )
+    detail_html = (
+        '<script type="application/ld+json">'
+        '{"@type": "JobPosting", "title": "Lead"}</script>'
+    )
 
-    with patch("jobstack.headhunter.fetch.make_hh_session") as mock_session:
-        driver = MagicMock()
-        # Avoid auth check failure
-        driver.find_elements.return_value = []
-        link = MagicMock()
-        link.get_attribute.return_value = "https://hh.ru/vacancy/111"
+    def fake_get(session: Any, url: str) -> str:
+        if "/search/vacancy" in url:
+            return search_html
+        if "/vacancy/" in url:
+            return detail_html
+        return "<html></html>"
 
-        def mock_find(by: Any, selector: Any) -> list[Any]:
-            if "vacancy" in selector:
-                return [link]
-            return []
-
-        driver.find_elements.side_effect = mock_find
-        ld = '<script type="application/ld+json">{"@type": "JobPosting"}</script>'
-        driver.page_source = ld
-        mock_session.return_value.__enter__.return_value = driver
-
-        vacancies = await fetch_vacancies(
-            cookies_path, search_queries=["leads"], limit_per_query=1
-        )
-        assert len(vacancies) == 1
-        assert vacancies[0]["_vacancy_id"] == "111"
+    with patch("jobstack.headhunter.fetch._get", side_effect=fake_get):
+        vacancies = await fetch_vacancies(search_queries=["leads"], limit_per_query=1)
+    assert len(vacancies) == 1
+    assert vacancies[0]["_vacancy_id"] == "111"
+    assert vacancies[0]["title"] == "Lead"
 
 
 class _FakeRunPromptBatch:

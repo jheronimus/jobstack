@@ -1,13 +1,16 @@
-"""Headhunter job search and fetch automation.
+"""Headhunter job search and fetch automation (headless HTTP, no browser).
 
-Provides capabilities to search Headhunter, extract job vacancy IDs,
-and retrieve detailed vacancy metadata from page script structures.
+Fetches hh.ru search-result and vacancy pages over plain HTTPS using
+browser TLS/HTTP2 impersonation (curl_cffi). No Selenium and no cookies:
+the pages used here are public. Returns the same normalized vacancy dicts
+as before, parsed from the ``application/ld+json`` JobPosting payloads.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from functools import partial
@@ -15,96 +18,88 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from selenium import webdriver
-from selenium.webdriver.common.by import By
+from curl_cffi import requests as http
 
 from jobstack.agent.retry import with_retry_sync
-from jobstack.headhunter.auth import make_hh_session
+
+logger = logging.getLogger(__name__)
+
+HH_BASE = "https://hh.ru"
+SEARCH_PATH = "/search/vacancy"
+IMPERSONATE = "chrome"
+AREA = 113
+PAGE_DELAY_SECONDS = 1.5
+DETAIL_DELAY_SECONDS = 1.0
+
+
+def _new_session() -> http.Session:
+    """Create a curl_cffi session impersonating a real Chrome client."""
+    return http.Session(impersonate=IMPERSONATE, timeout=20.0)
 
 
 async def fetch_vacancies(
-    cookies_path: Path | None,
+    cookies_path: Path | None = None,
     search_queries: list[str] | None = None,
     limit_per_query: int = 20,
-    cookies: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """
-    Fetch vacancies matching search queries from Headhunter.
+    """Fetch vacancies matching search queries from Headhunter.
 
-    Params:
-        cookies_path: Path to the cookies JSON file (optional).
-        search_queries: Search queries to run.
-        limit_per_query: Max vacancies to retrieve per query.
-        cookies: Optional list of parsed cookie dictionaries.
-    Returns:
-        List of parsed vacancy dictionaries.
+    Uses browser TLS/HTTP2 impersonation over plain HTTP; the pages are
+    public so no cookies or real browser are required.
     """
-    if cookies is None:
-        if not cookies_path:
-            raise ValueError("Either cookies or cookies_path must be provided.")
-        with cookies_path.open(encoding="utf-8") as f:
-            cookies = json.load(f)
     queries = search_queries or ["product manager", "project manager"]
-    return await asyncio.to_thread(
-        _fetch_vacancies_sync,
-        cookies,
-        queries,
-        limit_per_query,
-    )
+    return await asyncio.to_thread(_fetch_vacancies_sync, queries, limit_per_query)
 
 
 def _fetch_vacancies_sync(
-    cookies: list[dict[str, Any]],
     search_queries: list[str],
     limit_per_query: int,
 ) -> list[dict[str, Any]]:
-    """Synchronously run vacancy fetching inside a session."""
-    vacancies = []
-    with make_hh_session(cookies, "https://hh.ru/") as driver:
-        vacancy_ids = _collect_vacancy_ids(driver, search_queries, limit_per_query)
+    """Synchronously run vacancy fetching inside one HTTP session."""
+    vacancies: list[dict[str, Any]] = []
+    session = _new_session()
+    try:
+        vacancy_ids = _collect_vacancy_ids(session, search_queries, limit_per_query)
         for vid in vacancy_ids:
             try:
-                with_retry_sync(
-                    partial(_navigate, driver, f"https://hh.ru/vacancy/{vid}"),
-                    attempts=3,
-                    base_delay=1.0,
-                    max_delay=10.0,
+                html = _get_with_retry(
+                    session,
+                    f"{HH_BASE}/vacancy/{vid}",
                     label=f"HH vacancy page {vid}",
                 )
-                time.sleep(1.0)
-                payload = find_first_ld_json(driver.page_source)
+                time.sleep(DETAIL_DELAY_SECONDS)
+                payload = find_first_ld_json(html)
                 if payload and payload.get("@type") == "JobPosting":
                     payload["_vacancy_id"] = vid
-                    payload["_url"] = f"https://hh.ru/vacancy/{vid}"
+                    payload["_url"] = f"{HH_BASE}/vacancy/{vid}"
                     vacancies.append(payload)
             except Exception:  # noqa: BLE001
-                pass
+                continue
+    finally:
+        session.close()
     return vacancies
 
 
-def _navigate(driver: webdriver.Firefox, url: str) -> None:
-    """Navigate the driver to ``url``."""
-    driver.get(url)
+def _get_with_retry(session: http.Session, url: str, *, label: str) -> str:
+    """GET *url* with retries, returning the decoded HTML."""
+    return with_retry_sync(
+        partial(_get, session, url),
+        attempts=3,
+        base_delay=1.0,
+        max_delay=10.0,
+        label=label,
+    )
 
 
-def _vacancy_urls_from_page(driver: webdriver.Firefox) -> list[str]:
-    """Extract unique hh.ru vacancy URLs from the current page."""
-    links = driver.find_elements(By.CSS_SELECTOR, 'a[href*="/vacancy/"]')
-    urls: list[str] = []
-    seen: set[str] = set()
-    for el in links:
-        href = el.get_attribute("href") or ""
-        match = re.search(r"/vacancy/(\d+)", href)
-        if match:
-            url = f"https://hh.ru/vacancy/{match.group(1)}"
-            if url not in seen:
-                seen.add(url)
-                urls.append(url)
-    return urls
+def _get(session: http.Session, url: str) -> str:
+    """GET *url* and return the decoded HTML, raising on HTTP errors."""
+    response = session.get(url)
+    response.raise_for_status()
+    return response.text
 
 
 def _collect_vacancy_ids(
-    driver: webdriver.Firefox,
+    session: http.Session,
     search_queries: list[str],
     limit_per_query: int,
 ) -> list[str]:
@@ -119,44 +114,52 @@ def _collect_vacancy_ids(
             params = {
                 "text": query,
                 "search_field": "name",
-                "area": 113,
+                "area": AREA,
                 "page": page,
             }
-            url = f"https://hh.ru/search/vacancy?{urlencode(params)}"
+            url = f"{HH_BASE}{SEARCH_PATH}?{urlencode(params)}"
             try:
-                with_retry_sync(
-                    partial(_navigate, driver, url),
-                    attempts=3,
-                    base_delay=1.0,
-                    max_delay=10.0,
-                    label=f"HH search page {url}",
-                )
-                time.sleep(1.5)
-                query_count = _extract_ids_from_links(
-                    driver, vids, seen, query_count, limit_per_query
+                html = _get_with_retry(session, url, label=f"HH search page {url}")
+                time.sleep(PAGE_DELAY_SECONDS)
+                query_count = _extract_ids_from_html(
+                    html, vids, seen, query_count, limit_per_query
                 )
             except Exception:  # noqa: BLE001
                 break
     return vids
 
 
-def _extract_ids_from_links(
-    driver: webdriver.Firefox,
+def _extract_ids_from_html(
+    html: str,
     vids: list[str],
     seen: set[str],
     query_count: int,
     limit: int,
 ) -> int:
-    """Find vacancy links, extract numeric IDs, and count toward limit."""
-    for url in _vacancy_urls_from_page(driver):
+    """Find vacancy links in HTML, extract numeric IDs, and count toward limit."""
+    for url in _vacancy_urls_from_html(html):
         if query_count >= limit:
             break
-        vid = re.search(r"/vacancy/(\d+)", url)
-        if vid and vid.group(1) not in seen:
-            seen.add(vid.group(1))
-            vids.append(vid.group(1))
+        match = re.search(r"/vacancy/(\d+)", url)
+        if match and match.group(1) not in seen:
+            seen.add(match.group(1))
+            vids.append(match.group(1))
             query_count += 1
     return query_count
+
+
+def _vacancy_urls_from_html(html: str) -> list[str]:
+    """Extract unique hh.ru vacancy URLs from search page HTML."""
+    urls: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(r'href="([^"]*/vacancy/\d+[^"]*)"', html):
+        vid = re.search(r"/vacancy/(\d+)", match.group(1))
+        if vid:
+            url = f"{HH_BASE}/vacancy/{vid.group(1)}"
+            if url not in seen:
+                seen.add(url)
+                urls.append(url)
+    return urls
 
 
 def find_first_ld_json(html: str) -> dict[str, Any] | None:

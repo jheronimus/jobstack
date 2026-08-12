@@ -256,11 +256,9 @@ async def run_hh_collection_in_background(
     from jobstack.headhunter.store import save_normalized_ads, save_raw_jobs
     from jobstack.server.dashboard import get_ai_credentials, get_settings
     from jobstack.server.headhunter import parse_queries
-    from jobstack.server.personal import get_hh_cookies
 
     try:
-        user_id = await _get_run_user("hh_collection_runs", run_id, db_path)
-        cookies = await get_hh_cookies(user_id, db_path)
+        await _get_run_user("hh_collection_runs", run_id, db_path)
         settings = await get_settings(db_path)
         settings.update(await get_ai_credentials(db_path))
         try:
@@ -270,7 +268,6 @@ async def run_hh_collection_in_background(
         vacancies = await fetch_vacancies(
             None,
             queries,
-            cookies=cookies,
         )
         if vacancies:
             conn = get_connection(db_path)
