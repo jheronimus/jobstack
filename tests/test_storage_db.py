@@ -110,7 +110,7 @@ def test_hh_run_tables_reject_null_user_id(tmp_path: Any) -> None:
     db_file = tmp_path / "null_user.db"
     conn = get_connection(db_file)
     run_migrations(conn)
-    for table in ("hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"):
+    for table in ("hh_collection_runs",):
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 f"INSERT INTO {table} (started_at, status) VALUES ('2026', 'running');"

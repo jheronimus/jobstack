@@ -229,8 +229,6 @@ def test_api_jobs_status() -> None:
         "collection",
         "hh_collection",
         "pipeline",
-        "hh_raise",
-        "hh_refresh",
     }
     for row in data["shared"] + data["me"]:
         assert {"kind", "label", "status", "message", "next_run", "run_id"} <= set(row)
@@ -486,7 +484,7 @@ def test_run_status() -> None:
     from jobstack.server.app import app
     from jobstack.settings import DB_PATH
 
-    # Seed a collection run and a hh_raise run with the SAME id to prove
+    # Seed a collection run and an hh_collection run with the SAME id to prove
     # the lookup is scoped to the job's own table (ids collide across tables).
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -496,13 +494,14 @@ def test_run_status() -> None:
     )
     collection_id = cursor.lastrowid
     cursor.execute(
-        "INSERT INTO hh_raise_runs (user_id, started_at, status, resumes_raised) "
+        "INSERT INTO hh_collection_runs "
+        "(user_id, started_at, status, jobs_collected) "
         "VALUES (1, '2026-07-01T00:00:00Z', 'success', 7);"
     )
-    raise_id = cursor.lastrowid
+    hh_collection_id = cursor.lastrowid
     conn.commit()
     conn.close()
-    assert raise_id == collection_id  # identical ids across run tables
+    assert hh_collection_id == collection_id  # identical ids across run tables
 
     client = TestClient(app)
     response = client.get(f"/admin/run-status/collection/{collection_id}")
@@ -511,12 +510,12 @@ def test_run_status() -> None:
     assert data["status"] == "success"
     assert "Collected 42 posts" in data["message"]
 
-    # Same numeric id but scoped to hh_raise must NOT report the collection row.
-    response = client.get(f"/admin/run-status/hh_raise/{raise_id}")
+    # Same numeric id but scoped to hh_collection must NOT report the collection row.
+    response = client.get(f"/admin/run-status/hh_collection/{hh_collection_id}")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
-    assert "Raised 7 times" in data["message"]
+    assert "Collected 7 jobs" in data["message"]
 
     # Query non-existing run
     response2 = client.get("/admin/run-status/collection/99999")
@@ -542,7 +541,7 @@ def test_dashboard_split_shared_and_me() -> None:
     assert "Digest Pipeline" not in response.text
     assert "Personal jobs" in response.text
 
-    # With me: shared stays one row, Me has HH auth + 4 jobs
+    # With me: shared stays one row, Me has HH auth + 2 personal jobs
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
@@ -565,8 +564,6 @@ def test_dashboard_split_shared_and_me() -> None:
     assert "Headhunter Auth" in response.text
     assert "Digest Pipeline" in response.text
     assert "Headhunter Collection" in response.text
-    assert "Headhunter Resume Raise" in response.text
-    assert "Headhunter Activity Refresh" in response.text
 
 
 def test_personal_trigger_requires_me() -> None:

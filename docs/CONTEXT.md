@@ -27,8 +27,7 @@ A single batched LLM invocation with retries, subdivision, and diagnostic
 logging. Used by normalization, classification, and repair.
 
 ## Job kind
-A scheduled unit of work: `collection`, `pipeline`, `hh_collection`,
-`hh_raise`, `hh_refresh`.
+A scheduled unit of work: `collection`, `pipeline`, `hh_collection`.
 
 ## Job registry
 The single source of truth for a job kind's runnable adapter, run-log table,

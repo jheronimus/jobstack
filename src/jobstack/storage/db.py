@@ -81,13 +81,11 @@ def seed_global_settings(conn: sqlite3.Connection) -> None:
             collection_run_at, collection_repeat_hours,
             pipeline_run_at, pipeline_repeat_hours,
             hh_collection_run_at, hh_collection_repeat_hours,
-            hh_raise_run_at, hh_raise_repeat_hours,
-            hh_refresh_run_at, hh_refresh_repeat_hours,
             hh_search_queries_json
         ) VALUES (
             1, 'https://api.openai.com/v1', '', 'gpt-4o-mini', ?, ?,
             '00:05', 1, '10:00', NULL,
-            '08:00', NULL, '07:00', NULL, '12:00', NULL,
+            '08:00', NULL,
             '[]'
         );
         """,
@@ -162,10 +160,6 @@ def _migrate_global_settings_columns(conn: sqlite3.Connection) -> None:
         ("pipeline_repeat_hours", "INTEGER"),
         ("hh_collection_run_at", "TEXT NOT NULL DEFAULT '08:00'"),
         ("hh_collection_repeat_hours", "INTEGER"),
-        ("hh_raise_run_at", "TEXT NOT NULL DEFAULT '07:00'"),
-        ("hh_raise_repeat_hours", "INTEGER"),
-        ("hh_refresh_run_at", "TEXT NOT NULL DEFAULT '12:00'"),
-        ("hh_refresh_repeat_hours", "INTEGER"),
         ("hh_search_queries_json", "TEXT NOT NULL DEFAULT '[]'"),
     ]
     for name, defn in cols:
@@ -262,7 +256,7 @@ def _migrate_hh_queries_to_global(conn: sqlite3.Connection) -> None:
 def _migrate_hh_run_user_id(conn: sqlite3.Connection) -> None:
     """Add user_id to existing HH run tables and enforce non-null future writes."""
     cursor = conn.cursor()
-    tables = ("hh_collection_runs", "hh_raise_runs", "hh_refresh_runs")
+    tables = ("hh_collection_runs",)
     for table in tables:
         cursor.execute(f"PRAGMA table_info({table});")
         columns = {row[1] for row in cursor.fetchall()}

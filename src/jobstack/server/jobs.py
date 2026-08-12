@@ -16,8 +16,6 @@ from pathlib import Path
 from jobstack.server.runners import (
     run_collection_in_background,
     run_hh_collection_in_background,
-    run_hh_raise_in_background,
-    run_hh_refresh_in_background,
     run_pipeline_in_background,
 )
 
@@ -77,32 +75,6 @@ JOBS: tuple[JobSpec, ...] = (
         success_key="ads_processed",
         success_fmt="Processed {} ads",
         default_run_at="10:00",
-        default_repeat_hours=None,
-    ),
-    JobSpec(
-        kind="hh_raise",
-        label="Headhunter Resume Raise",
-        description="Click 'Поднять в поиске' to bump resume visibility",
-        run_table="hh_raise_runs",
-        runner=run_hh_raise_in_background,
-        personal=True,
-        schedule_changed=asyncio.Event(),
-        success_key="resumes_raised",
-        success_fmt="Raised {} times",
-        default_run_at="07:00",
-        default_repeat_hours=None,
-    ),
-    JobSpec(
-        kind="hh_refresh",
-        label="Headhunter Activity Refresh",
-        description="Simulate activity visits to keep score at 100%",
-        run_table="hh_refresh_runs",
-        runner=run_hh_refresh_in_background,
-        personal=True,
-        schedule_changed=asyncio.Event(),
-        success_key="pages_visited",
-        success_fmt="Visited {} pages",
-        default_run_at="12:00",
         default_repeat_hours=None,
     ),
 )

@@ -83,8 +83,9 @@ Playwright (Chromium, async) navigates HH.ru with per-user browser sessions.
 It searches for vacancies and collects vacancy IDs; `httpx` fetches public
 detail pages for JSON-LD parsing. The HH API is not used.
 
-Future features `hh_raise` (bump resume in search results) and `hh_refresh`
-(maintain fresh cookies) also use the same Playwright session.
+Browser automation is limited to `hh_collection` (fetching job ads). Resume
+raising and activity simulation were removed because they risked flagging the
+user's HH account.
 
 ## Multi-User model
 

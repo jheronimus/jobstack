@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,9 +31,7 @@ logger = logging.getLogger(__name__)
 # Process-local lock shared by manual and scheduled Telegram collection.
 COLLECTION_LOCK = asyncio.Lock()
 
-PERSONAL_RUN_TABLES = frozenset(
-    {"pipeline_runs", "hh_collection_runs", "hh_raise_runs", "hh_refresh_runs"}
-)
+PERSONAL_RUN_TABLES = frozenset({"pipeline_runs", "hh_collection_runs"})
 
 
 def _context_budget() -> ContextBudget:
@@ -305,108 +302,3 @@ async def run_hh_collection_in_background(
         )
     except Exception as exc:  # noqa: BLE001
         await _mark_run_failed(run_id, "hh_collection_runs", str(exc), db_path)
-
-
-async def run_hh_raise_in_background(
-    run_id: int,
-    db_path: Path,
-) -> None:
-    """Run Headhunter resume raise in background, one CV at a time.
-
-    Raises each actionable CV separately, sleeping a random 5-15 minutes between
-    iterations to avoid burst activity patterns on HH.
-    """
-    import importlib
-
-    from jobstack.server.personal import get_hh_cookies
-
-    raise_mod = importlib.import_module("jobstack.headhunter.raise")
-    raise_resumes = raise_mod.raise_resumes
-
-    try:
-        user_id = await _get_run_user("hh_raise_runs", run_id, db_path)
-        cookies = await get_hh_cookies(user_id, db_path)
-        total_raised = 0
-        total_discovered = 0
-        total_actionable = 0
-        first = True
-        while True:
-            if not first:
-                delay = random.uniform(300, 900)  # 5-15 min
-                logger.info(
-                    "HH raise run_id=%s sleeping %.0fs before next CV",
-                    run_id,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-            first = False
-            result = await raise_resumes(None, cookies=cookies, max_raises=1)
-            total_discovered += result.discovered
-            total_actionable += result.actionable
-            total_raised += result.raised
-            if result.actionable == 0:
-                break
-            # Guard against a wedged session: if a pass found actionable
-            # buttons but could not raise any of them, re-raising the same
-            # button in an infinite loop is pointless (and pins the run in
-            # "running" forever). Treat zero-progress as terminal.
-            if result.raised == 0:
-                logger.warning(
-                    "HH raise run_id=%s found %s actionable but raised 0; "
-                    "aborting (likely stale HH session or unclickable button)",
-                    run_id,
-                    result.actionable,
-                )
-                raise RuntimeError(
-                    "Raise made no progress: session likely stale or buttons "
-                    "not actionable."
-                )
-        logger.info(
-            "HH raise summary run_id=%s discovered=%s actionable=%s raised=%s",
-            run_id,
-            total_discovered,
-            total_actionable,
-            total_raised,
-        )
-        await _mark_run_success(
-            run_id, "hh_raise_runs", "resumes_raised", total_raised, db_path
-        )
-    except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "hh_raise_runs", str(exc), db_path)
-
-
-async def run_hh_refresh_in_background(
-    run_id: int,
-    db_path: Path,
-) -> None:
-    """Run Headhunter activity refresh in background."""
-    from jobstack.headhunter.refresh import run_activity
-    from jobstack.server.dashboard import get_settings
-    from jobstack.server.headhunter import parse_queries
-    from jobstack.server.personal import get_hh_cookies
-
-    try:
-        user_id = await _get_run_user("hh_refresh_runs", run_id, db_path)
-        cookies = await get_hh_cookies(user_id, db_path)
-        settings = await get_settings(db_path)
-        try:
-            queries = parse_queries(settings.get("hh_search_queries_json", "[]"))
-        except ValueError:
-            queries = []
-        conn = get_connection(db_path)
-        try:
-            visited = await run_activity(
-                conn,
-                None,
-                max_visits=5,
-                spread_minutes=1,
-                cookies=cookies,
-                search_queries=queries,
-            )
-        finally:
-            conn.close()
-        await _mark_run_success(
-            run_id, "hh_refresh_runs", "pages_visited", visited, db_path
-        )
-    except Exception as exc:  # noqa: BLE001
-        await _mark_run_failed(run_id, "hh_refresh_runs", str(exc), db_path)
