@@ -15,7 +15,6 @@ import random
 import re
 import time
 from functools import partial
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -48,7 +47,6 @@ def _jitter(base: float) -> float:
 
 
 async def fetch_vacancies(
-    cookies_path: Path | None = None,
     search_queries: list[str] | None = None,
     limit_per_query: int = 20,
 ) -> list[dict[str, Any]]:

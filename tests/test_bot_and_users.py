@@ -18,9 +18,9 @@ def anyio_backend() -> str:
 
 
 @pytest.mark.anyio
-async def test_get_me_user_and_cookies() -> None:
-    """Test db helpers for getting active 'me' user and their cookies."""
-    from jobstack.server.personal import get_hh_cookies, get_me_user
+async def test_get_me_user() -> None:
+    """Test db helper for getting the active 'me' user."""
+    from jobstack.server.personal import get_me_user
     from jobstack.settings import DB_PATH
 
     with pytest.raises(ValueError, match="Expected one approved me user"):
@@ -35,21 +35,11 @@ async def test_get_me_user_and_cookies() -> None:
             "INSERT INTO user_prefs (telegram_id, custom_prompt) "
             "VALUES (123, 'custom append');"
         )
-        await db.execute(
-            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            "VALUES (123, "
-            '\'[{"name": "test_cookie", "value": "123"}]\', '
-            "'2026-07-02T12:00:00Z');"
-        )
         await db.commit()
 
     user = await get_me_user(DB_PATH)
     assert user.telegram_id == 123
     assert user.custom_prompt == "custom append"
-
-    cookies = await get_hh_cookies(123, DB_PATH)
-    assert len(cookies) == 1
-    assert cookies[0]["name"] == "test_cookie"
 
 
 @pytest.mark.anyio
@@ -57,7 +47,6 @@ async def test_personal_user_snapshot() -> None:
     """Test selected-user snapshot helpers."""
     from jobstack.server.personal import (
         PersonalUser,
-        get_hh_cookies,
         get_me_user,
         get_optional_me_user,
     )
@@ -77,11 +66,6 @@ async def test_personal_user_snapshot() -> None:
             "(telegram_id, custom_prompt) "
             "VALUES (111, 'role criteria');"
         )
-        await db.execute(
-            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            'VALUES (111, \'[{"name": "hh_session", "value": "abc"}]\', '
-            "'2026-07-02T12:00:00Z');"
-        )
         await db.commit()
 
     user = await get_me_user(DB_PATH)
@@ -92,12 +76,6 @@ async def test_personal_user_snapshot() -> None:
         custom_prompt="role criteria",
     )
     assert await get_optional_me_user(DB_PATH) == user
-
-    cookies = await get_hh_cookies(111, DB_PATH)
-    assert cookies == [{"name": "hh_session", "value": "abc"}]
-
-    with pytest.raises(ValueError, match="No Headhunter cookies set"):
-        await get_hh_cookies(999, DB_PATH)
 
     # Switch me
     async with aiosqlite.connect(DB_PATH) as db:
@@ -221,13 +199,11 @@ async def test_server_user_endpoints() -> None:
 
 @pytest.mark.anyio
 async def test_bot_setup_handlers() -> None:
-    """Test /custom_prompt and /hh_auth command handlers."""
+    """Test /custom_prompt command handlers."""
     from jobstack.bot.setup import (
         cmd_custom_prompt,
         cmd_help,
-        cmd_hh_auth,
         cmd_start,
-        process_cookies,
         process_custom_prompt,
     )
     from jobstack.settings import DB_PATH
@@ -268,38 +244,6 @@ async def test_bot_setup_handlers() -> None:
             row = await cursor.fetchone()
             assert row is not None
             assert row[0] == "My new prompt append"
-
-    # /hh_auth status check
-    await cmd_hh_auth(message, state)
-    state.set_state.assert_called()
-
-    # Process cookies cancel
-    message.text = "/cancel"
-    await process_cookies(message, state)
-    state.clear.assert_called()
-
-    # Process cookies validation failure (json parsing)
-    message.text = "invalid json"
-    await process_cookies(message, state)
-    message.answer.assert_any_call(
-        "❌ Invalid JSON format: Expecting value: line 1 column 1 (char 0). "
-        "Please try again or send /cancel."
-    )
-
-    # Process cookies validation failure (auth check fails)
-    message.text = '[{"name": "test", "value": "123"}]'
-    with patch("jobstack.bot.setup.check_hh_auth", return_value=(False, "Expired")):
-        await process_cookies(message, state)
-        message.answer.assert_any_call(
-            "❌ Validation failed: Expired. Please check your cookies and try again."
-        )
-
-    # Process cookies validation success
-    with patch(
-        "jobstack.bot.setup.check_hh_auth", return_value=(True, "Authenticated")
-    ):
-        await process_cookies(message, state)
-        message.answer.assert_any_call("✅ Headhunter authenticated successfully!")
 
 
 @pytest.mark.anyio
@@ -357,7 +301,7 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
 
     caplog.set_level(logging.INFO)
 
-    # Seed 'me' user and cookies
+    # Seed 'me' user
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             "INSERT INTO collection_runs (id, started_at, status) "
@@ -375,12 +319,6 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
         await db.execute(
             "UPDATE global_settings SET hh_search_queries_json = ? WHERE id = 1;",
             ('["pm", "po"]',),
-        )
-        await db.execute(
-            "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-            "VALUES (888, "
-            '\'[{"name": "c", "value": "v"}]\', '
-            "'2026-07-02T12:00:00Z');"
         )
         await db.execute(
             "INSERT INTO ads (fingerprint, source, title, published_at, "
@@ -487,8 +425,8 @@ async def test_background_runners(caplog: pytest.LogCaptureFixture) -> None:
         "jobstack.headhunter.fetch.fetch_vacancies", return_value=[]
     ) as fetch_hh:
         await run_hh_collection_in_background(1, DB_PATH)
-    passed_queries = (
-        fetch_hh.call_args.kwargs.get("search_queries") or fetch_hh.call_args.args[1]
+    passed_queries = fetch_hh.call_args.kwargs.get("search_queries") or (
+        fetch_hh.call_args.args[0] if fetch_hh.call_args.args else None
     )
     assert passed_queries == ["pm", "po"]
 
@@ -527,8 +465,8 @@ async def test_run_identity_is_durable() -> None:
         await run_hh_collection_in_background(1, DB_PATH)
 
     # Fetch is cookie-free and uses the global queries, not the new me (20)
-    passed_queries = (
-        fetch.call_args.kwargs.get("search_queries") or fetch.call_args.args[1]
+    passed_queries = fetch.call_args.kwargs.get("search_queries") or (
+        fetch.call_args.args[0] if fetch.call_args.args else None
     )
     assert passed_queries == ["ten-query"]
     assert "cookies" not in fetch.call_args.kwargs

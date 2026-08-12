@@ -29,7 +29,6 @@ from jobstack.server.dashboard import (
 from jobstack.server.headhunter import router as headhunter_router
 from jobstack.server.jobs import JOBS, get_job_spec
 from jobstack.server.personal import (
-    get_hh_cookies,
     get_me_user,
     get_optional_me_user,
 )
@@ -41,7 +40,6 @@ from jobstack.server.scheduler import (
 )
 from jobstack.server.status import (
     check_ai_accessible,
-    check_hh_authenticated,
     check_telegram_authenticated,
 )
 from jobstack.server.users import router as users_router
@@ -458,21 +456,6 @@ async def api_status() -> dict[str, Any]:
         "ai": {"ok": ai_ok, "message": ai_msg},
         "telegram": {"ok": tg_ok, "message": tg_msg},
     }
-
-
-@app.get("/api/personal-status")
-async def api_personal_status() -> dict[str, Any]:
-    """Check and return Headhunter status for the selected me user."""
-    try:
-        user = await get_me_user(DB_PATH)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    try:
-        cookies = await get_hh_cookies(user.telegram_id, DB_PATH)
-    except ValueError as exc:
-        return {"hh": {"ok": False, "message": str(exc)}}
-    hh_ok, hh_msg = await check_hh_authenticated(cookies)
-    return {"hh": {"ok": hh_ok, "message": hh_msg}}
 
 
 @app.get("/api/jobs-status")

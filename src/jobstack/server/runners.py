@@ -266,7 +266,6 @@ async def run_hh_collection_in_background(
         except ValueError:
             queries = []
         vacancies = await fetch_vacancies(
-            None,
             queries,
         )
         if vacancies:

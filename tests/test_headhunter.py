@@ -5,19 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
 from jobstack.agent.batch import ContextBudget
-from jobstack.headhunter.auth import (
-    check_hh_auth,
-    get_firefox_binary,
-    is_unauthenticated,
-    make_hh_session,
-)
 from jobstack.headhunter.enrich import (
     _parse_responsibilities_response,
     enrich_hh_responsibilities,
@@ -176,54 +169,6 @@ def test_save_normalized_ads_persists_enriched_responsibilities(
     ).fetchone()
     assert row is not None
     assert row[0] == "- Веди проект\n- Соблюдай сроки"
-
-
-def test_get_firefox_binary() -> None:
-    """Assert binary path resolution checks fallback paths."""
-    with patch("os.getenv", return_value="/custom/firefox/path"):
-        with patch("pathlib.Path.exists", return_value=True):
-            assert get_firefox_binary() == "/custom/firefox/path"
-
-
-def test_is_unauthenticated() -> None:
-    """Assert is_unauthenticated flags unauthenticated states."""
-    driver = MagicMock()
-    driver.current_url = "https://hh.ru/account/login"
-    assert is_unauthenticated(driver) is True
-
-    driver.current_url = "https://hh.ru/applicant/my_resumes"
-    driver.find_elements.return_value = []
-    assert is_unauthenticated(driver) is False
-
-
-def test_check_hh_auth(tmp_path: Path) -> None:
-    """Assert check_hh_auth parses status correctly."""
-    cookies_path = tmp_path / "hh_cookies.json"
-    status, msg = check_hh_auth(cookies_path, "https://hh.ru/")
-    assert status is False
-    assert "missing" in msg
-
-    cookies_path.write_text(json.dumps([{"name": "test", "value": "val"}]))
-    with patch("jobstack.headhunter.auth.make_hh_session") as mock_session:
-        mock_driver = MagicMock()
-        mock_driver.current_url = "https://hh.ru/applicant/my_resumes"
-        mock_driver.find_elements.return_value = []
-        mock_session.return_value.__enter__.return_value = mock_driver
-
-        status, msg = check_hh_auth(cookies_path, "https://hh.ru/")
-        assert status is True
-        assert msg == "Authenticated"
-
-
-@patch("selenium.webdriver.Firefox")
-def test_make_hh_session(mock_ff: MagicMock) -> None:
-    """Assert make_hh_session instantiates and injects cookies."""
-    mock_driver = MagicMock()
-    mock_ff.return_value = mock_driver
-    cookies = [{"name": "foo", "value": "bar", "domain": ".hh.ru"}]
-    with make_hh_session(cookies, "https://hh.ru/") as driver:
-        assert driver == mock_driver
-    mock_driver.quit.assert_called_once()
 
 
 def test_find_first_ld_json() -> None:

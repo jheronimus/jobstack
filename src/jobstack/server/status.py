@@ -3,12 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
-import urllib.error
-import urllib.request
-from typing import Any
-
-import anyio
 
 from jobstack.agent.prompt import execute_prompt
 from jobstack.settings import (
@@ -77,49 +71,3 @@ async def check_telegram_authenticated() -> tuple[bool, str]:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Telegram authentication check failed: %s", exc)
         return False, f"Telegram client connection error: {exc}"
-
-
-async def check_hh_authenticated(
-    cookies: list[dict[str, Any]] | None,
-) -> tuple[bool, str]:
-    """Verify Headhunter cookies and reachability without a browser.
-
-    Checks cookie expiry first (instant), then validates that the
-    cookies can reach HH.ru with a lightweight HTTP request (~1 s).
-    The scheduled HH jobs provide the deep browser-level validation.
-    """
-    if not cookies:
-        return False, "No Headhunter cookies provided."
-
-    now = time.time()
-    auth_keys = frozenset({"hhuid", "hhtoken", "hhul"})
-    has_auth = any(
-        c.get("name") in auth_keys
-        and isinstance(c.get("expirationDate"), (int, float))
-        and c["expirationDate"] > now
-        for c in cookies
-    )
-    if not has_auth:
-        return False, "Headhunter cookies are missing or expired."
-
-    cookie_str = "; ".join(f"{c['name']}={c['value']}" for c in cookies)
-    try:
-        await anyio.to_thread.run_sync(lambda: _hh_http_check(cookie_str, timeout=5))
-    except OSError:
-        return False, "Headhunter cookies are valid, but hh.ru is unreachable."
-
-    return True, "Authenticated"
-
-
-def _hh_http_check(cookie_str: str, *, timeout: float) -> None:
-    """Issue a lightweight GET to hh.ru with the session cookies."""
-    req = urllib.request.Request(
-        "https://hh.ru/",
-        headers={
-            "Cookie": cookie_str,
-            "User-Agent": (
-                "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
-            ),
-        },
-    )
-    urllib.request.urlopen(req, timeout=timeout).close()

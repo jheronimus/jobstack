@@ -2,7 +2,6 @@ FROM python:3.14-alpine
 
 RUN echo "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" >> /etc/apk/repositories \
     && apk add --no-cache \
-    firefox-esr \
     ca-certificates \
     curl \
     wget

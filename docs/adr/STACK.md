@@ -24,11 +24,10 @@ lighter one wins.
 
 | Library | Role |
 |---|---|
-| `playwright` (Chromium) | HH.ru search and cookie-backed browser automation |
-| `httpx` | Fetch public HH.ru detail pages for JSON-LD parsing |
+| `curl-cffi` | Fetch HH.ru search and vacancy pages with browser TLS/HTTP2 impersonation |
 
-The HH API is not used. Playwright is intentionally retained because browser
-automation is a near-term product requirement, not speculative scale work.
+No HH API and no browser automation: fetching is plain HTTPS with a
+browser-shaped network fingerprint.
 
 ## LLM
 

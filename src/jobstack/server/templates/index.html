@@ -107,19 +107,10 @@
         </div>
         <div class="status-message" id="msg-tg">Checking Telethon session status...</div>
       </div>
-
-      <!-- Headhunter Status Check -->
-      <div class="status-card" id="card-hh">
-        <div class="status-header">
-          <span class="status-title">Headhunter Auth</span>
-          <span class="status-badge checking" id="badge-hh">Checking...</span>
-        </div>
-        <div class="status-message" id="msg-hh">Checking Headhunter session cookies...</div>
-      </div>
     </div>
 
     <div style="display: flex; justify-content: flex-end; margin-top: -1rem; margin-bottom: 2rem;">
-      <button class="btn btn-secondary" onclick="checkStatus(); checkPersonalStatus();">Refresh Status</button>
+      <button class="btn btn-secondary" onclick="checkStatus();">Refresh Status</button>
     </div>
 
     {{ render_job_table(shared_jobs) }}
@@ -351,34 +342,6 @@
     }
   }
 
-  async function checkPersonalStatus() {
-    const badgeHh = document.getElementById('badge-hh');
-    const msgHh = document.getElementById('msg-hh');
-    if (!badgeHh || !msgHh) return;
-
-    badgeHh.className = "status-badge checking";
-    badgeHh.innerText = "Checking...";
-
-    try {
-      const response = await fetch(`${ROOT_PATH}/api/personal-status`);
-      const data = await response.json();
-
-      if (data.hh.ok) {
-        badgeHh.className = "status-badge ok";
-        badgeHh.innerText = "AUTHORIZED";
-        msgHh.innerText = "Headhunter session is active.";
-      } else {
-        badgeHh.className = "status-badge error";
-        badgeHh.innerText = "OFFLINE";
-        msgHh.innerText = data.hh.message;
-      }
-    } catch (err) {
-      badgeHh.className = "status-badge error";
-      badgeHh.innerText = "ERROR";
-      msgHh.innerText = "Failed to fetch personal status.";
-    }
-  }
-
   function toggleRepeatHours() {
     const repeatSelect = document.getElementById('schedule-repeat');
     const repeatHoursInput = document.getElementById('schedule-repeat-hours');
@@ -558,7 +521,6 @@
   // Poll existing running jobs on page load
   window.addEventListener('DOMContentLoaded', () => {
     checkStatus();
-    checkPersonalStatus();
 
     document.querySelectorAll('[data-status-for]').forEach(badge => {
       const status = badge.innerText.trim();

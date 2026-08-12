@@ -10,8 +10,8 @@ Three stages run in sequence. Global Telegram collection runs hourly on its own 
 **Output:** `ads` table populated with structured, deduplicated job ads
 
 1. **Fetch Telegram globally (hourly)** — Telethon collects configured channels.
-2. **Fetch HH.ru per user** — Playwright searches with that user's browser
-   session and search settings.
+2. **Fetch HH.ru per user** — headless HTTP (curl_cffi) fetches search results
+   and vacancy pages using the global search settings.
 3. **Dedup** — Telegram message IDs and HH vacancy IDs are checked against the
    shared `ads` table. Already-seen items are dropped.
 4. **Normalize** — For Telegram, the AI filter applies generic, user-agnostic rules to prune non-tech-role ads, promotions, spam, and non-jobs, then extracts heuristics (work mode, salary, contacts) to create a clean shared pool.

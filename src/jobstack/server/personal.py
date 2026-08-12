@@ -1,8 +1,7 @@
-"""Selected-user boundary for personal settings and HH access."""
+"""Selected-user boundary for personal settings."""
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,29 +102,6 @@ async def get_optional_me_user(db_path: Path) -> PersonalUser | None:
     if len(rows) > 1:
         raise ValueError(f"Expected one approved me user; found {len(rows)}.")
     return PersonalUser(**_personal_values(rows[0]))
-
-
-async def _hh_cookie_json(user_id: int, db_path: Path) -> str:
-    """Return raw HH cookie JSON for a user; raise if missing."""
-    async with aiosqlite.connect(db_path, timeout=5.0) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            "SELECT cookies_json FROM hh_sessions WHERE telegram_id = ?;",
-            (user_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-    if row is None:
-        raise ValueError("No Headhunter cookies set.")
-    return str(row["cookies_json"])
-
-
-async def get_hh_cookies(user_id: int, db_path: Path) -> list[dict[str, Any]]:
-    """Return parsed HH cookies for a user."""
-    raw = await _hh_cookie_json(user_id, db_path)
-    cookies = json.loads(raw)
-    if not isinstance(cookies, list):
-        raise ValueError("Stored HH cookies must be a JSON list.")
-    return cookies
 
 
 async def update_current_me_preferences(

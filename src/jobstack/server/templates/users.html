@@ -61,14 +61,13 @@
             <th>Status</th>
             <th>Me Designation</th>
             <th>Custom Prompt</th>
-            <th>Headhunter cookies</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody>
           {% if not users %}
           <tr>
-            <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 2rem;">
+            <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">
               No users registered yet. Ask a user to run <code>/start</code> in the Telegram bot to register.
             </td>
           </tr>
@@ -106,13 +105,6 @@
               <span title="{{ u.custom_prompt }}">{{ u.custom_prompt }}</span>
               {% else %}
               <span style="color: var(--text-muted); font-style: italic;">None</span>
-              {% endif %}
-            </td>
-            <td>
-              {% if u.hh_updated_at %}
-              <span class="status-message" style="color: var(--accent-green);">Active ({{ u.hh_updated_at[:16].replace('T', ' ') }})</span>
-              {% else %}
-              <span style="color: var(--text-muted); font-style: italic;">Not set</span>
               {% endif %}
             </td>
             <td>

@@ -31,7 +31,7 @@ components.
 ```
 src/jobstack/
   telegram/     Telethon client and channel subscription sync
-  headhunter/   Playwright browser automation with per-user sessions
+  headhunter/   Headless HTTP (curl_cffi) fetching of job ads
   agent/        Batched LLM classification and repair calls
   digest/       Digest builder and validator
   bot/          User preferences and digest delivery
@@ -55,7 +55,7 @@ src/jobstack/
 |---|---|---|
 | Bootstrap | DB path, bot token, Telethon API ID/hash | `.env` → `os.getenv` |
 | Global | LLM endpoint, API keys, collection schedule, prompts | DB → WebUI |
-| User | Filters, delivery schedule, HH.ru session | DB → bot menu |
+| User | Filters, delivery schedule | DB → bot menu |
 
 ## Database schema (one SQLite file)
 
@@ -66,7 +66,6 @@ src/jobstack/
 | `ads` | Global | Structured, deduplicated ad pool |
 | `users` | User | Telegram identity and status |
 | `user_prefs` | User | Filters and generated-prompt inputs |
-| `hh_sessions` | User | HH.ru browser session data |
 | `digests` | User | Digest history |
 | `pipeline_runs` | User | Checkpoint and stage statistics |
 | `collection_runs` | Global | Telegram collection checkpoint |
@@ -79,13 +78,13 @@ output. Source text is treated as untrusted data.
 
 ## HH.ru integration
 
-Playwright (Chromium, async) navigates HH.ru with per-user browser sessions.
-It searches for vacancies and collects vacancy IDs; `httpx` fetches public
-detail pages for JSON-LD parsing. The HH API is not used.
+`hh_collection` fetches public HH.ru search and vacancy pages over plain
+HTTPS using browser TLS/HTTP2 impersonation (`curl_cffi`). No real browser
+and no cookies are involved; vacancy payloads are parsed from the embedded
+JSON-LD. The HH API is not used.
 
-Browser automation is limited to `hh_collection` (fetching job ads). Resume
-raising and activity simulation were removed because they risked flagging the
-user's HH account.
+Resume raising and activity simulation were removed because they emulated
+user behavior and risked flagging the HH account.
 
 ## Multi-User model
 

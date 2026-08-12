@@ -39,9 +39,6 @@ def main() -> None:
     status_line("AI Gateway", bool(s["ai"]["ok"]), s["ai"]["message"])
     status_line("Telegram client", bool(s["telegram"]["ok"]), s["telegram"]["message"])
 
-    p = _load("/tmp/js_personal.json", {"hh": {"ok": False, "message": "unreachable"}})
-    status_line("Headhunter", bool(p["hh"]["ok"]), p["hh"]["message"])
-
     print()
     print("== Scheduler jobs ==")
     j = _load("/tmp/js_jobs.json", {"shared": [], "me": []})

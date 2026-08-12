@@ -193,8 +193,7 @@ def test_activate_ai_profile_switches_single_active() -> None:
 
 @patch("jobstack.server.app.check_ai_accessible", new_callable=AsyncMock)
 @patch("jobstack.server.app.check_telegram_authenticated", new_callable=AsyncMock)
-@patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
-def test_api_status(mock_hh: AsyncMock, mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
+def test_api_status(mock_tg: AsyncMock, mock_ai: AsyncMock) -> None:
     """Test that shared API status checks run and return expected JSON response."""
     mock_ai.return_value = (True, "Mock AI success")
     mock_tg.return_value = (False, "Mock TG unauthorized")
@@ -364,52 +363,6 @@ async def test_check_telegram_authenticated_exception(
         assert "Connection timed out" in msg
 
 
-@pytest.mark.anyio
-async def test_check_hh_authenticated_no_cookies() -> None:
-    """Test check_hh_authenticated when no cookies are provided."""
-    from jobstack.server.status import check_hh_authenticated
-
-    ok, msg = await check_hh_authenticated([])
-    assert ok is False
-    assert "No Headhunter cookies" in msg
-
-
-@pytest.mark.anyio
-async def test_check_hh_authenticated_expired_cookies() -> None:
-    """Test check_hh_authenticated when auth cookies are missing or expired."""
-    from jobstack.server.status import check_hh_authenticated
-
-    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 1}]
-    ok, msg = await check_hh_authenticated(cookies)
-    assert ok is False
-    assert "missing or expired" in msg
-
-
-@pytest.mark.anyio
-@patch("jobstack.server.status._hh_http_check")
-async def test_check_hh_authenticated_unreachable(mock_http: MagicMock) -> None:
-    """Test check_hh_authenticated when hh.ru is unreachable."""
-    from jobstack.server.status import check_hh_authenticated
-
-    mock_http.side_effect = OSError("timeout")
-    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 10**10}]
-    ok, msg = await check_hh_authenticated(cookies)
-    assert ok is False
-    assert "unreachable" in msg
-
-
-@pytest.mark.anyio
-@patch("jobstack.server.status._hh_http_check")
-async def test_check_hh_authenticated_success(mock_http: MagicMock) -> None:
-    """Test check_hh_authenticated with valid, reachable cookies."""
-    from jobstack.server.status import check_hh_authenticated
-
-    cookies = [{"name": "hhuid", "value": "x", "expirationDate": 10**10}]
-    ok, msg = await check_hh_authenticated(cookies)
-    assert ok is True
-    assert msg == "Authenticated"
-
-
 def test_update_schedule() -> None:
     """Test updating schedule updates DB and returns next run."""
     from jobstack.server.app import app
@@ -541,7 +494,7 @@ def test_dashboard_split_shared_and_me() -> None:
     assert "Digest Pipeline" not in response.text
     assert "Personal jobs" in response.text
 
-    # With me: shared stays one row, Me has HH auth + 2 personal jobs
+    # With me: shared stays one row, Me has 2 personal jobs
     async def seed() -> None:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute(
@@ -551,17 +504,12 @@ def test_dashboard_split_shared_and_me() -> None:
             await db.execute(
                 "INSERT INTO user_prefs (telegram_id, custom_prompt) VALUES (5, '');"
             )
-            await db.execute(
-                "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-                "VALUES (5, '[]', '2026-07-02T12:00:00Z');"
-            )
             await db.commit()
 
     asyncio.run(seed())
 
     response = client.get("/")
     assert response.status_code == 200
-    assert "Headhunter Auth" in response.text
     assert "Digest Pipeline" in response.text
     assert "Headhunter Collection" in response.text
 
@@ -622,44 +570,6 @@ def test_personal_runs_capture_user_id() -> None:
                 assert row["user_id"] == 6
 
         asyncio.run(verify(job.run_table, run_id))
-
-
-@patch("jobstack.server.app.check_hh_authenticated", new_callable=AsyncMock)
-def test_personal_status_loads_user_cookies(mock_hh: AsyncMock) -> None:
-    """Personal status loads selected user's cookies and passes them to HH checker."""
-    import asyncio
-
-    import aiosqlite
-
-    from jobstack.server.app import app
-    from jobstack.settings import DB_PATH
-
-    async def seed() -> None:
-        async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute(
-                "INSERT INTO users (telegram_id, status, is_me) "
-                "VALUES (9, 'approved', 1);"
-            )
-            await db.execute(
-                "INSERT INTO hh_sessions (telegram_id, cookies_json, updated_at) "
-                'VALUES (9, \'[{"name": "hh_session"}]\', '
-                "'2026-07-02T12:00:00Z');"
-            )
-            await db.commit()
-
-    asyncio.run(seed())
-    mock_hh.return_value = (True, "Authenticated")
-
-    client = TestClient(app)
-    response = client.get("/api/personal-status")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["hh"]["ok"] is True
-    assert data["hh"]["message"] == "Authenticated"
-
-    mock_hh.assert_awaited_once()
-    passed_cookies = mock_hh.call_args.args[0]
-    assert passed_cookies == [{"name": "hh_session"}]
 
 
 def test_personal_tab_conditional() -> None:

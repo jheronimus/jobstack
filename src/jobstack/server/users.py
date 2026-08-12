@@ -29,10 +29,9 @@ async def list_users(request: Request) -> HTMLResponse:
         async with db.execute(
             """
             SELECT u.telegram_id, u.telegram_name, u.full_name, u.status, u.is_me,
-                   p.custom_prompt, s.updated_at as hh_updated_at
+                   p.custom_prompt
             FROM users u
             LEFT JOIN user_prefs p ON u.telegram_id = p.telegram_id
-            LEFT JOIN hh_sessions s ON u.telegram_id = s.telegram_id
             ORDER BY u.is_me DESC, u.status, u.telegram_id;
             """
         ) as cursor:
