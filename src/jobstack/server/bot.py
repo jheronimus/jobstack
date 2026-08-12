@@ -52,7 +52,7 @@ async def start_bot_task(
             # handle_signals=False keeps SIGTERM/SIGINT owned by uvicorn.
             # aiogram's default handler would shadow uvicorn's, so a SIGTERM
             # would stop polling but never trigger graceful shutdown, and
-            # podman would escalate to SIGKILL after its stop grace.
+            # docker would escalate to SIGKILL after its stop grace.
             await dp.start_polling(bot, handle_signals=False)
         except Exception as exc:  # noqa: BLE001
             logger.error("Telegram Bot polling failed: %s", exc)

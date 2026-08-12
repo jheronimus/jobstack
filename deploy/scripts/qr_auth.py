@@ -4,7 +4,7 @@
 Run inside a throwaway container on the deploy host (via `just auth`) so no
 session file is ever created on the laptop:
 
-  podman run --rm -it --entrypoint python <image> deploy/podman/qr_auth.py
+  docker run --rm -it --entrypoint python <image> deploy/scripts/qr_auth.py
 
 The script connects with the credentials the host .env already provides
 (TG_API_ID / TG_API_HASH), prints a QR code to stdout, and waits for it to

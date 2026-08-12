@@ -40,8 +40,8 @@ Edit `deploy.cfg` (gitignored):
 just setup
 ```
 
-Installs podman, Caddy, and a persistent `jobstack` service (OpenRC on Alpine,
-systemd on Debian/Ubuntu), then deploys the current image.
+Installs Docker and Caddy, then runs the `jobstack` container with
+`--restart unless-stopped` so Docker keeps it alive across reboots.
 
 ### 4. Write the host environment file
 
@@ -69,7 +69,7 @@ involved:
 just auth
 ```
 
-It runs `deploy/podman/qr_auth.py` inside a throwaway container that mounts
+It runs `deploy/scripts/qr_auth.py` inside a throwaway container that mounts
 the host config dir, so the session is written straight into
 `TELEGRAM_SESSION_PATH` on the host — no session file is ever created on the
 laptop. The service is restarted and it verifies that the Telegram status

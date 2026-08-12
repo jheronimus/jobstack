@@ -1,6 +1,7 @@
 #!/bin/sh
-# Provision jobstack on Debian/Ubuntu (systemd): podman, caddy, persistent
-# service, scoped passwordless sudo for `just update`.
+# Provision jobstack on Debian/Ubuntu (systemd): docker, caddy, the
+# jobstack container (kept alive by docker's restart policy), scoped
+# passwordless sudo for `just update`.
 # Usage: debian.sh <site-host> <remote-src> <staging>
 set -e
 
@@ -21,7 +22,19 @@ if ! id -u agent >/dev/null 2>&1; then
 fi
 
 apt-get update
-apt-get install -y podman sudo gnupg
+apt-get install -y docker.io sudo gnupg
+systemctl enable docker
+systemctl start docker
+
+# Drop the legacy podman-based systemd service: the container is now managed
+# directly by docker via --restart unless-stopped.
+if [ -f /etc/systemd/system/jobstack.service ]; then
+	systemctl stop jobstack 2>/dev/null || true
+	systemctl disable jobstack 2>/dev/null || true
+	rm -f /etc/systemd/system/jobstack.service /etc/jobstack.env
+	systemctl daemon-reload
+	echo "[debian] removed legacy jobstack systemd service"
+fi
 
 # Caddy is not in the default Debian/Ubuntu repos; add the official repo.
 if ! command -v caddy >/dev/null 2>&1; then
@@ -34,15 +47,10 @@ if ! command -v caddy >/dev/null 2>&1; then
 	apt-get install -y caddy
 fi
 
-# Persistence via systemd.
-cp "$deploy/systemd/jobstack.service" /etc/systemd/system/jobstack.service
-systemctl daemon-reload
-systemctl enable jobstack
-
 # Passwordless escalation for `just update`, scoped to the maintenance
 # commands it runs (no shell, no arbitrary commands).
 printf '%s\n' \
-	'%sudo ALL=(root) NOPASSWD: /usr/bin/tar, /bin/tar, /usr/bin/cp, /bin/cp, /usr/bin/chown, /bin/chown, /usr/bin/chmod, /bin/chmod, /usr/bin/mkdir, /bin/mkdir, /usr/bin/tee, /bin/tee, /usr/bin/podman, /bin/podman, /usr/bin/systemctl, /bin/systemctl' \
+	'%sudo ALL=(root) NOPASSWD: /usr/bin/tar, /bin/tar, /usr/bin/cp, /bin/cp, /usr/bin/chown, /bin/chown, /usr/bin/chmod, /bin/chmod, /usr/bin/mkdir, /bin/mkdir, /usr/bin/tee, /bin/tee, /usr/bin/docker, /bin/docker' \
 	>/etc/sudoers.d/jobstack
 chmod 0440 /etc/sudoers.d/jobstack
 

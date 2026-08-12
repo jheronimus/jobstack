@@ -2,7 +2,7 @@
 """One-off interactive Telegram authorization for jobstack (code-based fallback).
 
 This is the code-based login path; `just auth` now uses the QR flow
-(deploy/podman/qr_auth.py). Run this helper manually only when you prefer
+(deploy/scripts/qr_auth.py). Run this helper manually only when you prefer
 entering a login code (and 2FA password) over scanning a QR. It:
   1. Authorizes the Telethon user session used for channel retrieval.
   2. Verifies the aiogram bot token used for digest delivery and sends a
@@ -10,7 +10,7 @@ entering a login code (and 2FA password) over scanning a QR. It:
 
 The script blocks on input() for the login code (and 2FA password when
 enabled), so it must run with an attached terminal:
-  podman run --rm -it --entrypoint python <image> deploy/podman/auth.py
+  docker run --rm -it --entrypoint python <image> deploy/scripts/auth.py
 
 Credentials come from the environment file the service already uses:
   TELEGRAM_API_ID / TG_API_ID, TELEGRAM_API_HASH / TG_API_HASH,

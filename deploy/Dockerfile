@@ -31,4 +31,4 @@ ENV TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session
 EXPOSE 8000
 
 USER jobstack
-ENTRYPOINT ["python", "deploy/podman/entrypoint.py"]
+ENTRYPOINT ["python", "deploy/scripts/entrypoint.py"]

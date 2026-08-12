@@ -1,2 +1,0 @@
-# Override the container-owner user (defaults to agent).
-# JOBSTACK_USER="agent"

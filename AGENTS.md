@@ -59,5 +59,5 @@ The gate is automatically enforced locally on `git push` via a pre-push hook
 
 - `docs/adr/RULES.md` — project-level principles
 - `docs/DIGEST.md` — Telegram digest presentation contract
-- `just setup` — provision a host (podman, persistent init, Caddy) once
+- `just setup` — provision a host (Docker, Caddy) once
 - `just update` — pull the CI-built GHCR image to the host, restart, verify
