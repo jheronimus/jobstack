@@ -70,7 +70,14 @@ def _fetch_vacancies_sync(
     session = _new_session()
     try:
         vacancy_ids = _collect_vacancy_ids(session, search_queries, limit_per_query)
-        for vid in vacancy_ids:
+        logger.info(
+            "HH fetch: %d unique vacancy ids from %d query/queries",
+            len(vacancy_ids),
+            len(search_queries),
+        )
+        skipped = 0
+        total = len(vacancy_ids)
+        for index, vid in enumerate(vacancy_ids, start=1):
             try:
                 html = _get_with_retry(
                     session,
@@ -83,8 +90,18 @@ def _fetch_vacancies_sync(
                     payload["_vacancy_id"] = vid
                     payload["_url"] = f"{HH_BASE}/vacancy/{vid}"
                     vacancies.append(payload)
+                else:
+                    skipped += 1
             except Exception:  # noqa: BLE001
-                continue
+                skipped += 1
+            if index % 10 == 0 or index == total:
+                logger.info(
+                    "HH fetch progress: %d/%d vacancy pages, %d jobs fetched",
+                    index,
+                    total,
+                    len(vacancies),
+                )
+        logger.info("HH fetch done: fetched=%d skipped=%d", len(vacancies), skipped)
     finally:
         session.close()
     return vacancies
@@ -117,6 +134,7 @@ def _collect_vacancy_ids(
     vids: list[str] = []
     seen: set[str] = set()
     for query in search_queries:
+        query_start = len(vids)
         query_count = 0
         for page in range(5):
             if query_count >= limit_per_query:
@@ -134,8 +152,20 @@ def _collect_vacancy_ids(
                 query_count = _extract_ids_from_html(
                     html, vids, seen, query_count, limit_per_query
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "HH search page failed for query=%r page=%d: %s",
+                    query,
+                    page,
+                    exc,
+                )
                 break
+        logger.info(
+            "HH search query=%r found=%d ids (cumulative %d)",
+            query,
+            len(vids) - query_start,
+            len(vids),
+        )
     return vids
 
 
