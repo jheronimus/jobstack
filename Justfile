@@ -11,6 +11,10 @@ set dotenv-filename := "deploy.cfg"
 # SSH host alias from ~/.ssh/config
 remote := env("DEPLOY_REMOTE", "my-host")
 
+# User owning the jobstack dirs on the host. Created as uid 1001 by
+# `just setup`; the SSH user only needs passwordless doas/sudo.
+deploy_user := env("DEPLOY_USER", "agent")
+
 # Remote directory holding the code checkout
 remote_src := env("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
 
@@ -25,10 +29,6 @@ ghcr_user := env("DEPLOY_GHCR_USER", "jheronimus")
 
 # WebUI URL to verify after restart
 deploy_url := env("DEPLOY_URL", "http://my-host.local/jobstack/")
-
-# Phone number of the Telegram account used for channel retrieval (optional).
-# `just auth` prefills it so you only have to type the login code.
-phone := env("DEPLOY_TG_PHONE", "")
 
 # Host directories mounted into the container (config holds the Telegram
 # session, data holds the SQLite database).
@@ -98,9 +98,9 @@ update TAG='latest':
     ssh {{ remote }} "$esc -n mkdir -p {{ remote_src }}"
     COPYFILE_DISABLE=1 tar --no-xattrs -czf - --exclude='.DS_Store' deploy/ \
       | ssh {{ remote }} "$esc -n tar xzf - -C {{ remote_src }} \
-          && $esc -n chown -R agent:agent {{ remote_src }}"
+          && $esc -n chown -R {{ deploy_user }}:{{ deploy_user }} {{ remote_src }}"
     ssh {{ remote }} "$esc -n cp -n {{ remote_src }}/deploy/env.example {{ remote_src }}/.env"
-    ssh {{ remote }} "$esc -n chown agent:agent {{ remote_src }}/.env && $esc -n chmod 600 {{ remote_src }}/.env"
+    ssh {{ remote }} "$esc -n chown {{ deploy_user }}:{{ deploy_user }} {{ remote_src }}/.env && $esc -n chmod 600 {{ remote_src }}/.env"
     printf '%s' "$DEPLOY_GHCR_PAT" | ssh {{ remote }} "$esc -n podman login ghcr.io -u {{ ghcr_user }} --password-stdin"
     ssh {{ remote }} "$esc -n podman pull \"$image_ref\""
     if [ "$os" = "alpine" ]; then
@@ -126,28 +126,39 @@ update TAG='latest':
     echo "TIMEOUT: WebUI never came up after restart" >&2
     exit 1
 
-# Authorize the Telegram user session and verify the digest-delivery bot.
-# Runs interactively in a throwaway container: you'll be prompted for the
-# login code (and 2FA password if enabled). Prefill the phone number in
-# deploy.cfg as DEPLOY_TG_PHONE to skip typing it. Stops and restarts the
-# service around the login so the running app does not hold the session DB.
-auth:
+# Authorize the Telegram user session via QR login, entirely on the deploy
+# host. Runs the QR auth script inside a throwaway container that mounts the
+# host config dir, so the session is written straight into
+# TELEGRAM_SESSION_PATH on the host — no session file is ever created on the
+# laptop. Scan the printed QR with the phone's Telegram app (account used for
+# channel retrieval); no login codes are involved. The service is restarted
+# and the Telegram status endpoint verified afterwards.
+auth TAG='latest':
     #!/bin/bash
+    set -euo pipefail
     os="$(ssh {{ remote }} "sed -n 's/^ID=//p' /etc/os-release | tr -d '\"'")"
     esc="sudo"; svc="systemctl"
     if [ "$os" = "alpine" ]; then esc="doas"; svc="rc-service"; fi
-    ssh {{ remote }} "$esc -n podman pull {{ image }}" || true
+    image_ref="{{ image }}:{{ TAG }}"
     ssh {{ remote }} "$esc -n $svc jobstack stop || true"
     ssh -t {{ remote }} "$esc podman run --rm -it \
-        --name jobstack-auth \
         --user 1001:1001 \
         --env-file {{ remote_src }}/.env \
-        -e TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session \
-        -e DEPLOY_TG_PHONE='{{ phone }}' \
         -v {{ config_dir }}:/etc/jobstack \
-        -v {{ data_dir }}:/var/lib/jobstack \
-        --entrypoint python {{ image }} deploy/podman/auth.py"
+        -e TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session \
+        --entrypoint python \
+        \"$image_ref\" deploy/podman/qr_auth.py"
     ssh {{ remote }} "$esc -n $svc jobstack start"
+    for _ in $(seq 1 30); do
+      if ssh {{ remote }} "$esc -n curl -sf -m 5 http://127.0.0.1:8000/jobstack/api/status" \
+          | grep -q '"telegram":{"ok":true'; then
+        echo "Telegram session authorized and live"
+        exit 0
+      fi
+      sleep 2
+    done
+    echo "TIMEOUT: Telegram session did not come up after restart" >&2
+    exit 1
 
 # Show service status on the deploy host plus the same integration and
 # per-job statuses the dashboard renders, so a quick check surfaces

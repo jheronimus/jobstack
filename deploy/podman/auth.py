@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""One-off interactive Telegram authorization for jobstack.
+"""One-off interactive Telegram authorization for jobstack (code-based fallback).
 
-Run inside a throwaway container (via `just auth`) to:
-  1. Authorize the Telethon user session used for channel retrieval.
-  2. Verify the aiogram bot token used for digest delivery and send a
+This is the code-based login path; `just auth` now uses the QR flow
+(deploy/podman/qr_auth.py). Run this helper manually only when you prefer
+entering a login code (and 2FA password) over scanning a QR. It:
+  1. Authorizes the Telethon user session used for channel retrieval.
+  2. Verifies the aiogram bot token used for digest delivery and sends a
      test message to the designated "me" user when one exists.
 
 The script blocks on input() for the login code (and 2FA password when

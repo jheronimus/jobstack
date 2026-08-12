@@ -60,17 +60,20 @@ TG_API_HASH=
 
 ### 5. Authorize Telegram
 
-`just auth` logs the user client into Telegram interactively (phone, login
-code, and 2FA password if enabled), writes the session the container uses for
-channel retrieval, then verifies the bot token and sends a test message to the
-*me* user:
+`just auth` authorizes the user client via QR login, entirely on the deploy
+host, and restarts the service. Scan the printed QR with the Telegram app on
+the phone (on the account used for channel retrieval); no login code is
+involved:
 
 ```sh
 just auth
 ```
 
-To skip typing the phone number each time, set `DEPLOY_TG_PHONE` in
-`deploy.cfg`. The command stops and restarts the service around the login.
+It runs `deploy/podman/qr_auth.py` inside a throwaway container that mounts
+the host config dir, so the session is written straight into
+`TELEGRAM_SESSION_PATH` on the host — no session file is ever created on the
+laptop. The service is restarted and it verifies that the Telegram status
+reports *Authenticated*.
 
 ### 6. First-run configuration
 

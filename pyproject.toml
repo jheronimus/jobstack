@@ -16,6 +16,7 @@ dependencies = [
     "croniter>=2.0.0",
     "selenium>=4.20.0",
     "aiogram>=3.29.1",
+    "qrcode>=8.0",
 ]
 
 [dependency-groups]
