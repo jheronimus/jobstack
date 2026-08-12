@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 from functools import partial
@@ -35,6 +36,15 @@ DETAIL_DELAY_SECONDS = 1.0
 def _new_session() -> http.Session:
     """Create a curl_cffi session impersonating a real Chrome client."""
     return http.Session(impersonate=IMPERSONATE, timeout=20.0)
+
+
+def _jitter(base: float) -> float:
+    """Randomize a base delay so request pacing is not deterministic.
+
+    Deterministic inter-request delays are a classic bot signature; a
+    jittered window (here 0.5x-1.6x of the base) looks far more human.
+    """
+    return round(base * random.uniform(0.5, 1.6), 2)
 
 
 async def fetch_vacancies(
@@ -67,7 +77,7 @@ def _fetch_vacancies_sync(
                     f"{HH_BASE}/vacancy/{vid}",
                     label=f"HH vacancy page {vid}",
                 )
-                time.sleep(DETAIL_DELAY_SECONDS)
+                time.sleep(_jitter(DETAIL_DELAY_SECONDS))
                 payload = find_first_ld_json(html)
                 if payload and payload.get("@type") == "JobPosting":
                     payload["_vacancy_id"] = vid
@@ -120,7 +130,7 @@ def _collect_vacancy_ids(
             url = f"{HH_BASE}{SEARCH_PATH}?{urlencode(params)}"
             try:
                 html = _get_with_retry(session, url, label=f"HH search page {url}")
-                time.sleep(PAGE_DELAY_SECONDS)
+                time.sleep(_jitter(PAGE_DELAY_SECONDS))
                 query_count = _extract_ids_from_html(
                     html, vids, seen, query_count, limit_per_query
                 )

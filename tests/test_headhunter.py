@@ -266,6 +266,17 @@ async def test_fetch_vacancies() -> None:
     assert vacancies[0]["title"] == "Lead"
 
 
+def test_jitter_stays_within_window() -> None:
+    """Assert _jitter keeps delays inside the randomized window."""
+    from jobstack.headhunter.fetch import _jitter
+
+    for base in (0.0, 1.0, 1.5):
+        for _ in range(100):
+            delay = _jitter(base)
+            assert delay >= 0.5 * base - 1e-9
+            assert delay <= 1.6 * base + 1e-9
+
+
 class _FakeRunPromptBatch:
     """Async-callable stand-in for run_prompt_batch."""
 
