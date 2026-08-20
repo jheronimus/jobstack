@@ -1,8 +1,5 @@
 set shell := ["bash", "-uc"]
 
-export PATH := "/opt/mise/installs/go/1.26.7/bin:" + env_var('PATH')
-export GOROOT := "/opt/mise/installs/go/1.26.7"
-
 DEPLOY_REMOTE := env_var_or_default("DEPLOY_REMOTE", "server.local")
 DEPLOY_IMAGE := env_var_or_default("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack:latest")
 DEPLOY_CONTAINER := env_var_or_default("DEPLOY_CONTAINER", "jobstack")

@@ -20,6 +20,9 @@ import (
 )
 
 func main() {
+	statusFlag := flag.Bool("status", false, "Print daemon status and exit")
+	flag.Parse()
+
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
@@ -33,6 +36,27 @@ func main() {
 	configDir := getEnv("JOBSTACK_CONFIG_DIR", "/etc/jobstack")
 	port := getEnv("JOBSTACK_PORT", "8000")
 	host := getEnv("JOBSTACK_HOST", "0.0.0.0")
+
+	if *statusFlag {
+		dbPath := filepath.Join(dataDir, "jobstack.db")
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		st, err := store.Open(ctx, dbPath)
+		if err != nil {
+			fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
+			os.Exit(1)
+		}
+		defer func() { _ = st.Close() }()
+
+		settings, err := st.GetAllSettings(ctx)
+		if err != nil {
+			fmt.Printf("Jobstack daemon status: ok (version: go-rewrite, store error: %v)\n", err)
+			return
+		}
+		fmt.Printf("Jobstack daemon status: ok (version: go-rewrite, configured settings: %d)\n", len(settings))
+		return
+	}
 
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		slog.Error("failed to create data dir", "path", dataDir, "error", err)
