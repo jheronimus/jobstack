@@ -20,17 +20,14 @@ import (
 )
 
 func main() {
-	statusFlag := flag.Bool("status", false, "Print daemon status and exit")
+	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
+	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
-
-	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
-	statusFlag := flag.Bool("status", false, "Print database stats and exit")
-	flag.Parse()
 
 	dataDir := getEnv("JOBSTACK_DATA_DIR", "/var/lib/jobstack")
 	configDir := getEnv("JOBSTACK_CONFIG_DIR", "/etc/jobstack")
