@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
+	"jobstack/internal/fetch/telegram"
 	"jobstack/internal/store"
 )
 
@@ -21,7 +25,12 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
+	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
+	statusFlag := flag.Bool("status", false, "Print database stats and exit")
+	flag.Parse()
+
 	dataDir := getEnv("JOBSTACK_DATA_DIR", "/var/lib/jobstack")
+	configDir := getEnv("JOBSTACK_CONFIG_DIR", "/etc/jobstack")
 	port := getEnv("JOBSTACK_PORT", "8000")
 	host := getEnv("JOBSTACK_HOST", "0.0.0.0")
 
@@ -34,23 +43,41 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	slog.Info("initializing database store", "path", dbPath)
+	slog.Info("opening database store", "path", dbPath)
 	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		slog.Error("failed to open database store", "error", err)
 		os.Exit(1)
 	}
-	defer func() {
-		if err := st.Close(); err != nil {
-			slog.Error("failed to close store", "error", err)
-		}
-	}()
+	defer func() { _ = st.Close() }()
 
+	// Handle one-off CLI flags
+	if *statusFlag {
+		printStatus(ctx, st)
+		return
+	}
+
+	if *fetchTG {
+		runTelegramFetch(ctx, st, configDir)
+		return
+	}
+
+	// Default daemon mode: HTTP server
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok","version":"go-rewrite"}`))
+	})
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		pending, err := st.GetPendingRawAds(r.Context(), 1000)
+		pendingCount := len(pending)
+		if err != nil {
+			pendingCount = -1
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"status":"ok","pending_ads":%d}`, pendingCount)
 	})
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -88,6 +115,82 @@ func main() {
 	}
 
 	slog.Info("jobstack daemon stopped cleanly")
+}
+
+func printStatus(ctx context.Context, st *store.Store) {
+	pending, err := st.GetPendingRawAds(ctx, 1000)
+	if err != nil {
+		slog.Error("failed to query pending ads", "error", err)
+		return
+	}
+	providers, _ := st.GetActiveProviders(ctx)
+	fmt.Printf("Jobstack Status:\n- Pending raw ads: %d\n- Active AI providers: %d\n", len(pending), len(providers))
+}
+
+func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
+	slog.Info("starting Telegram fetch job")
+
+	sessionPath := findSessionFile(configDir)
+	if sessionPath == "" {
+		slog.Error("no telegram .session file found in config dir", "config_dir", configDir)
+		os.Exit(1)
+	}
+	slog.Info("found telegram session file", "path", sessionPath)
+
+	appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
+	appHash := getEnv("TG_API_HASH", "")
+
+	cfg := telegram.ClientConfig{
+		AppID:       appID,
+		AppHash:     appHash,
+		SessionPath: sessionPath,
+	}
+
+	fetcher := telegram.NewFetcher(cfg)
+
+	channelsRaw, _ := st.GetSetting(ctx, "telegram_channels")
+	var channels []telegram.ChannelTarget
+	if channelsRaw != "" {
+		_ = json.Unmarshal([]byte(channelsRaw), &channels)
+	}
+
+	if len(channels) == 0 {
+		slog.Warn("no telegram_channels found in settings; use WebUI or settings to configure channels")
+		return
+	}
+
+	totalSaved := 0
+	for _, ch := range channels {
+		slog.Info("fetching channel", "username", ch.Username, "id", ch.ID, "category", ch.Category)
+		saved, err := fetcher.FetchAndStoreChannel(ctx, st, ch, 50)
+		if err != nil {
+			slog.Error("failed to fetch channel", "channel", ch.Username, "error", err)
+			continue
+		}
+		slog.Info("fetched channel", "channel", ch.Username, "new_ads", saved)
+		totalSaved += saved
+	}
+
+	slog.Info("Telegram fetch job completed", "total_new_ads", totalSaved)
+}
+
+func findSessionFile(configDir string) string {
+	candidates := []string{
+		filepath.Join(configDir, "telegram.session"),
+		filepath.Join(configDir, "session.session"),
+		filepath.Join(configDir, "anon.session"),
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	// Check directory glob
+	matches, _ := filepath.Glob(filepath.Join(configDir, "*.session"))
+	if len(matches) > 0 {
+		return matches[0]
+	}
+	return ""
 }
 
 func getEnv(key, defaultVal string) string {
