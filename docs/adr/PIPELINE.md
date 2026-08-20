@@ -1,77 +1,66 @@
 # Pipeline
 
-Three stages run in sequence. Global Telegram collection runs hourly on its own scheduler, producing a shared, user-agnostic pool of normalized ads. HH.ru collection, classification, and digest delivery run per-user.
+## Problem
 
----
+Layered and fragmented pipeline abstractions waste LLM tokens, make error recovery difficult,
+and introduce points of failure where job postings can be silently dropped.
 
-## Stage 1 — Collection and normalization
+## Solution
 
-**Input:** raw Telegram messages (global, hourly) + HH.ru browser results (per user) since last checkpoint
-**Output:** `ads` table populated with structured, deduplicated job ads
+Jobstack executes a clean, sequential 4-stage pipeline orchestrated by a background scheduler:
 
-1. **Fetch Telegram globally (hourly)** — Telethon collects configured channels.
-2. **Fetch HH.ru per user** — headless HTTP (curl_cffi) fetches search results
-   and vacancy pages using the global search settings.
-3. **Dedup** — Telegram message IDs and HH vacancy IDs are checked against the
-   shared `ads` table. Already-seen items are dropped.
-4. **Normalize** — For Telegram, the AI filter applies generic, user-agnostic rules to prune non-tech-role ads, promotions, spam, and non-jobs, then extracts heuristics (work mode, salary, contacts) to create a clean shared pool.
-5. **Persist** — Ads written to `ads` table; domain comes from the Telegram
-   source folder or the HH.ru search settings.
+```
+[ Telegram / HH ]
+       │ (1. Fetch)
+       ▼
+   ┌───────┐
+   │  ads  │ (Raw Payloads & Fingerprints)
+   └───┬───┘
+       │ (2. Deterministic Filter + Normalization Prompt)
+       ▼
+   ┌───────┐
+   │ jobs  │ (Structured Vacancies)
+   └───┬───┘
+       │ (3. Classification Prompt)
+       ▼
+ [ Scored Matches ]
+       │ (4. Go Template Rendering)
+       ▼
+   ┌─────────┐
+   │ digests │ (Delivered via Telegram Bot)
+   └─────────┘
+```
 
-The WebUI manages global source channels and their domains. On startup or a
-WebUI signal, Telethon synchronises the daemon account's subscriptions and
-matching Telegram folders. The source folder supplies an ad's canonical domain.
+### Stage 1: Ingestion
+- Ingests raw posts from Telegram channels and HeadHunter search queries.
+- Computes SHA-256 fingerprint of cleaned raw text.
+- Inserts new rows into `ads` table with `ON CONFLICT(id) DO NOTHING` and `fingerprint` index check to drop duplicate reposts.
 
----
+### Stage 2: Normalization
+- Applies cheap deterministic pre-filters (prunes spam, crypto, webinars, promo).
+- Executes the *Normalization Prompt* on pending raw ads to extract structured fields (title, employer, location, work mode, salary, clean body).
+- Persists structured records into the `jobs` table (`ads_id` 1:1 foreign key).
+- Marks raw record in `ads` as processed.
 
-## Stage 2 — Classification (per user)
+### Stage 3: Classification
+- Loads unprocessed entries from `jobs`.
+- Executes the *Classification Prompt* with single-user criteria, target roles, and rubric.
+- Assigns relevance score and fit tier (`Рекомендую`, `Можно рассмотреть`, `На всякий случай`) with fit rationale.
 
-**Input:** today's `ads` pool + `user_prefs` for this user
-**Output:** in-memory classification results
+### Stage 4: Digest Assembly & Delivery
+- Renders matching vacancies into the daily summary using the Go text template.
+- Deterministically enforces Telegram character boundaries (max 4096 chars) and parse mode escaping.
+- Delivers the digest via Telegram Bot API to the configured Telegram chat.
+- Records the delivered message in the `digests` table.
 
-1. **Load** — Read all ads from today's pool.
-2. **Deterministic filter** — Apply safe, sparse regex checks (roundups, webinars)
-   to filter out garbage ads locally without using LLM tokens.
-3. **AI Classify** — Package the clean ads list into a single model prompt (within
-   token limits) to query the AI completions model (via `agent/prompt.py`)
-   in a single non-batched request.
-4. **Parse** — Strip code fences, parse the JSON response, validate fingerprint
-   alignment, and return structured fit and scoring metadata in memory.
+## Examples
 
----
+- Hourly fetch task ingests new raw posts without triggering classification.
+- Daily digest task runs normalization and classification on pending ads, then delivers the formatted digest.
 
-## Stage 3 — Digest building and delivery (per user)
+## See Also
 
-**Input:** in-memory classification results for this user
-**Output:** Telegram message delivered to user
-
-1. **Build** — Assemble entries according to `../DIGEST.md` (e.g., group by fit level).
-2. **Deterministic lint** — Correct escaping, message boundaries, and length.
-   Arbitrary vacancy URLs are not fetched for reachability checks.
-3. **Repair** — Use the original vacancy to repair truncated, incoherent, or
-   incomplete generated entries, then revalidate them.
-4. **Fallback** — Failed repairs become original-text excerpts at the end of
-   `На всякий случай`; formatting failure never silently drops a vacancy.
-5. **Deliver and record** — Send via aiogram and store the result.
-
----
-
-## System prompts
-
-Prompts are stored in `global_settings` and editable through the operator WebUI.
-
-| Stage | Prompt purpose |
-|---|---|
-| 2 | Relevance scoring rubric, domain definitions, output JSON schema |
-| 3 | Entry validation and source-grounded repair |
-
----
-
-## Scheduler
-
-FastAPI lifespan starts a dedicated Telegram collection scheduler. It reads settings, calculates the next UTC occurrence, sleeps (waking early on schedule-update event), and triggers a run. It runs at 5 minutes past every UTC hour.
-
-User-specific jobs (HH collection, raise, refresh, and digest pipeline) run on their own configured schedules.
-
-**Overlap Guard:** Scheduled and manual Telegram collection share a process-local lock. If the lock is held, the incoming run is immediately skipped with a `skipped` status and logged.
-
+- `internal/orchestrator`
+- `internal/normalizer`
+- `internal/classifier`
+- `internal/digest`

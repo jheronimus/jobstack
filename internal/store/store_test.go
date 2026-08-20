@@ -1,0 +1,224 @@
+package store_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"jobstack/internal/store"
+)
+
+func setupTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestSaveRawAds_InsertAndDedup(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ads := []store.RawAd{
+		{
+			ID:          "tg:1001:10",
+			Fingerprint: "fp_hash_1",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"Senior Growth Lead"}`,
+			PublishedAt: now.Add(-5 * time.Minute),
+		},
+		{
+			ID:          "hh:2002",
+			Fingerprint: "fp_hash_2",
+			Source:      "headhunter",
+			Category:    "product manager remote",
+			Payload:     `{"name":"Head of Product"}`,
+			PublishedAt: now,
+		},
+	}
+
+	// 1. Initial insert
+	inserted, err := st.SaveRawAds(ctx, ads)
+	if err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+	if inserted != 2 {
+		t.Errorf("expected 2 inserted rows, got %d", inserted)
+	}
+
+	// 2. Duplicate insert -> ignored
+	dupInserted, err := st.SaveRawAds(ctx, ads)
+	if err != nil {
+		t.Fatalf("SaveRawAds duplicate insert failed: %v", err)
+	}
+	if dupInserted != 0 {
+		t.Errorf("expected 0 inserted for duplicates, got %d", dupInserted)
+	}
+
+	// 3. Verify category and fields stored correctly
+	fetched, err := st.GetRawAd(ctx, "tg:1001:10")
+	if err != nil || fetched == nil {
+		t.Fatalf("GetRawAd failed: %v", err)
+	}
+	if fetched.Category != "marketing" {
+		t.Errorf("expected category 'marketing', got %q", fetched.Category)
+	}
+	if fetched.Source != "telegram" {
+		t.Errorf("expected source 'telegram', got %q", fetched.Source)
+	}
+}
+
+func TestSaveRawAds_FingerprintLookup(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ad := store.RawAd{
+		ID:          "tg:1001:55",
+		Fingerprint: "fp_hash_unique_123",
+		Source:      "telegram",
+		Category:    "management",
+		Payload:     `{"text":"VP of Marketing needed"}`,
+		PublishedAt: now,
+	}
+
+	if _, err := st.SaveRawAds(ctx, []store.RawAd{ad}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	// Lookup by fingerprint
+	found, err := st.GetAdByFingerprint(ctx, "fp_hash_unique_123")
+	if err != nil || found == nil {
+		t.Fatalf("GetAdByFingerprint failed: %v", err)
+	}
+	if found.ID != "tg:1001:55" || found.Category != "management" {
+		t.Errorf("unexpected ad by fingerprint: %+v", found)
+	}
+
+	// Non-existent fingerprint
+	notFound, err := st.GetAdByFingerprint(ctx, "non_existent_fp")
+	if err != nil {
+		t.Fatalf("GetAdByFingerprint unexpected error: %v", err)
+	}
+	if notFound != nil {
+		t.Errorf("expected nil for unknown fingerprint, got %+v", notFound)
+	}
+}
+
+func TestGetLatestMessageID_Checkpoint(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ads := []store.RawAd{
+		{
+			ID:          "tg:1001:10",
+			Fingerprint: "fp1",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"ad 1"}`,
+			PublishedAt: now.Add(-10 * time.Minute),
+		},
+		{
+			ID:          "tg:1001:42",
+			Fingerprint: "fp2",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"ad 2"}`,
+			PublishedAt: now.Add(-5 * time.Minute),
+		},
+		{
+			ID:          "tg:1001:25",
+			Fingerprint: "fp3",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"ad 3"}`,
+			PublishedAt: now.Add(-8 * time.Minute),
+		},
+		{
+			ID:          "tg:2002:99",
+			Fingerprint: "fp4",
+			Source:      "telegram",
+			Category:    "design",
+			Payload:     `{"text":"other channel"}`,
+			PublishedAt: now,
+		},
+	}
+
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	// Channel 1001 highest message ID is 42
+	latestID, err := st.GetLatestMessageID(ctx, 1001)
+	if err != nil {
+		t.Fatalf("GetLatestMessageID failed: %v", err)
+	}
+	if latestID != 42 {
+		t.Errorf("expected latest message ID 42 for channel 1001, got %d", latestID)
+	}
+
+	// Unseen channel returns 0
+	unseenID, err := st.GetLatestMessageID(ctx, 8888)
+	if err != nil {
+		t.Fatalf("GetLatestMessageID for unseen channel failed: %v", err)
+	}
+	if unseenID != 0 {
+		t.Errorf("expected 0 for unseen channel, got %d", unseenID)
+	}
+}
+
+func TestPendingRawAdsAndProcessing(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	ads := []store.RawAd{
+		{
+			ID:          "tg:1001:1",
+			Fingerprint: "fp1",
+			Source:      "telegram",
+			Category:    "cat1",
+			Payload:     "raw1",
+			PublishedAt: now.Add(-2 * time.Minute),
+		},
+		{
+			ID:          "tg:1001:2",
+			Fingerprint: "fp2",
+			Source:      "telegram",
+			Category:    "cat2",
+			Payload:     "raw2",
+			PublishedAt: now.Add(-1 * time.Minute),
+		},
+	}
+
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	pending, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetPendingRawAds failed: %v", err)
+	}
+	if len(pending) != 2 {
+		t.Fatalf("expected 2 pending ads, got %d", len(pending))
+	}
+
+	if err := st.MarkAdsProcessed(ctx, []string{"tg:1001:1"}); err != nil {
+		t.Fatalf("MarkAdsProcessed failed: %v", err)
+	}
+
+	pendingAfter, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetPendingRawAds after marking failed: %v", err)
+	}
+	if len(pendingAfter) != 1 || pendingAfter[0].ID != "tg:1001:2" {
+		t.Fatalf("expected only tg:1001:2 pending, got %+v", pendingAfter)
+	}
+}

@@ -1,34 +1,34 @@
-FROM python:3.14-alpine
+# Build stage
+FROM golang:latest AS builder
 
-RUN echo "https://dl-cdn.alpinelinux.org/alpine/v3.21/community" >> /etc/apk/repositories \
-    && apk add --no-cache \
-    ca-certificates \
-    curl \
-    wget
+WORKDIR /build
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/jobstack ./cmd/jobstack
+
+# Final runtime stage
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates tzdata curl
 
 RUN addgroup -g 1001 jobstack \
     && adduser -u 1001 -G jobstack -h /app -D jobstack \
-    && mkdir -p /etc/jobstack /var/lib/jobstack/headhunter /var/lib/jobstack/backups \
+    && mkdir -p /etc/jobstack /var/lib/jobstack \
     && chown -R jobstack:jobstack /etc/jobstack /var/lib/jobstack
 
 WORKDIR /app
 
-COPY pyproject.toml uv.lock requirements.txt ./
-RUN uv pip install --system --no-cache -r requirements.txt
+COPY --from=builder --chown=jobstack:jobstack /build/bin/jobstack /app/jobstack
 
-COPY --chown=jobstack:jobstack src/ ./src
-COPY --chown=jobstack:jobstack deploy/ ./deploy
-
-ENV PYTHONDONTWRITEBYTECODE=1
 ENV JOBSTACK_DATA_DIR=/var/lib/jobstack
 ENV JOBSTACK_CONFIG_DIR=/etc/jobstack
 ENV JOBSTACK_HOST=0.0.0.0
 ENV JOBSTACK_PORT=8000
-ENV TELEGRAM_SESSION_PATH=/etc/jobstack/telegram.session
 
 EXPOSE 8000
 
 USER jobstack
-ENTRYPOINT ["python", "deploy/scripts/entrypoint.py"]
+ENTRYPOINT ["/app/jobstack"]

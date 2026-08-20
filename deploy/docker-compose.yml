@@ -1,0 +1,17 @@
+services:
+  jobstack:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: jobstack
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - /var/lib/jobstack/data:/var/lib/jobstack
+      - /var/lib/jobstack/session:/etc/jobstack
+    environment:
+      - JOBSTACK_DATA_DIR=/var/lib/jobstack
+      - JOBSTACK_CONFIG_DIR=/etc/jobstack
+      - JOBSTACK_PORT=8000
+      - JOBSTACK_HOST=0.0.0.0
