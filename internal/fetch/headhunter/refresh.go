@@ -52,7 +52,7 @@ func (s *HumanSession) RefreshActivity(
 		return nil, fmt.Errorf("load home page: %w", err)
 	}
 
-	if strings.Contains(homeHTML, "Войти в личный кабинет") || strings.Contains(homeHTML, "Вход для соискателей") {
+	if strings.Contains(homeHTML, "data-qa=\"account-login-form\"") || strings.Contains(homeHTML, "action=\"/account/login\"") {
 		return nil, fmt.Errorf("headhunter session expired or unauthenticated, please update cookies in settings")
 	}
 

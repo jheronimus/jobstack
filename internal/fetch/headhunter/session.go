@@ -26,11 +26,12 @@ type SessionConfig struct {
 
 // HumanSession emulates a real human desktop browser session with realistic headers, cookies, and jitter.
 type HumanSession struct {
-	cfg         SessionConfig
-	baseURL     string
-	client      *http.Client
-	xsrfToken   string
-	lastVisited string
+	cfg             SessionConfig
+	baseURL         string
+	client          *http.Client
+	xsrfToken       string
+	rawCookieHeader string
+	lastVisited     string
 }
 
 // NewHumanSession creates and initializes a new human session.
@@ -57,9 +58,11 @@ func NewHumanSession(cfg SessionConfig) *HumanSession {
 }
 
 func (s *HumanSession) loadCookies(u *url.URL, raw string) {
-	if raw == "" || u == nil {
+	if raw == "" {
 		return
 	}
+
+	var pairs []string
 
 	// Try JSON array format [{"name": "...", "value": "..."}, ...]
 	var cookieList []struct {
@@ -75,11 +78,15 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 					Value: c.Value,
 					Path:  "/",
 				})
+				pairs = append(pairs, fmt.Sprintf("%s=%s", c.Name, c.Value))
 				if c.Name == "_xsrf" {
 					s.xsrfToken = c.Value
 				}
 			}
-			s.client.Jar.SetCookies(u, httpCookies)
+			if u != nil {
+				s.client.Jar.SetCookies(u, httpCookies)
+			}
+			s.rawCookieHeader = strings.Join(pairs, "; ")
 			return
 		}
 	}
@@ -97,12 +104,16 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 				Value: v,
 				Path:  "/",
 			})
+			pairs = append(pairs, fmt.Sprintf("%s=%s", k, v))
 			if k == "_xsrf" {
 				s.xsrfToken = v
 			}
 		}
 	}
-	s.client.Jar.SetCookies(u, httpCookies)
+	if u != nil {
+		s.client.Jar.SetCookies(u, httpCookies)
+	}
+	s.rawCookieHeader = strings.Join(pairs, "; ")
 }
 
 // Warmup simulates a human opening the home page and an intermediate search page.
@@ -205,6 +216,10 @@ func (s *HumanSession) applyHumanHeaders(req *http.Request, referer string) {
 	req.Header.Set("sec-fetch-site", "same-origin")
 	req.Header.Set("sec-fetch-user", "?1")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
+
+	if s.rawCookieHeader != "" {
+		req.Header.Set("Cookie", s.rawCookieHeader)
+	}
 
 	if referer != "" {
 		req.Header.Set("Referer", referer)

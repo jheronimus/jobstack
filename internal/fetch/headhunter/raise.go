@@ -36,7 +36,7 @@ func (s *HumanSession) RaiseResumes(ctx context.Context) (*RaiseResult, error) {
 		return nil, fmt.Errorf("load my_resumes: %w", err)
 	}
 
-	if strings.Contains(htmlContent, "Войти в личный кабинет") || strings.Contains(htmlContent, "Вход для соискателей") {
+	if strings.Contains(htmlContent, "data-qa=\"account-login-form\"") || strings.Contains(htmlContent, "action=\"/account/login\"") {
 		return nil, fmt.Errorf("headhunter session expired or unauthenticated, please update cookies in settings")
 	}
 
