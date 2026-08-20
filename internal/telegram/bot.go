@@ -109,7 +109,7 @@ func (b *Bot) SendMessage(ctx context.Context, chatID int64, text, parseMode str
 func (b *Bot) DeliverDigest(ctx context.Context, st *store.Store, chatID int64, digestText string) error {
 	slog.Info("delivering digest to telegram chat", "chat_id", chatID, "chars", len([]rune(digestText)))
 
-	err := b.SendMessage(ctx, chatID, digestText, "")
+	err := b.SendMessage(ctx, chatID, digestText, "HTML")
 	if err != nil {
 		slog.Error("failed to deliver digest to telegram", "error", err)
 		_, _ = st.SaveDigest(ctx, digestText, "failed")

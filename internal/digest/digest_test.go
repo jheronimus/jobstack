@@ -56,14 +56,14 @@ func TestFormatDigest_ThreeTiers(t *testing.T) {
 
 	text := digest.Format(jobs, "")
 
-	if !strings.Contains(text, "Рекомендую") {
-		t.Error("expected 'Рекомендую' section")
+	if !strings.Contains(text, "<b>Рекомендую</b>") {
+		t.Error("expected '<b>Рекомендую</b>' section header")
 	}
-	if !strings.Contains(text, "Можно рассмотреть") {
-		t.Error("expected 'Можно рассмотреть' section")
+	if !strings.Contains(text, "<b>Можно рассмотреть</b>") {
+		t.Error("expected '<b>Можно рассмотреть</b>' section header")
 	}
-	if !strings.Contains(text, "На всякий случай") {
-		t.Error("expected 'На всякий случай' section")
+	if !strings.Contains(text, "<b>На всякий случай</b>") {
+		t.Error("expected '<b>На всякий случай</b>' section header")
 	}
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Error("expected Fintech Startup job details")
@@ -93,8 +93,8 @@ func TestFormatDigest_EmptyTierPlaceholder(t *testing.T) {
 
 	text := digest.Format(jobs, "")
 
-	if !strings.Contains(text, "Рекомендую") {
-		t.Error("expected 'Рекомендую' section")
+	if !strings.Contains(text, "<b>Рекомендую</b>") {
+		t.Error("expected '<b>Рекомендую</b>' section")
 	}
 	if !strings.Contains(text, "Нет подходящих вакансий.") {
 		t.Error("expected empty placeholder for unpopulated tiers")
@@ -128,17 +128,5 @@ func TestFormatDigest_CharacterLimitStrictEnforcement(t *testing.T) {
 
 	if !strings.Contains(text, "вакансий") {
 		t.Error("expected truncation notice when jobs exceed limit")
-	}
-}
-
-func TestEscapeMarkdownV2(t *testing.T) {
-	raw := "Hello! This is *bold* & _italic_ with [link](url) and 3.5% + $100 - tax."
-	escaped := digest.EscapeMarkdownV2(raw)
-
-	specialChars := []string{"!", "*", "_", "[", "]", "(", ")", ".", "+", "-", "$"}
-	for _, ch := range specialChars {
-		if strings.Contains(escaped, ch) && !strings.Contains(escaped, `\`+ch) {
-			t.Errorf("expected character %q to be escaped with backslash in %q", ch, escaped)
-		}
 	}
 }
