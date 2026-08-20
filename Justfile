@@ -11,7 +11,7 @@ default:
 
 # Run tests
 test:
-    go test ./... -v
+    go test -v ./...
 
 # Run linter
 lint:
