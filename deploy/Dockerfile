@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/j
 # Final runtime stage
 FROM alpine:3.24
 
-RUN apk add --no-cache ca-certificates tzdata curl
+RUN apk add --no-cache ca-certificates tzdata curl chromium
 
 RUN addgroup -g 1001 jobstack \
     && adduser -u 1001 -G jobstack -h /app -D jobstack \
