@@ -16,6 +16,7 @@ import (
 
 	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/fetch/telegram"
+	"jobstack/internal/normalizer"
 	"jobstack/internal/store"
 )
 
@@ -82,6 +83,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /settings/prompt", s.handlePostPrompt)
 	s.mux.HandleFunc("POST /api/fetch-telegram", s.handleFetchTelegram)
 	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)
+	s.mux.HandleFunc("POST /api/normalize", s.handleNormalize)
 	s.mux.HandleFunc("POST /api/trigger-digest", s.handleTriggerDigest)
 }
 
@@ -169,7 +171,6 @@ func (s *Server) handlePostPrompt(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	// Trigger live folder fetch if credentials exist
 	go func() {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -194,7 +195,6 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 		_, _ = fetcher.FetchAllFolders(fetchCtx, s.st, 50)
 	}()
 
-	// Re-render narrative snippet
 	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
@@ -238,6 +238,23 @@ func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleNormalize(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	go func() {
+		norm := normalizer.New(s.st)
+		normCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		_, _, _ = norm.ProcessPendingAds(normCtx, 50)
+	}()
+
+	data := s.buildReportData(ctx)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
+		slog.Error("failed to re-render template", "error", err)
+	}
+}
+
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("Digest triggered"))
@@ -259,6 +276,8 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		}
 	}
 
+	jobsCount, _ := s.st.CountJobs(ctx)
+
 	// Query active AI provider
 	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "OpenAI"
@@ -275,7 +294,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		LastDigestSelected:  0,
 		TelegramPostsCount:  tgCount,
 		HHPostsCount:        hhCount,
-		NormalizedJobsCount: 0,
+		NormalizedJobsCount: jobsCount,
 		NextDigestInHours:   4,
 		AIModel:             modelName,
 		AIProvider:          providerName,

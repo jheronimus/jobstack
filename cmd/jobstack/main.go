@@ -18,6 +18,7 @@ import (
 
 	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/fetch/telegram"
+	"jobstack/internal/normalizer"
 	"jobstack/internal/server"
 	"jobstack/internal/store"
 )
@@ -25,6 +26,7 @@ import (
 func main() {
 	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
 	fetchHH := flag.Bool("fetch-hh", false, "Trigger one-off HeadHunter search fetch job")
+	normFlag := flag.Bool("normalize", false, "Trigger one-off normalization job on pending raw ads")
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
@@ -55,7 +57,10 @@ func main() {
 			fmt.Printf("Jobstack daemon status: ok (version: go-rewrite, store error: %v)\n", err)
 			return
 		}
-		fmt.Printf("Jobstack daemon status: ok (version: go-rewrite, configured settings: %d)\n", len(settings))
+		jobsCount, _ := st.CountJobs(ctx)
+		pending, _ := st.GetPendingRawAds(ctx, 5000)
+		fmt.Printf("Jobstack daemon status: ok (version: go-rewrite, configured settings: %d, pending ads: %d, normalized jobs: %d)\n",
+			len(settings), len(pending), jobsCount)
 		return
 	}
 
@@ -84,6 +89,11 @@ func main() {
 
 	if *fetchHH {
 		runHeadhunterFetch(ctx, st)
+		return
+	}
+
+	if *normFlag {
+		runNormalization(ctx, st)
 		return
 	}
 
@@ -131,7 +141,9 @@ func printStatus(ctx context.Context, st *store.Store) {
 		return
 	}
 	providers, _ := st.GetActiveProviders(ctx)
-	fmt.Printf("Jobstack Status:\n- Pending raw ads: %d\n- Active AI providers: %d\n", len(pending), len(providers))
+	jobsCount, _ := st.CountJobs(ctx)
+	fmt.Printf("Jobstack Status:\n- Pending raw ads: %d\n- Normalized jobs: %d\n- Active AI providers: %d\n",
+		len(pending), jobsCount, len(providers))
 }
 
 func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
@@ -231,6 +243,21 @@ func runHeadhunterFetch(ctx context.Context, st *store.Store) {
 	}
 
 	slog.Info("HeadHunter fetch job completed", "total_new_vacancies", totalSaved)
+}
+
+func runNormalization(ctx context.Context, st *store.Store) {
+	slog.Info("starting Normalization job on pending raw ads")
+	norm := normalizer.New(st)
+	normCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	processed, saved, err := norm.ProcessPendingAds(normCtx, 50)
+	if err != nil {
+		slog.Error("normalization job failed", "error", err)
+		return
+	}
+
+	slog.Info("normalization job completed", "ads_processed", processed, "jobs_created", saved)
 }
 
 func findSessionFile(configDir string) string {
