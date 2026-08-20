@@ -2,11 +2,13 @@ module jobstack
 
 go 1.25.0
 
+// project dependencies
 require (
 	github.com/gotd/td v0.161.0
 	modernc.org/sqlite v1.57.0
 )
 
+// linters and formatters
 require (
 	github.com/andybalholm/brotli v1.2.1 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
