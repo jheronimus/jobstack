@@ -18,14 +18,10 @@
 <body>
   <main>
     <header>
-      <h1>Jobstack</h1>
+      <h1>Сегодня <strong>{{ .CurrentDate }}</strong>.</h1>
     </header>
 
     <article id="status-narrative">
-      <p>Привет!</p>
-
-      <p>Сегодня <strong>{{ .CurrentDate }}</strong>.</p>
-
       <p>
         Последний дайджест был отправлен <strong>{{ .LastDigestTime }}</strong>.
         Из <strong>{{ .LastDigestReviewed }}</strong> записей было отобрано <strong>{{ .LastDigestSelected }}</strong> вакансий.
