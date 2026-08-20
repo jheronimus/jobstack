@@ -161,6 +161,20 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 	appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
 	appHash := getEnv("TG_API_HASH", "")
 
+	if appID == 0 || appHash == "" {
+		if val, _ := st.GetSetting(ctx, "tg_api_id"); val != "" {
+			appID, _ = strconv.Atoi(val)
+		}
+		if val, _ := st.GetSetting(ctx, "tg_api_hash"); val != "" {
+			appHash = val
+		}
+	}
+
+	if appID == 0 || appHash == "" {
+		slog.Error("TG_API_ID and TG_API_HASH must be configured via env or settings table")
+		os.Exit(1)
+	}
+
 	cfg := telegram.ClientConfig{
 		AppID:       appID,
 		AppHash:     appHash,
@@ -169,7 +183,10 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 
 	fetcher := telegram.NewFetcher(cfg)
 
-	totalSaved, err := fetcher.FetchAllFolders(ctx, st, 50)
+	fetchCtx, fetchCancel := context.WithTimeout(ctx, 60*time.Second)
+	defer fetchCancel()
+
+	totalSaved, err := fetcher.FetchAllFolders(fetchCtx, st, 50)
 	if err != nil {
 		slog.Warn("fetch all folders finished with notice", "error", err)
 	}
