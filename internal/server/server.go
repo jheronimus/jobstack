@@ -565,9 +565,9 @@ func (s *Server) handleNormalize(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		norm := normalizer.New(s.st)
-		normCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		normCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		_, _, _ = norm.ProcessPendingAds(normCtx, 50)
+		_, _, _ = norm.ProcessAllPending(normCtx, 100)
 	}()
 
 	data := s.buildReportData(ctx)

@@ -20,6 +20,34 @@ func New(st *store.Store) *Normalizer {
 	return &Normalizer{st: st}
 }
 
+// ProcessAllPending continuously processes batches of pending ads until the queue is drained or context is cancelled.
+func (n *Normalizer) ProcessAllPending(ctx context.Context, batchSize int) (int, int, error) {
+	if batchSize <= 0 {
+		batchSize = 100
+	}
+	totalProcessed := 0
+	totalJobs := 0
+
+	for {
+		select {
+		case <-ctx.Done():
+			return totalProcessed, totalJobs, ctx.Err()
+		default:
+		}
+
+		processed, jobs, err := n.ProcessPendingAds(ctx, batchSize)
+		if err != nil {
+			return totalProcessed, totalJobs, err
+		}
+		if processed == 0 {
+			break
+		}
+		totalProcessed += processed
+		totalJobs += jobs
+	}
+	return totalProcessed, totalJobs, nil
+}
+
 // ProcessPendingAds retrieves unnormalized raw ads, filters spam, normalizes valid jobs via LLM, and persists them into the jobs table.
 func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int, int, error) {
 	if batchSize <= 0 {

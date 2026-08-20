@@ -162,10 +162,10 @@ func (o *Orchestrator) RunPipelineOnce(ctx context.Context) error {
 
 	// 1. Normalization phase
 	norm := normalizer.New(o.st)
-	normCtx, cancelNorm := context.WithTimeout(ctx, 5*time.Minute)
+	normCtx, cancelNorm := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancelNorm()
 
-	proc, saved, err := norm.ProcessPendingAds(normCtx, 100)
+	proc, saved, err := norm.ProcessAllPending(normCtx, 100)
 	if err != nil {
 		slog.Warn("normalization notice", "error", err)
 	} else {
