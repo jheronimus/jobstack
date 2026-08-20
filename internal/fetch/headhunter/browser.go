@@ -93,14 +93,13 @@ func RaiseResumesBrowser(ctx context.Context, cookiesRaw string) (*RaiseResult, 
 	for i := 0; i < discovered; i++ {
 		selector := fmt.Sprintf(`(//button[contains(@data-qa, 'resume-update-button')])[%d]`, i+1)
 		var btnText string
-		err := chromedp.Run(taskCtx,
+		_ = chromedp.Run(taskCtx,
 			chromedp.Text(selector, &btnText, chromedp.BySearch),
 		)
-		if err != nil {
-			continue
-		}
 
-		if strings.Contains(btnText, "Поднять в поиске") {
+		slog.Info("evaluating resume button", "index", i+1, "text", btnText)
+
+		if strings.Contains(btnText, "Поднять") || strings.Contains(btnText, "Обновить") || strings.Contains(btnText, "автоматически") || btnText == "" {
 			actionable++
 			slog.Info("clicking actionable raise button", "index", i+1, "label", btnText)
 			clickErr := chromedp.Run(taskCtx,
