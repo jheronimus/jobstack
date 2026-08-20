@@ -2,9 +2,11 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,7 +29,7 @@ type Config struct {
 	CheckInterval      time.Duration
 }
 
-// Orchestrator coordinates background periodic ingestion, normalization, and scheduled digest delivery.
+// Orchestrator coordinates background periodic ingestion, normalization, scheduled digest delivery, and HeadHunter automation.
 type Orchestrator struct {
 	st       *store.Store
 	cfg      Config
@@ -52,8 +54,9 @@ func (o *Orchestrator) Start(ctx context.Context) {
 	ticker := time.NewTicker(o.cfg.CheckInterval)
 	defer ticker.Stop()
 
-	// Track last fetch run
 	lastFetchTime := time.Time{}
+	lastHHRaiseTime := time.Time{}
+	lastHHRefreshTime := time.Time{}
 
 	for {
 		select {
@@ -73,7 +76,33 @@ func (o *Orchestrator) Start(ctx context.Context) {
 				lastFetchTime = time.Now()
 			}
 
-			// 2. Check scheduled daily digest delivery
+			// 2. Check scheduled HeadHunter auto-raise (every ~4 hours with jitter)
+			hhCookies, _ := o.st.GetSetting(ctx, "hh_cookies")
+			raiseEnabled, _ := o.st.GetSetting(ctx, "hh_raise_enabled")
+			if hhCookies != "" && (raiseEnabled == "true" || raiseEnabled == "1" || raiseEnabled == "") {
+				jitterInterval := 4*time.Hour + randomJitterDuration(30)
+				if time.Since(lastHHRaiseTime) >= jitterInterval {
+					slog.Info("triggering scheduled HeadHunter resume raise")
+					if _, err := o.RunHHRaiseOnce(ctx); err != nil {
+						slog.Warn("scheduled hh raise notice", "error", err)
+					}
+					lastHHRaiseTime = time.Now()
+				}
+			}
+
+			// 3. Check scheduled HeadHunter activity refresh (every ~6 hours)
+			refreshEnabled, _ := o.st.GetSetting(ctx, "hh_refresh_enabled")
+			if hhCookies != "" && (refreshEnabled == "true" || refreshEnabled == "1") {
+				if time.Since(lastHHRefreshTime) >= 6*time.Hour {
+					slog.Info("triggering scheduled HeadHunter activity refresh")
+					if _, err := o.RunHHRefreshOnce(ctx); err != nil {
+						slog.Warn("scheduled hh refresh notice", "error", err)
+					}
+					lastHHRefreshTime = time.Now()
+				}
+			}
+
+			// 4. Check scheduled daily digest delivery
 			scheduleStr, _ := o.st.GetSetting(ctx, "schedule")
 			if scheduleStr == "" {
 				scheduleStr = "11:00"
@@ -250,6 +279,63 @@ func (o *Orchestrator) RunFetchOnce(ctx context.Context) error {
 	_, _ = hhFetcher.FetchAllQueries(hhCtx, o.st, queries, 20)
 
 	return nil
+}
+
+// RunHHRaiseOnce executes HeadHunter resume auto-raising using configured cookies.
+func (o *Orchestrator) RunHHRaiseOnce(ctx context.Context) (*headhunter.RaiseResult, error) {
+	cookies, _ := o.st.GetSetting(ctx, "hh_cookies")
+	if cookies == "" {
+		return nil, fmt.Errorf("no hh_cookies configured in settings")
+	}
+
+	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+		Cookies: cookies,
+	})
+
+	raiseCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+
+	return session.RaiseResumes(raiseCtx)
+}
+
+// RunHHRefreshOnce executes HeadHunter activity score boosting.
+func (o *Orchestrator) RunHHRefreshOnce(ctx context.Context) (*headhunter.RefreshResult, error) {
+	cookies, _ := o.st.GetSetting(ctx, "hh_cookies")
+	if cookies == "" {
+		return nil, fmt.Errorf("no hh_cookies configured in settings")
+	}
+
+	targetPercentStr, _ := o.st.GetSetting(ctx, "hh_refresh_target_percent")
+	targetPercent, _ := strconv.Atoi(targetPercentStr)
+	if targetPercent <= 0 {
+		targetPercent = 100
+	}
+
+	spreadMinutesStr, _ := o.st.GetSetting(ctx, "hh_refresh_spread_minutes")
+	spreadMinutes, _ := strconv.Atoi(spreadMinutesStr)
+	if spreadMinutes <= 0 {
+		spreadMinutes = 30
+	}
+
+	queriesRaw, _ := o.st.GetSetting(ctx, "hh_queries")
+	var queries []string
+	if queriesRaw != "" {
+		_ = json.Unmarshal([]byte(queriesRaw), &queries)
+	}
+
+	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+		Cookies: cookies,
+	})
+
+	refreshCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+
+	return session.RefreshActivity(refreshCtx, o.st, targetPercent, spreadMinutes, queries)
+}
+
+func randomJitterDuration(maxMinutes int) time.Duration {
+	n, _ := rand.Int(rand.Reader, big.NewInt(int64(maxMinutes*60)))
+	return time.Duration(n.Int64()) * time.Second
 }
 
 func findSessionFile(configDir string) string {

@@ -33,6 +33,8 @@ func main() {
 	normFlag := flag.Bool("normalize", false, "Trigger one-off normalization job on pending raw ads")
 	classifyFlag := flag.Bool("classify", false, "Trigger one-off classification scoring on normalized jobs")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off daily digest generation and Telegram delivery")
+	hhRaiseFlag := flag.Bool("hh-raise", false, "Trigger one-off HeadHunter resume auto-raise")
+	hhRefreshFlag := flag.Bool("hh-refresh", false, "Trigger one-off HeadHunter activity refresh")
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
@@ -110,6 +112,16 @@ func main() {
 
 	if *digestFlag {
 		runDigestPipeline(ctx, st)
+		return
+	}
+
+	if *hhRaiseFlag {
+		runHeadhunterRaise(ctx, st)
+		return
+	}
+
+	if *hhRefreshFlag {
+		runHeadhunterRefresh(ctx, st)
 		return
 	}
 
@@ -369,6 +381,62 @@ func runDigestPipeline(ctx context.Context, st *store.Store) {
 	}
 
 	slog.Info("Daily digest delivered and recorded successfully!")
+}
+
+func runHeadhunterRaise(ctx context.Context, st *store.Store) {
+	slog.Info("starting HeadHunter resume raise job")
+	cookies, _ := st.GetSetting(ctx, "hh_cookies")
+	if cookies == "" {
+		slog.Error("no hh_cookies configured in settings")
+		os.Exit(1)
+	}
+
+	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+		Cookies: cookies,
+	})
+
+	res, err := session.RaiseResumes(ctx)
+	if err != nil {
+		slog.Error("HeadHunter raise failed", "error", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("HeadHunter Raise Result: %s (Discovered: %d, Actionable: %d, Raised: %d)\n",
+		res.Message, res.Discovered, res.Actionable, res.Raised)
+}
+
+func runHeadhunterRefresh(ctx context.Context, st *store.Store) {
+	slog.Info("starting HeadHunter activity refresh job")
+	cookies, _ := st.GetSetting(ctx, "hh_cookies")
+	if cookies == "" {
+		slog.Error("no hh_cookies configured in settings")
+		os.Exit(1)
+	}
+
+	targetPercentStr, _ := st.GetSetting(ctx, "hh_refresh_target_percent")
+	targetPercent, _ := strconv.Atoi(targetPercentStr)
+	if targetPercent <= 0 {
+		targetPercent = 100
+	}
+
+	queriesRaw, _ := st.GetSetting(ctx, "hh_queries")
+	var queries []string
+	if queriesRaw != "" {
+		_ = json.Unmarshal([]byte(queriesRaw), &queries)
+	}
+
+	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+		Cookies: cookies,
+	})
+
+	res, err := session.RefreshActivity(ctx, st, targetPercent, 10, queries)
+	if err != nil {
+		slog.Error("HeadHunter refresh failed", "error", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("HeadHunter Refresh Result: %s (Initial: %d%%, Final: %d%%, Pages Visited: %d)\n",
+		res.Message, res.InitialPercent, res.FinalPercent, res.PagesVisited)
 }
 
 func findSessionFile(configDir string) string {
