@@ -66,27 +66,6 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 		return len(toDropIDs), 0, nil
 	}
 
-	// Prepare payload for LLM Normalization Prompt
-	type promptInputItem struct {
-		SourceFingerprint string `json:"source_fingerprint"`
-		Category          string `json:"category"`
-		Text              string `json:"text"`
-	}
-
-	var inputItems []promptInputItem
-	for _, ad := range validAds {
-		inputItems = append(inputItems, promptInputItem{
-			SourceFingerprint: ad.Fingerprint,
-			Category:          ad.Category,
-			Text:              extractRawText(ad),
-		})
-	}
-
-	userPromptBytes, err := json.Marshal(inputItems)
-	if err != nil {
-		return len(toDropIDs), 0, fmt.Errorf("marshal user prompt: %w", err)
-	}
-
 	systemPrompt, _ := n.st.GetSetting(ctx, "normalization_prompt")
 	if systemPrompt == "" {
 		systemPrompt = defaultNormalizationPrompt
@@ -97,65 +76,100 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 		return len(toDropIDs), 0, fmt.Errorf("no active AI providers configured: %w", err)
 	}
 
-	llmResp, err := CallLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
-	if err != nil {
-		return len(toDropIDs), 0, fmt.Errorf("normalization LLM call failed: %w", err)
+	type promptInputItem struct {
+		SourceFingerprint string `json:"source_fingerprint"`
+		Category          string `json:"category"`
+		Text              string `json:"text"`
 	}
 
-	var jobsToSave []store.Job
-	for _, item := range llmResp.Items {
-		adID, ok := fpToAdID[item.SourceFingerprint]
-		if !ok && len(validAds) == 1 {
-			adID = validAds[0].ID
+	// Process valid ads in micro-batches of up to 10 ads for optimal LLM throughput
+	chunkSize := 10
+	totalSavedJobs := 0
+
+	for i := 0; i < len(validAds); i += chunkSize {
+		end := i + chunkSize
+		if end > len(validAds) {
+			end = len(validAds)
 		}
-		if adID == "" {
+		chunk := validAds[i:end]
+
+		var inputItems []promptInputItem
+		for _, ad := range chunk {
+			inputItems = append(inputItems, promptInputItem{
+				SourceFingerprint: ad.Fingerprint,
+				Category:          ad.Category,
+				Text:              extractRawText(ad),
+			})
+		}
+
+		userPromptBytes, err := json.Marshal(inputItems)
+		if err != nil {
+			slog.Error("marshal chunk prompt error", "error", err)
 			continue
 		}
 
-		employer := item.Employer
-		if employer == "" {
-			employer = item.Company
+		llmResp, err := CallLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
+		if err != nil {
+			slog.Error("chunk normalization LLM call failed", "error", err)
+			continue
 		}
 
-		salaryStr := FormatSalaryString(item.Salary.FromAmount, item.Salary.ToAmount, item.Salary.Currency)
-		if salaryStr == "" {
-			salaryStr = ExtractSalaryHeuristic(item.Responsibilities)
+		var jobsToSave []store.Job
+		for _, item := range llmResp.Items {
+			adID, ok := fpToAdID[item.SourceFingerprint]
+			if !ok && len(chunk) == 1 {
+				adID = chunk[0].ID
+			}
+			if adID == "" {
+				continue
+			}
+
+			employer := item.Employer
+			if employer == "" {
+				employer = item.Company
+			}
+
+			salaryStr := FormatSalaryString(item.Salary.FromAmount, item.Salary.ToAmount, item.Salary.Currency)
+			if salaryStr == "" {
+				salaryStr = ExtractSalaryHeuristic(item.Responsibilities)
+			}
+
+			workMode := item.WorkMode
+			if workMode == "" || workMode == "unclear" {
+				workMode = ExtractWorkModeHeuristic(item.Responsibilities)
+			}
+
+			jobsToSave = append(jobsToSave, store.Job{
+				AdsID:    adID,
+				Title:    strings.TrimSpace(item.Title),
+				Employer: strings.TrimSpace(employer),
+				Location: strings.TrimSpace(item.Location),
+				WorkMode: strings.TrimSpace(workMode),
+				Salary:   strings.TrimSpace(salaryStr),
+				Body:     strings.TrimSpace(item.Responsibilities),
+			})
 		}
 
-		workMode := item.WorkMode
-		if workMode == "" || workMode == "unclear" {
-			workMode = ExtractWorkModeHeuristic(item.Responsibilities)
+		saved, err := n.st.SaveJobs(ctx, jobsToSave)
+		if err != nil {
+			slog.Error("failed to save normalized jobs chunk", "error", err)
+		} else {
+			totalSavedJobs += saved
 		}
 
-		jobsToSave = append(jobsToSave, store.Job{
-			AdsID:    adID,
-			Title:    strings.TrimSpace(item.Title),
-			Employer: strings.TrimSpace(employer),
-			Location: strings.TrimSpace(item.Location),
-			WorkMode: strings.TrimSpace(workMode),
-			Salary:   strings.TrimSpace(salaryStr),
-			Body:     strings.TrimSpace(item.Responsibilities),
-		})
-	}
-
-	savedJobsCount, err := n.st.SaveJobs(ctx, jobsToSave)
-	if err != nil {
-		slog.Error("failed to save normalized jobs", "error", err)
-	}
-
-	// Mark all valid ads as processed
-	var validIDs []string
-	for _, ad := range validAds {
-		validIDs = append(validIDs, ad.ID)
-	}
-	if err := n.st.MarkAdsProcessed(ctx, validIDs); err != nil {
-		slog.Warn("failed to mark valid ads processed", "error", err)
+		var chunkIDs []string
+		for _, ad := range chunk {
+			chunkIDs = append(chunkIDs, ad.ID)
+		}
+		if err := n.st.MarkAdsProcessed(ctx, chunkIDs); err != nil {
+			slog.Warn("failed to mark chunk ads processed", "error", err)
+		}
 	}
 
 	totalProcessed := len(toDropIDs) + len(validAds)
-	slog.Info("completed normalization batch", "total_processed", totalProcessed, "jobs_created", savedJobsCount)
+	slog.Info("completed normalization batch", "total_processed", totalProcessed, "jobs_created", totalSavedJobs)
 
-	return totalProcessed, savedJobsCount, nil
+	return totalProcessed, totalSavedJobs, nil
 }
 
 func extractRawText(ad store.RawAd) string {

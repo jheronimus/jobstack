@@ -142,17 +142,36 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 		scoringRubric = customPrompt
 	}
 
-	// 3. Save Provider
-	if endpoint == "" {
-		endpoint = "https://api.openai.com/v1"
-	}
-	if model == "" {
-		model = "gpt-4o-mini"
-	}
-
-	if apiKey != "" {
+	// 3. Save Providers (check ai_profiles table first)
+	profRows, err := pyDB.QueryContext(ctx, `SELECT name, endpoint, api_key, model, is_active FROM ai_profiles ORDER BY is_active DESC, id ASC;`)
+	if err == nil {
+		defer func() { _ = profRows.Close() }()
+		priority := 1
+		for profRows.Next() {
+			var pName, pEndpoint, pKey, pModel string
+			var pActive int
+			if err := profRows.Scan(&pName, &pEndpoint, &pKey, &pModel, &pActive); err == nil {
+				slog.Info("importing AI profile", "name", pName, "model", pModel, "active", pActive, "priority", priority)
+				_ = st.SaveProvider(ctx, store.Provider{
+					Name:     pName,
+					Endpoint: pEndpoint,
+					Model:    pModel,
+					APIKey:   pKey,
+					Priority: priority,
+					IsActive: true,
+				})
+				priority++
+			}
+		}
+	} else if apiKey != "" {
+		if endpoint == "" {
+			endpoint = "https://api.openai.com/v1"
+		}
+		if model == "" {
+			model = "gpt-4o-mini"
+		}
 		slog.Info("importing primary AI provider", "model", model, "endpoint", endpoint)
-		err := st.SaveProvider(ctx, store.Provider{
+		_ = st.SaveProvider(ctx, store.Provider{
 			Name:     "primary",
 			Endpoint: endpoint,
 			Model:    model,
@@ -160,9 +179,6 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 			Priority: 1,
 			IsActive: true,
 		})
-		if err != nil {
-			return fmt.Errorf("insert provider: %w", err)
-		}
 	}
 
 	// 4. Save Key-Value Settings

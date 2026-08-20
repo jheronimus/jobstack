@@ -80,6 +80,8 @@ func CallLLMWithFailover(ctx context.Context, providers []store.Provider, system
 		}
 
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("HTTP-Referer", "https://jobstack.local")
+		req.Header.Set("X-Title", "Jobstack")
 		if p.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+p.APIKey)
 		}
