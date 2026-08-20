@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"jobstack/internal/classifier"
 	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/fetch/telegram"
 	"jobstack/internal/normalizer"
@@ -27,6 +28,7 @@ func main() {
 	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
 	fetchHH := flag.Bool("fetch-hh", false, "Trigger one-off HeadHunter search fetch job")
 	normFlag := flag.Bool("normalize", false, "Trigger one-off normalization job on pending raw ads")
+	classifyFlag := flag.Bool("classify", false, "Trigger one-off classification scoring on normalized jobs")
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
@@ -94,6 +96,11 @@ func main() {
 
 	if *normFlag {
 		runNormalization(ctx, st)
+		return
+	}
+
+	if *classifyFlag {
+		runClassification(ctx, st)
 		return
 	}
 
@@ -258,6 +265,35 @@ func runNormalization(ctx context.Context, st *store.Store) {
 	}
 
 	slog.Info("normalization job completed", "ads_processed", processed, "jobs_created", saved)
+}
+
+func runClassification(ctx context.Context, st *store.Store) {
+	slog.Info("starting Classification job on normalized jobs")
+	jobs, err := st.GetJobs(ctx, 50)
+	if err != nil {
+		slog.Error("failed to query jobs", "error", err)
+		return
+	}
+	if len(jobs) == 0 {
+		slog.Info("no normalized jobs to classify")
+		return
+	}
+
+	cls := classifier.New(st)
+	classCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	scoredJobs, err := cls.ClassifyJobs(classCtx, jobs)
+	if err != nil {
+		slog.Error("classification failed", "error", err)
+		return
+	}
+
+	slog.Info("classification completed", "total_matched_jobs", len(scoredJobs))
+	for _, sj := range scoredJobs {
+		fmt.Printf("[%s | Score: %d] %s @ %s (%s) - %s\n  Why: %s\n",
+			sj.Tier, sj.Score, sj.Job.Title, sj.Job.Employer, sj.Job.WorkMode, sj.Job.Salary, sj.FitReason)
+	}
 }
 
 func findSessionFile(configDir string) string {

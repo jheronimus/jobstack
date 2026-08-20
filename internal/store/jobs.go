@@ -130,3 +130,30 @@ func (s *Store) CountJobs(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// GetJobs retrieves up to limit normalized jobs from the jobs table.
+func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	const query = `
+	SELECT ads_id, title, employer, location, work_mode, salary, body
+	FROM jobs
+	LIMIT ?;
+	`
+	rows, err := s.db.QueryContext(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query jobs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var jobs []Job
+	for rows.Next() {
+		var j Job
+		if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+			return nil, fmt.Errorf("scan job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
