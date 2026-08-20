@@ -21,6 +21,7 @@ import (
 	"jobstack/internal/fetch/headhunter"
 	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/normalizer"
+	"jobstack/internal/orchestrator"
 	"jobstack/internal/server"
 	"jobstack/internal/store"
 	tgbot "jobstack/internal/telegram"
@@ -112,7 +113,13 @@ func main() {
 		return
 	}
 
-	// Default daemon mode: WebUI and API server
+	// Default daemon mode: WebUI and Background Scheduler
+	orch := orchestrator.New(st, orchestrator.Config{
+		ConfigDir: configDir,
+	})
+	go orch.Start(ctx)
+	defer orch.Stop()
+
 	webServer := server.New(st, server.Config{
 		ConfigDir: configDir,
 	})
