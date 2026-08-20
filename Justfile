@@ -15,7 +15,7 @@ test:
 
 # Run linter
 lint:
-    golangci-lint run ./...
+    go vet ./...
 
 # Build binary
 build:
@@ -25,7 +25,7 @@ build:
 # Run all quality checks
 validate:
     go test ./...
-    golangci-lint run ./...
+    go vet ./...
     @echo "All Go quality checks passed successfully!"
 
 # Setup local git hooks

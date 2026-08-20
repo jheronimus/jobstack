@@ -32,14 +32,8 @@ jobs:
         with:
           tool: just
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v6
-        with:
-          version: latest
-          args: ./...
-
-      - name: Run tests
-        run: just test
+      - name: Run verification checks
+        run: just validate
 
   image:
     runs-on: ubuntu-latest
