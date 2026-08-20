@@ -35,8 +35,9 @@
         С тех пор я спарсил <strong>{{ .TelegramPostsCount }} новых постов</strong> из Telegram и <strong>{{ .HHPostsCount }} страниц</strong> из HH.
         Из них получилось <strong>{{ .NormalizedJobsCount }} вакансий</strong>.
         Я отсортирую их для дайджеста, который будет выслан через <strong>{{ .NextDigestInHours }} часов</strong>.
-        Но можно <a href="#" class="inline-action" hx-post="/api/trigger-digest" hx-swap="none">отправить его сейчас</a>
-        или <a href="#" class="inline-action" hx-post="/api/fetch-telegram" hx-target="#status-narrative" hx-swap="outerHTML">собрать свежие посты</a>.
+        Но можно <a href="#" class="inline-action" hx-post="/api/trigger-digest" hx-swap="none">отправить его сейчас</a>,
+        <a href="#" class="inline-action" hx-post="/api/fetch-telegram" hx-target="#status-narrative" hx-swap="outerHTML">собрать Telegram</a>
+        или <a href="#" class="inline-action" hx-post="/api/fetch-hh" hx-target="#status-narrative" hx-swap="outerHTML">собрать HH</a>.
       </p>
 
       <p>

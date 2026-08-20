@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/fetch/telegram"
 	"jobstack/internal/store"
 )
@@ -79,6 +81,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /settings/prompt", s.handleGetPrompt)
 	s.mux.HandleFunc("POST /settings/prompt", s.handlePostPrompt)
 	s.mux.HandleFunc("POST /api/fetch-telegram", s.handleFetchTelegram)
+	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)
 	s.mux.HandleFunc("POST /api/trigger-digest", s.handleTriggerDigest)
 }
 
@@ -192,6 +195,42 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// Re-render narrative snippet
+	data := s.buildReportData(ctx)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
+		slog.Error("failed to re-render template", "error", err)
+	}
+}
+
+func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	go func() {
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+
+		queriesRaw, _ := s.st.GetSetting(fetchCtx, "hh_queries")
+		var queries []string
+		if queriesRaw != "" {
+			if strings.HasPrefix(queriesRaw, "[") {
+				_ = json.Unmarshal([]byte(queriesRaw), &queries)
+			} else {
+				for _, q := range strings.Split(queriesRaw, "\n") {
+					q = strings.TrimSpace(q)
+					if q != "" {
+						queries = append(queries, q)
+					}
+				}
+			}
+		}
+		if len(queries) == 0 {
+			queries = []string{"product manager", "маркетолог", "руководитель проектов"}
+		}
+
+		fetcher := headhunter.NewFetcher(headhunter.Config{})
+		_, _ = fetcher.FetchAllQueries(fetchCtx, s.st, queries, 20)
+	}()
+
 	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {

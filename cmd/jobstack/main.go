@@ -12,9 +12,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/fetch/telegram"
 	"jobstack/internal/server"
 	"jobstack/internal/store"
@@ -22,6 +24,7 @@ import (
 
 func main() {
 	fetchTG := flag.Bool("fetch-telegram", false, "Trigger one-off Telegram channels fetch job")
+	fetchHH := flag.Bool("fetch-hh", false, "Trigger one-off HeadHunter search fetch job")
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
@@ -43,7 +46,7 @@ func main() {
 		st, err := store.Open(ctx, dbPath)
 		if err != nil {
 			fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
-			os.Exit(1)
+			return
 		}
 		defer func() { _ = st.Close() }()
 
@@ -74,13 +77,13 @@ func main() {
 	defer func() { _ = st.Close() }()
 
 	// Handle one-off CLI flags
-	if *statusFlag {
-		printStatus(ctx, st)
+	if *fetchTG {
+		runTelegramFetch(ctx, st, configDir)
 		return
 	}
 
-	if *fetchTG {
-		runTelegramFetch(ctx, st, configDir)
+	if *fetchHH {
+		runHeadhunterFetch(ctx, st)
 		return
 	}
 
@@ -192,6 +195,42 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 	}
 
 	slog.Info("Telegram fetch job completed", "total_new_ads", totalSaved)
+}
+
+func runHeadhunterFetch(ctx context.Context, st *store.Store) {
+	slog.Info("starting HeadHunter fetch job")
+
+	queriesRaw, _ := st.GetSetting(ctx, "hh_queries")
+	var queries []string
+	if queriesRaw != "" {
+		if strings.HasPrefix(queriesRaw, "[") {
+			_ = json.Unmarshal([]byte(queriesRaw), &queries)
+		} else {
+			for _, q := range strings.Split(queriesRaw, "\n") {
+				q = strings.TrimSpace(q)
+				if q != "" {
+					queries = append(queries, q)
+				}
+			}
+		}
+	}
+
+	if len(queries) == 0 {
+		queries = []string{"product manager", "маркетолог", "руководитель проектов"}
+	}
+
+	fetcher := headhunter.NewFetcher(headhunter.Config{})
+
+	fetchCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+
+	totalSaved, err := fetcher.FetchAllQueries(fetchCtx, st, queries, 20)
+	if err != nil {
+		slog.Error("HeadHunter fetch failed", "error", err)
+		return
+	}
+
+	slog.Info("HeadHunter fetch job completed", "total_new_vacancies", totalSaved)
 }
 
 func findSessionFile(configDir string) string {
