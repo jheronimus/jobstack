@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gotd/td/session"
@@ -44,8 +45,24 @@ func (f *Fetcher) FetchChannelMessages(ctx context.Context, target ChannelTarget
 
 	var results []MessageInput
 
+	var storage session.Storage
+	if strings.HasSuffix(f.cfg.SessionPath, ".session") {
+		sessData, err := LoadTelethonSession(ctx, f.cfg.SessionPath)
+		if err != nil {
+			return nil, fmt.Errorf("load telethon session: %w", err)
+		}
+		memStorage := &session.StorageMemory{}
+		loader := &session.Loader{Storage: memStorage}
+		if err := loader.Save(ctx, sessData); err != nil {
+			return nil, fmt.Errorf("store session in memory: %w", err)
+		}
+		storage = memStorage
+	} else {
+		storage = &session.FileStorage{Path: f.cfg.SessionPath}
+	}
+
 	client := telegram.NewClient(f.cfg.AppID, f.cfg.AppHash, telegram.Options{
-		SessionStorage: &session.FileStorage{Path: f.cfg.SessionPath},
+		SessionStorage: storage,
 	})
 
 	err := client.Run(ctx, func(ctx context.Context) error {
