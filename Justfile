@@ -4,6 +4,7 @@ export PATH := "/opt/mise/installs/go/1.26.7/bin:" + env_var('PATH')
 export GOROOT := "/opt/mise/installs/go/1.26.7"
 
 DEPLOY_REMOTE := env_var_or_default("DEPLOY_REMOTE", "server.local")
+DEPLOY_IMAGE := env_var_or_default("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack:latest")
 DEPLOY_CONTAINER := env_var_or_default("DEPLOY_CONTAINER", "jobstack")
 DEPLOY_REMOTE_SRC := env_var_or_default("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
 
@@ -35,10 +36,10 @@ init:
     @git config core.hooksPath scripts/hooks
     @echo "Git pre-push hook configured successfully!"
 
-# Deploy/update container on remote host (server.local)
+# Pull rebuilt GitHub container image and restart on remote host (server.local)
 update:
-    ssh {{DEPLOY_REMOTE}} "cd {{DEPLOY_REMOTE_SRC}} && git fetch && git checkout go-rewrite && git pull && docker compose -f deploy/docker-compose.yml up -d --build"
-    @echo "Jobstack container updated and restarted on {{DEPLOY_REMOTE}}!"
+    ssh {{DEPLOY_REMOTE}} "docker pull {{DEPLOY_IMAGE}} && docker compose -f {{DEPLOY_REMOTE_SRC}}/deploy/docker-compose.yml up -d --remove-orphans"
+    @echo "Container updated and running on {{DEPLOY_REMOTE}}!"
 
 # Open interactive shell in running remote container
 shell:
@@ -48,6 +49,6 @@ shell:
 logs:
     ssh -t {{DEPLOY_REMOTE}} "docker logs -f --tail 100 {{DEPLOY_CONTAINER}}"
 
-# Check remote container status and healthz endpoint
+# Check remote container status and database stats
 status:
-    ssh {{DEPLOY_REMOTE}} "docker ps -f name={{DEPLOY_CONTAINER}} && curl -s http://localhost:8000/healthz && echo ''"
+    ssh {{DEPLOY_REMOTE}} "docker ps -f name={{DEPLOY_CONTAINER}} && curl -s http://localhost:8000/status && echo ''"
