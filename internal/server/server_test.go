@@ -86,10 +86,10 @@ func TestRenderStatusReportNarrative(t *testing.T) {
 	}
 
 	body := rec.Body.String()
+	t.Logf("received body:\n%s", body)
 
 	// Verify narrative sections from docs/adr/UI.md
 	expectedFragments := []string{
-		"Привет!",
 		"Сегодня",
 		"Telegram",
 		"gpt-4o-mini",

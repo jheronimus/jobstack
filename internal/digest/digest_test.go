@@ -9,8 +9,8 @@ import (
 	"jobstack/internal/store"
 )
 
-func TestFormatDigest_ThreeTiers(t *testing.T) {
-	jobs := []classifier.ScoredJob{
+func sampleJobs() []classifier.ScoredJob {
+	return []classifier.ScoredJob{
 		{
 			Job: store.Job{
 				AdsID:    "tg:101:1",
@@ -53,7 +53,10 @@ func TestFormatDigest_ThreeTiers(t *testing.T) {
 			OriginURL: "https://t.me/c/303/3",
 		},
 	}
+}
 
+func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
+	jobs := sampleJobs()
 	text := digest.Format(jobs, "")
 
 	if !strings.Contains(text, "<b>Рекомендую</b>") {
@@ -76,7 +79,32 @@ func TestFormatDigest_ThreeTiers(t *testing.T) {
 	}
 }
 
-func TestFormatDigest_EmptyTierPlaceholder(t *testing.T) {
+func TestFormat_CustomGoTemplate(t *testing.T) {
+	jobs := sampleJobs()
+	customTmpl := `🌟 Top: {{ range .Recommended }}{{ .Title }} at {{ .Employer }} -> {{ .OriginURL }}{{ end }}`
+
+	text := digest.Format(jobs, customTmpl)
+
+	if !strings.Contains(text, "🌟 Top:") {
+		t.Errorf("expected rendered custom template prefix, got: %s", text)
+	}
+	if !strings.Contains(text, "Lead Product Manager at Fintech Startup -> https://t.me/c/101/1") {
+		t.Errorf("expected rendered custom template content, got: %s", text)
+	}
+}
+
+func TestFormat_InvalidCustomTemplateFallback(t *testing.T) {
+	jobs := sampleJobs()
+	invalidTmpl := `{{ .BrokenSyntax`
+
+	text := digest.Format(jobs, invalidTmpl)
+
+	if !strings.Contains(text, "<b>Рекомендую</b>") {
+		t.Error("expected fallback to default template on syntax error")
+	}
+}
+
+func TestFormat_EmptyTierPlaceholder(t *testing.T) {
 	jobs := []classifier.ScoredJob{
 		{
 			Job: store.Job{
@@ -101,7 +129,7 @@ func TestFormatDigest_EmptyTierPlaceholder(t *testing.T) {
 	}
 }
 
-func TestFormatDigest_CharacterLimitStrictEnforcement(t *testing.T) {
+func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
 	var manyJobs []classifier.ScoredJob
 	for i := 1; i <= 30; i++ {
 		manyJobs = append(manyJobs, classifier.ScoredJob{

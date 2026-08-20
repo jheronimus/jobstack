@@ -1,43 +1,148 @@
 package digest
 
 import (
-	"fmt"
+	"bytes"
 	"html"
+	"log/slog"
 	"strings"
+	"text/template"
 
 	"jobstack/internal/classifier"
 )
 
-// Format renders scored jobs into a deterministic Telegram HTML digest according to docs/adr/DIGEST.md.
+// DigestViewModel represents the top-level data context passed to the Go template.
+type DigestViewModel struct {
+	Recommended []DigestItem
+	Consider    []DigestItem
+	Fallback    []DigestItem
+	Omitted     int
+}
+
+// DigestItem represents a single formatted job entry in the template.
+type DigestItem struct {
+	AdsID            string
+	Title            string
+	Employer         string
+	WorkMode         string
+	Salary           string
+	Responsibilities []string
+	FitReason        string
+	Concerns         string
+	OriginURL        string
+	Score            int
+}
+
+// DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
+const DefaultDigestTemplate = `<b>Рекомендую</b>
+
+{{- if .Recommended }}
+{{- range .Recommended }}
+
+<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
+
+{{ range .Responsibilities }}• {{ . }}
+{{ end }}
+<i>{{ .FitReason }}</i>
+
+🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
+{{- end }}
+{{- else }}
+Нет подходящих вакансий.
+{{- end }}
+
+<b>Можно рассмотреть</b>
+
+{{- if .Consider }}
+{{- range .Consider }}
+
+<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
+
+{{ range .Responsibilities }}• {{ . }}
+{{ end }}
+<i>{{ .FitReason }}</i>
+
+🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
+{{- end }}
+{{- else }}
+Нет подходящих вакансий.
+{{- end }}
+
+<b>На всякий случай</b>
+
+{{- if .Fallback }}
+{{- range .Fallback }}
+
+<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
+
+{{ range .Responsibilities }}• {{ . }}
+{{ end }}
+<i>{{ .FitReason }}</i>
+
+🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
+{{- end }}
+{{- else }}
+Нет подходящих вакансий.
+{{- end }}
+{{- if .Omitted }}
+
+<i>... и еще {{ .Omitted }} вакансий в веб-интерфейсе</i>
+{{- end }}
+`
+
+// Format renders scored jobs using Go's built-in template engine.
 func Format(jobs []classifier.ScoredJob, customTemplate string) string {
+	tmplStr := strings.TrimSpace(customTemplate)
+	if tmplStr == "" {
+		tmplStr = DefaultDigestTemplate
+	}
+
+	tmpl, err := template.New("digest").Parse(tmplStr)
+	if err != nil {
+		slog.Warn("custom digest template syntax error, falling back to default", "error", err)
+		tmpl = template.Must(template.New("digest").Parse(DefaultDigestTemplate))
+	}
+
 	var (
-		recommended []classifier.ScoredJob
-		consider    []classifier.ScoredJob
-		fallback    []classifier.ScoredJob
+		recommended []DigestItem
+		consider    []DigestItem
+		fallback    []DigestItem
 	)
 
 	for _, j := range jobs {
+		item := toDigestItem(j)
 		switch j.Tier {
 		case classifier.TierRecommended:
-			recommended = append(recommended, j)
+			recommended = append(recommended, item)
 		case classifier.TierConsider:
-			consider = append(consider, j)
+			consider = append(consider, item)
 		case classifier.TierFallback:
-			fallback = append(fallback, j)
+			fallback = append(fallback, item)
 		}
 	}
 
-	// Try rendering with all jobs, iteratively trimming lowest-priority if > 4000 chars
 	totalJobs := len(jobs)
 	omittedCount := 0
 
 	for {
-		rendered := renderSections(recommended, consider, fallback, omittedCount)
+		vm := DigestViewModel{
+			Recommended: recommended,
+			Consider:    consider,
+			Fallback:    fallback,
+			Omitted:     omittedCount,
+		}
+
+		var buf bytes.Buffer
+		if err := tmpl.Execute(&buf, vm); err != nil {
+			slog.Error("template execution failed", "error", err)
+			return buf.String()
+		}
+
+		rendered := strings.TrimSpace(buf.String())
 		if len([]rune(rendered)) <= 4000 || (len(recommended) == 0 && len(consider) == 0 && len(fallback) == 0) {
 			return rendered
 		}
 
-		// Trim one job from lowest tier available
+		// Trim lowest priority job to respect character limits
 		if len(fallback) > 0 {
 			fallback = fallback[:len(fallback)-1]
 		} else if len(consider) > 0 {
@@ -49,101 +154,37 @@ func Format(jobs []classifier.ScoredJob, customTemplate string) string {
 	}
 }
 
-func renderSections(rec, con, fal []classifier.ScoredJob, omitted int) string {
-	var sb strings.Builder
-
-	sb.WriteString("<b>Рекомендую</b>\n\n")
-	if len(rec) > 0 {
-		for i, j := range rec {
-			sb.WriteString(renderJobEntry(j))
-			if i < len(rec)-1 {
-				sb.WriteString("\n\n")
-			}
-		}
-		sb.WriteString("\n\n")
-	} else {
-		sb.WriteString("Нет подходящих вакансий.\n\n")
+func toDigestItem(j classifier.ScoredJob) DigestItem {
+	title := html.EscapeString(j.Job.Title)
+	if title == "" {
+		title = "Вакансия"
 	}
 
-	sb.WriteString("<b>Можно рассмотреть</b>\n\n")
-	if len(con) > 0 {
-		for i, j := range con {
-			sb.WriteString(renderJobEntry(j))
-			if i < len(con)-1 {
-				sb.WriteString("\n\n")
-			}
-		}
-		sb.WriteString("\n\n")
-	} else {
-		sb.WriteString("Нет подходящих вакансий.\n\n")
-	}
-
-	sb.WriteString("<b>На всякий случай</b>\n\n")
-	if len(fal) > 0 {
-		for i, j := range fal {
-			sb.WriteString(renderJobEntry(j))
-			if i < len(fal)-1 {
-				sb.WriteString("\n\n")
-			}
-		}
-		sb.WriteString("\n")
-	} else {
-		sb.WriteString("Нет подходящих вакансий.\n")
-	}
-
-	if omitted > 0 {
-		sb.WriteString(fmt.Sprintf("\n<i>... и еще %d вакансий в веб-интерфейсе</i>\n", omitted))
-	}
-
-	return strings.TrimSpace(sb.String())
-}
-
-func renderJobEntry(j classifier.ScoredJob) string {
-	var parts []string
-
-	titleEscaped := html.EscapeString(j.Job.Title)
-	if titleEscaped == "" {
-		titleEscaped = "Вакансия"
-	}
-	header := fmt.Sprintf("<b>%s</b>", titleEscaped)
-
-	if j.Job.Employer != "" {
-		header += " в " + html.EscapeString(j.Job.Employer)
-	}
-	if j.Job.WorkMode != "" {
-		header += ", " + html.EscapeString(j.Job.WorkMode)
-	}
-	if j.Job.Salary != "" {
-		header += ", " + html.EscapeString(j.Job.Salary)
-	}
-	parts = append(parts, header)
-
+	var bullets []string
 	if j.Job.Body != "" {
-		bodyLines := strings.Split(j.Job.Body, "\n")
-		var bullets []string
-		for _, line := range bodyLines {
+		for _, line := range strings.Split(j.Job.Body, "\n") {
 			line = strings.TrimSpace(line)
 			if line != "" {
 				line = strings.TrimPrefix(line, "-")
 				line = strings.TrimPrefix(line, "•")
 				line = strings.TrimSpace(line)
 				if line != "" {
-					bullets = append(bullets, "• "+html.EscapeString(line))
+					bullets = append(bullets, html.EscapeString(line))
 				}
 			}
 		}
-		if len(bullets) > 0 {
-			parts = append(parts, strings.Join(bullets, "\n"))
-		}
 	}
 
-	if j.FitReason != "" {
-		parts = append(parts, fmt.Sprintf("<i>%s</i>", html.EscapeString(j.FitReason)))
+	return DigestItem{
+		AdsID:            j.Job.AdsID,
+		Title:            title,
+		Employer:         html.EscapeString(j.Job.Employer),
+		WorkMode:         html.EscapeString(j.Job.WorkMode),
+		Salary:           html.EscapeString(j.Job.Salary),
+		Responsibilities: bullets,
+		FitReason:        html.EscapeString(j.FitReason),
+		Concerns:         html.EscapeString(j.Concerns),
+		OriginURL:        j.OriginURL,
+		Score:            j.Score,
 	}
-
-	if j.OriginURL != "" {
-		parts = append(parts, fmt.Sprintf("🔗 <a href=\"%s\">%s</a>", j.OriginURL, j.OriginURL))
-	}
-
-	return strings.Join(parts, "\n\n")
 }
