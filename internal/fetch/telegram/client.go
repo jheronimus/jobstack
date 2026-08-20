@@ -45,27 +45,16 @@ func (f *Fetcher) FetchChannelMessages(ctx context.Context, target ChannelTarget
 
 	var results []MessageInput
 
-	var storage session.Storage
-	if strings.HasSuffix(f.cfg.SessionPath, ".session") {
-		sessData, err := LoadTelethonSession(ctx, f.cfg.SessionPath)
-		if err != nil {
-			return nil, fmt.Errorf("load telethon session: %w", err)
-		}
-		memStorage := &session.StorageMemory{}
-		loader := &session.Loader{Storage: memStorage}
-		if err := loader.Save(ctx, sessData); err != nil {
-			return nil, fmt.Errorf("store session in memory: %w", err)
-		}
-		storage = memStorage
-	} else {
-		storage = &session.FileStorage{Path: f.cfg.SessionPath}
+	storage, err := f.buildSessionStorage(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	client := telegram.NewClient(f.cfg.AppID, f.cfg.AppHash, telegram.Options{
 		SessionStorage: storage,
 	})
 
-	err := client.Run(ctx, func(ctx context.Context) error {
+	err = client.Run(ctx, func(ctx context.Context) error {
 		api := client.API()
 
 		var inputPeer tg.InputPeerClass
@@ -156,4 +145,143 @@ func (f *Fetcher) FetchAndStoreChannel(ctx context.Context, st *store.Store, tar
 	}
 
 	return IngestMessages(ctx, st, messages)
+}
+
+// FetchAllFolders connects via MTProto, discovers all folders from user account, and fetches new messages from all channels in those folders.
+func (f *Fetcher) FetchAllFolders(ctx context.Context, st *store.Store, limitPerChannel int) (int, error) {
+	if limitPerChannel <= 0 {
+		limitPerChannel = 50
+	}
+
+	storage, err := f.buildSessionStorage(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	client := telegram.NewClient(f.cfg.AppID, f.cfg.AppHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	totalSaved := 0
+
+	err = client.Run(ctx, func(ctx context.Context) error {
+		api := client.API()
+
+		filtersRes, err := api.MessagesGetDialogFilters(ctx)
+		if err != nil {
+			return fmt.Errorf("get dialog filters: %w", err)
+		}
+
+		for _, filterClass := range filtersRes.Filters {
+			var (
+				folderTitle  string
+				includePeers []tg.InputPeerClass
+			)
+
+			switch df := filterClass.(type) {
+			case *tg.DialogFilter:
+				folderTitle = df.Title.Text
+				includePeers = append(includePeers, df.IncludePeers...)
+				includePeers = append(includePeers, df.PinnedPeers...)
+			case *tg.DialogFilterChatlist:
+				folderTitle = df.Title.Text
+				includePeers = append(includePeers, df.IncludePeers...)
+				includePeers = append(includePeers, df.PinnedPeers...)
+			}
+
+			if folderTitle == "" || len(includePeers) == 0 {
+				continue
+			}
+
+			for _, p := range includePeers {
+				var (
+					channelID int64
+					inputPeer tg.InputPeerClass
+				)
+				switch peer := p.(type) {
+				case *tg.InputPeerChannel:
+					channelID = peer.ChannelID
+					inputPeer = peer
+				case *tg.InputPeerChannelFromMessage:
+					channelID = peer.ChannelID
+					inputPeer = peer
+				}
+
+				if channelID == 0 {
+					continue
+				}
+
+				sinceMsgID, _ := st.GetLatestMessageID(ctx, channelID)
+
+				history, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+					Peer:      inputPeer,
+					MinID:     int(sinceMsgID),
+					Limit:     limitPerChannel,
+					OffsetID:  0,
+					AddOffset: 0,
+				})
+				if err != nil {
+					continue
+				}
+
+				var messagesSlice []tg.MessageClass
+				switch h := history.(type) {
+				case *tg.MessagesChannelMessages:
+					messagesSlice = h.Messages
+				case *tg.MessagesMessages:
+					messagesSlice = h.Messages
+				case *tg.MessagesMessagesSlice:
+					messagesSlice = h.Messages
+				}
+
+				var batch []MessageInput
+				for _, m := range messagesSlice {
+					msg, ok := m.(*tg.Message)
+					if !ok {
+						continue
+					}
+					batch = append(batch, MessageInput{
+						ChannelID: channelID,
+						Category:  folderTitle,
+						MessageID: int64(msg.ID),
+						Text:      msg.Message,
+						Date:      time.Unix(int64(msg.Date), 0).UTC(),
+						Views:     msg.Views,
+						Forwards:  msg.Forwards,
+					})
+				}
+
+				if len(batch) > 0 {
+					saved, err := IngestMessages(ctx, st, batch)
+					if err == nil {
+						totalSaved += saved
+					}
+				}
+			}
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		return totalSaved, fmt.Errorf("fetch all folders: %w", err)
+	}
+
+	return totalSaved, nil
+}
+
+func (f *Fetcher) buildSessionStorage(ctx context.Context) (session.Storage, error) {
+	if strings.HasSuffix(f.cfg.SessionPath, ".session") {
+		sessData, err := LoadTelethonSession(ctx, f.cfg.SessionPath)
+		if err != nil {
+			return nil, fmt.Errorf("load telethon session: %w", err)
+		}
+		memStorage := &session.StorageMemory{}
+		loader := &session.Loader{Storage: memStorage}
+		if err := loader.Save(ctx, sessData); err != nil {
+			return nil, fmt.Errorf("store session in memory: %w", err)
+		}
+		return memStorage, nil
+	}
+	return &session.FileStorage{Path: f.cfg.SessionPath}, nil
 }

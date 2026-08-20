@@ -169,20 +169,19 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 
 	fetcher := telegram.NewFetcher(cfg)
 
+	totalSaved, err := fetcher.FetchAllFolders(ctx, st, 50)
+	if err != nil {
+		slog.Warn("fetch all folders finished with notice", "error", err)
+	}
+
 	channelsRaw, _ := st.GetSetting(ctx, "telegram_channels")
 	var channels []telegram.ChannelTarget
 	if channelsRaw != "" {
 		_ = json.Unmarshal([]byte(channelsRaw), &channels)
 	}
 
-	if len(channels) == 0 {
-		slog.Warn("no telegram_channels found in settings; use WebUI or settings to configure channels")
-		return
-	}
-
-	totalSaved := 0
 	for _, ch := range channels {
-		slog.Info("fetching channel", "username", ch.Username, "id", ch.ID, "category", ch.Category)
+		slog.Info("fetching configured channel", "username", ch.Username, "id", ch.ID, "category", ch.Category)
 		saved, err := fetcher.FetchAndStoreChannel(ctx, st, ch, 50)
 		if err != nil {
 			slog.Error("failed to fetch channel", "channel", ch.Username, "error", err)
