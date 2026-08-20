@@ -1,6 +1,9 @@
 services:
   jobstack:
     image: ${DEPLOY_IMAGE:-ghcr.io/jheronimus/jobstack:latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     container_name: ${DEPLOY_CONTAINER:-jobstack}
     restart: unless-stopped
     ports:
