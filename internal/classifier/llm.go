@@ -108,7 +108,7 @@ func CallClassificationLLMWithFailover(ctx context.Context, providers []store.Pr
 			continue
 		}
 
-		slog.Info("LLM classification succeeded", "provider", p.Name, "evaluations_returned", len(evalResult.Evaluations))
+		slog.Info("LLM classification succeeded", "provider", p.Name, "evaluations_returned", len(evalResult.AllItems()))
 		return &evalResult, nil
 	}
 

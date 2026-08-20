@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"jobstack/internal/classifier"
+	"jobstack/internal/digest"
 	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/fetch/telegram"
+	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/normalizer"
 	"jobstack/internal/server"
 	"jobstack/internal/store"
+	tgbot "jobstack/internal/telegram"
 )
 
 func main() {
@@ -29,6 +31,7 @@ func main() {
 	fetchHH := flag.Bool("fetch-hh", false, "Trigger one-off HeadHunter search fetch job")
 	normFlag := flag.Bool("normalize", false, "Trigger one-off normalization job on pending raw ads")
 	classifyFlag := flag.Bool("classify", false, "Trigger one-off classification scoring on normalized jobs")
+	digestFlag := flag.Bool("digest", false, "Trigger one-off daily digest generation and Telegram delivery")
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	flag.Parse()
 
@@ -101,6 +104,11 @@ func main() {
 
 	if *classifyFlag {
 		runClassification(ctx, st)
+		return
+	}
+
+	if *digestFlag {
+		runDigestPipeline(ctx, st)
 		return
 	}
 
@@ -180,13 +188,13 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 		os.Exit(1)
 	}
 
-	cfg := telegram.ClientConfig{
+	cfg := tgfetch.ClientConfig{
 		AppID:       appID,
 		AppHash:     appHash,
 		SessionPath: sessionPath,
 	}
 
-	fetcher := telegram.NewFetcher(cfg)
+	fetcher := tgfetch.NewFetcher(cfg)
 
 	fetchCtx, fetchCancel := context.WithTimeout(ctx, 60*time.Second)
 	defer fetchCancel()
@@ -197,7 +205,7 @@ func runTelegramFetch(ctx context.Context, st *store.Store, configDir string) {
 	}
 
 	channelsRaw, _ := st.GetSetting(ctx, "telegram_channels")
-	var channels []telegram.ChannelTarget
+	var channels []tgfetch.ChannelTarget
 	if channelsRaw != "" {
 		_ = json.Unmarshal([]byte(channelsRaw), &channels)
 	}
@@ -294,6 +302,66 @@ func runClassification(ctx context.Context, st *store.Store) {
 		fmt.Printf("[%s | Score: %d] %s @ %s (%s) - %s\n  Why: %s\n",
 			sj.Tier, sj.Score, sj.Job.Title, sj.Job.Employer, sj.Job.WorkMode, sj.Job.Salary, sj.FitReason)
 	}
+}
+
+func runDigestPipeline(ctx context.Context, st *store.Store) {
+	slog.Info("starting Daily Digest generation and delivery pipeline")
+
+	// 1. Normalize pending ads
+	norm := normalizer.New(st)
+	proc, created, _ := norm.ProcessPendingAds(ctx, 100)
+	slog.Info("normalization phase complete", "ads_processed", proc, "jobs_created", created)
+
+	// 2. Query normalized jobs
+	jobs, err := st.GetJobs(ctx, 50)
+	if err != nil || len(jobs) == 0 {
+		slog.Info("no normalized jobs available for digest")
+		return
+	}
+
+	// 3. Classify jobs
+	cls := classifier.New(st)
+	classCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	scoredJobs, err := cls.ClassifyJobs(classCtx, jobs)
+	if err != nil {
+		slog.Error("classification failed", "error", err)
+		return
+	}
+	slog.Info("classification phase complete", "matching_vacancies", len(scoredJobs))
+
+	// 4. Format digest
+	tmpl, _ := st.GetSetting(ctx, "digest_template")
+	digestText := digest.Format(scoredJobs, tmpl)
+
+	// 5. Deliver via Telegram bot
+	token, _ := st.GetSetting(ctx, "telegram_token")
+	if token == "" {
+		token = getEnv("TELEGRAM_BOT_TOKEN", "")
+	}
+	chatIDStr, _ := st.GetSetting(ctx, "telegram_chat_id")
+	if chatIDStr == "" {
+		chatIDStr = getEnv("TELEGRAM_RECIPIENT", "")
+	}
+	chatID, _ := strconv.ParseInt(chatIDStr, 10, 64)
+
+	if token == "" || chatID == 0 {
+		slog.Error("cannot deliver digest: missing token or chat_id", "token_configured", token != "", "chat_id", chatID)
+		fmt.Printf("\n--- Formatted Digest (Preview) ---\n%s\n", digestText)
+		return
+	}
+
+	bot := tgbot.NewBot(tgbot.BotConfig{
+		Token: token,
+	})
+
+	if err := bot.DeliverDigest(ctx, st, chatID, digestText); err != nil {
+		slog.Error("failed to deliver digest", "error", err)
+		return
+	}
+
+	slog.Info("Daily digest delivered and recorded successfully!")
 }
 
 func findSessionFile(configDir string) string {

@@ -14,10 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"jobstack/internal/classifier"
+	"jobstack/internal/digest"
 	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/fetch/telegram"
+	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/normalizer"
 	"jobstack/internal/store"
+	tgbot "jobstack/internal/telegram"
 )
 
 //go:embed static/* templates/*
@@ -186,7 +189,7 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		fetcher := telegram.NewFetcher(telegram.ClientConfig{
+		fetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
 			AppID:       appID,
 			AppHash:     appHash,
 			SessionPath: sessionPath,
@@ -256,8 +259,45 @@ func (s *Server) handleNormalize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+
+		jobs, err := s.st.GetJobs(bgCtx, 50)
+		if err != nil || len(jobs) == 0 {
+			return
+		}
+
+		cls := classifier.New(s.st)
+		scoredJobs, err := cls.ClassifyJobs(bgCtx, jobs)
+		if err != nil {
+			slog.Error("background digest classification failed", "error", err)
+			return
+		}
+
+		tmpl, _ := s.st.GetSetting(bgCtx, "digest_template")
+		digestText := digest.Format(scoredJobs, tmpl)
+
+		token, _ := s.st.GetSetting(bgCtx, "telegram_token")
+		if token == "" {
+			token = getEnv("TELEGRAM_BOT_TOKEN", "")
+		}
+		chatIDStr, _ := s.st.GetSetting(bgCtx, "telegram_chat_id")
+		if chatIDStr == "" {
+			chatIDStr = getEnv("TELEGRAM_RECIPIENT", "")
+		}
+		chatID, _ := strconv.ParseInt(chatIDStr, 10, 64)
+
+		if token != "" && chatID != 0 {
+			bot := tgbot.NewBot(tgbot.BotConfig{Token: token})
+			_ = bot.DeliverDigest(bgCtx, s.st, chatID, digestText)
+		} else {
+			_, _ = s.st.SaveDigest(bgCtx, digestText, "delivered")
+		}
+	}()
+
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte("Digest triggered"))
+	_, _ = w.Write([]byte("Digest generation triggered"))
 }
 
 func (s *Server) buildReportData(ctx context.Context) ReportViewData {
@@ -278,6 +318,16 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 
 	jobsCount, _ := s.st.CountJobs(ctx)
 
+	// Query last digest
+	lastDigestTime := "еще не отправлялся"
+	lastReviewed := 0
+	lastSelected := 0
+	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
+		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
+		lastReviewed = jobsCount
+		lastSelected = strings.Count(lastDigest.DigestText, " в ")
+	}
+
 	// Query active AI provider
 	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "OpenAI"
@@ -289,9 +339,9 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 
 	return ReportViewData{
 		CurrentDate:         russianDate,
-		LastDigestTime:      "еще не отправлялся",
-		LastDigestReviewed:  0,
-		LastDigestSelected:  0,
+		LastDigestTime:      lastDigestTime,
+		LastDigestReviewed:  lastReviewed,
+		LastDigestSelected:  lastSelected,
 		TelegramPostsCount:  tgCount,
 		HHPostsCount:        hhCount,
 		NormalizedJobsCount: jobsCount,
