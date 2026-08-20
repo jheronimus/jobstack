@@ -51,6 +51,19 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 	chunkSize := 10
 	var allScored []ScoredJob
 
+	type inputJobItem struct {
+		Fingerprint      string `json:"fingerprint"`
+		AdsID            string `json:"ads_id"`
+		Title            string `json:"title"`
+		Employer         string `json:"employer"`
+		Company          string `json:"company"`
+		Location         string `json:"location"`
+		WorkMode         string `json:"work_mode"`
+		Salary           string `json:"salary"`
+		Responsibilities string `json:"responsibilities"`
+		Body             string `json:"body"`
+	}
+
 	for i := 0; i < len(jobs); i += chunkSize {
 		end := i + chunkSize
 		if end > len(jobs) {
@@ -58,9 +71,25 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 		}
 		chunk := jobs[i:end]
 
+		var inputJobs []inputJobItem
+		for _, j := range chunk {
+			inputJobs = append(inputJobs, inputJobItem{
+				Fingerprint:      j.AdsID,
+				AdsID:            j.AdsID,
+				Title:            j.Title,
+				Employer:         j.Employer,
+				Company:          j.Employer,
+				Location:         j.Location,
+				WorkMode:         j.WorkMode,
+				Salary:           j.Salary,
+				Responsibilities: j.Body,
+				Body:             j.Body,
+			})
+		}
+
 		payloadMap := map[string]any{
 			"user_criteria": criteria,
-			"jobs":          chunk,
+			"jobs":          inputJobs,
 		}
 		userPromptBytes, err := json.Marshal(payloadMap)
 		if err != nil {
@@ -74,35 +103,29 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 			continue
 		}
 
-		for _, item := range evalResp.Evaluations {
-			if item.Tier == TierReject || item.Score < 40 {
+		for _, item := range evalResp.AllItems() {
+			tier := item.NormalizedTier()
+			if tier == TierReject || item.Score < 40 {
 				continue
 			}
 
-			origJob, exists := jobsMap[item.AdsID]
+			id := item.ID()
+			origJob, exists := jobsMap[id]
 			if !exists && len(chunk) == 1 {
 				origJob = chunk[0]
 			}
+			if origJob.AdsID == "" {
+				continue
+			}
 
 			originURL := buildOriginURL(origJob.AdsID)
-
-			tier := item.Tier
-			if tier != TierRecommended && tier != TierConsider && tier != TierFallback {
-				if item.Score >= 80 {
-					tier = TierRecommended
-				} else if item.Score >= 60 {
-					tier = TierConsider
-				} else {
-					tier = TierFallback
-				}
-			}
 
 			allScored = append(allScored, ScoredJob{
 				Job:       origJob,
 				Score:     item.Score,
 				Tier:      tier,
-				FitReason: strings.TrimSpace(item.FitReason),
-				Concerns:  strings.TrimSpace(item.Concerns),
+				FitReason: strings.TrimSpace(item.Rationale()),
+				Concerns:  strings.TrimSpace(item.RiskSummary()),
 				OriginURL: originURL,
 			})
 		}
@@ -158,9 +181,9 @@ const defaultClassificationPrompt = `Ты персональный ассист�
 
 Верни JSON формата:
 {
-  "evaluations": [
+  "items": [
     {
-      "ads_id": "...",
+      "fingerprint": "...",
       "score": 85,
       "tier": "recommended",
       "fit_reason": "..."
