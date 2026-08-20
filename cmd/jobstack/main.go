@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"jobstack/internal/fetch/telegram"
+	"jobstack/internal/server"
 	"jobstack/internal/store"
 )
 
@@ -83,41 +84,23 @@ func main() {
 		return
 	}
 
-	// Default daemon mode: HTTP server
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok","version":"go-rewrite"}`))
-	})
-	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
-		pending, err := st.GetPendingRawAds(r.Context(), 1000)
-		pendingCount := len(pending)
-		if err != nil {
-			pendingCount = -1
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = fmt.Fprintf(w, `{"status":"ok","pending_ads":%d}`, pendingCount)
-	})
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("jobstack daemon is running\n"))
+	// Default daemon mode: WebUI and API server
+	webServer := server.New(st, server.Config{
+		ConfigDir: configDir,
 	})
 
 	serverAddr := fmt.Sprintf("%s:%s", host, port)
-	srv := &http.Server{
+	httpServer := &http.Server{
 		Addr:         serverAddr,
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		Handler:      webServer,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
 	go func() {
-		slog.Info("starting HTTP server", "addr", serverAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Info("starting WebUI server", "addr", serverAddr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("HTTP server failed", "error", err)
 			os.Exit(1)
 		}
@@ -131,7 +114,7 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		slog.Error("server shutdown error", "error", err)
 	}
 

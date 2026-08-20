@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jobstack Status</title>
+  <link rel="stylesheet" href="/static/simple.min.css">
+  <script src="/static/htmx.min.js"></script>
+  <style>
+    .inline-action { cursor: pointer; text-decoration: underline; color: var(--accent); }
+    .inline-action:hover { opacity: 0.8; }
+    .editor-box { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+    .stale-warning { color: #e53935; font-weight: bold; }
+    .btn-group { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    textarea { width: 100%; min-height: 120px; font-family: monospace; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Jobstack</h1>
+    </header>
+
+    <article id="status-narrative">
+      <p>Привет!</p>
+
+      <p>Сегодня <strong>{{ .CurrentDate }}</strong>.</p>
+
+      <p>
+        Последний дайджест был отправлен <strong>{{ .LastDigestTime }}</strong>.
+        Из <strong>{{ .LastDigestReviewed }}</strong> записей было отобрано <strong>{{ .LastDigestSelected }}</strong> вакансий.
+      </p>
+
+      <p>
+        С тех пор я спарсил <strong>{{ .TelegramPostsCount }} новых постов</strong> из Telegram и <strong>{{ .HHPostsCount }} страниц</strong> из HH.
+        Из них получилось <strong>{{ .NormalizedJobsCount }} вакансий</strong>.
+        Я отсортирую их для дайджеста, который будет выслан через <strong>{{ .NextDigestInHours }} часов</strong>.
+        Но можно <a href="#" class="inline-action" hx-post="/api/trigger-digest" hx-swap="none">отправить его сейчас</a>
+        или <a href="#" class="inline-action" hx-post="/api/fetch-telegram" hx-target="#status-narrative" hx-swap="outerHTML">собрать свежие посты</a>.
+      </p>
+
+      <p>
+        Для сортировки записей я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
+        Последний раз сортировка прошла <strong>{{ .LastSortTime }}</strong>, следующий раз буду сортировать данные через <strong>{{ .NextSortTime }}</strong>.
+        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=normalization_prompt" hx-target="#norm-prompt-box">правила</a>, по которым я их сортирую.
+      </p>
+      <div id="norm-prompt-box"></div>
+
+      <p>
+        Для классификации вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
+        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=classification_prompt" hx-target="#class-prompt-box">правила</a>, по которым я их отбираю.
+      </p>
+      <div id="class-prompt-box"></div>
+
+      <p>
+        Для формирования дайджеста я использую шаблон, его можно <a href="#" class="inline-action" hx-get="/settings/prompt?key=digest_template" hx-target="#template-box">отредактировать</a>.
+      </p>
+      <div id="template-box"></div>
+    </article>
+  </main>
+</body>
+</html>
