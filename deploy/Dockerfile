@@ -10,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /build/bin/jobstack ./cmd/jobstack
 
 # Final runtime stage using Debian Slim with standalone Google chrome-headless-shell
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -29,6 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgbm1 \
     libasound2 \
     fonts-liberation \
+    tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Google Chrome for Testing chrome-headless-shell (standalone headless automation binary, 0 GUI bloat)
@@ -53,6 +54,7 @@ ENV JOBSTACK_DATA_DIR=/var/lib/jobstack
 ENV JOBSTACK_CONFIG_DIR=/etc/jobstack
 ENV JOBSTACK_HOST=0.0.0.0
 ENV JOBSTACK_PORT=8000
+ENV TZ=Europe/Helsinki
 
 EXPOSE 8000
 

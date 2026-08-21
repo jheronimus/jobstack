@@ -69,7 +69,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			slog.Info("cron scheduler stopped")
 			return
 		case <-ticker.C:
-			now := time.Now().UTC()
+			now := time.Now()
 
 			// 1. Hourly ingestion (Telegram channels + HeadHunter search)
 			if time.Since(lastFetchTime) >= 1*time.Hour {
