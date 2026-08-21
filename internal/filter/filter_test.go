@@ -15,10 +15,10 @@ import (
 
 func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 	testCases := []struct {
-		name        string
-		text        string
-		shouldDrop  bool
-		dropReason  string
+		name       string
+		text       string
+		shouldDrop bool
+		dropReason string
 	}{
 		{
 			name:       "Real vacancy",
@@ -42,6 +42,38 @@ func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 			text:       "Приглашаем на бесплатный вебинар: как войти в продакт-менеджмент в 2026 году. Регистрация по ссылке...",
 			shouldDrop: true,
 			dropReason: "event",
+		},
+		{
+			name:       "Event announcement with date and time",
+			text:       "Code Retreat с видом на Финский: 1 августа, 11:30, Санкт-Петербург. День TDD и парных сессий.",
+			shouldDrop: true,
+			dropReason: "event",
+		},
+		{
+			name:       "Conference with date, year and time",
+			text:       "Приглашаем на конференцию для технических специалистов. Когда: 23 апреля 2026, 15:00, Москва и онлайн-трансляция.",
+			shouldDrop: true,
+			dropReason: "event",
+		},
+		{
+			name:       "Vacancy with work hours only",
+			text:       "Ищем менеджера по продажам в офис. График работы 9:00–18:00, пять дней в неделю. Оклад 120 000 руб.",
+			shouldDrop: false,
+		},
+		{
+			name:       "Vacancy with schedule notation",
+			text:       "Ищем аналитика данных, удалённо. График 5/2, готовность к дежурствам 24/7 не требуется. Зарплата от 200 000 руб.",
+			shouldDrop: false,
+		},
+		{
+			name:       "Vacancy with date but no time",
+			text:       "Запускаем Fast Track для senior DS: собеседования начнутся 12 августа, офферы в течение недели.",
+			shouldDrop: false,
+		},
+		{
+			name:       "Date and time on different lines",
+			text:       "Старт программы стажировок.\n23 июля\nСобеседования проходят ежедневно в 17:00 по мск.",
+			shouldDrop: false,
 		},
 		{
 			name:       "Crypto spam",

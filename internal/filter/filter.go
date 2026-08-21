@@ -9,7 +9,10 @@ import (
 var (
 	resumeRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:#резюме|ищу\s+работу|обо\s+мне|открыт\s+к\s+предложениям|ищу\s+проект|в\s+поисках\s+работы|мо[её]\s+резюме)(?:$|[^\p{L}\p{N}])`)
 	eventRegex  = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:вебинар|онлайн-митап|бесплатный\s+интенсив|слушайте\s+в\s+подкасте|новый\s+выпуск\s+подкаста|запись\s+эфира|прямой\s+эфир|курс\s+по|обучение\s+с\s+нуля)(?:$|[^\p{L}\p{N}])`)
-	spamRegex   = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
+	// Matches an event-style datetime like "23 июля, 17:00" or "1 августа 11:30":
+	// a day + Russian month name followed by a clock time within the same line.
+	eventDatetimeRegex = regexp.MustCompile(`(?i)\d{1,2}\s+(?:январ[ья]|феврал[ья]|март[а]|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])[^\n]{0,40}?(?:в\s+)?(?:[01]?\d|2[0-3]):[0-5]\d`)
+	spamRegex          = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
 
 	salaryRegex = regexp.MustCompile(`(?i)(?:от|до|\$|€|₽)?\s*(\d[\d\s]{2,})\s*(?:до|-|–|—)?\s*(\d[\d\s]{2,})?\s*(?:руб(?:лей)?|₽|rur|usd|\$|eur|€|к|k)(?:$|[^\p{L}\p{N}])`)
 
@@ -30,6 +33,10 @@ func ShouldDrop(text string) (bool, string) {
 	}
 
 	if eventRegex.MatchString(trimmed) {
+		return true, "event"
+	}
+
+	if eventDatetimeRegex.MatchString(trimmed) {
 		return true, "event"
 	}
 
