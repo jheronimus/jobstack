@@ -1,4 +1,4 @@
-package store
+package db
 
 import (
 	"context"
@@ -62,6 +62,15 @@ func (s *Store) GetLastDigest(ctx context.Context) (*Digest, error) {
 	}
 
 	return &d, nil
+}
+
+// GetLatestDigestTime returns the timestamp of the most recent digest if any.
+func (s *Store) GetLatestDigestTime(ctx context.Context) (*time.Time, error) {
+	last, err := s.GetLastDigest(ctx)
+	if err != nil || last == nil {
+		return nil, err
+	}
+	return &last.CreatedAt, nil
 }
 
 // CountDigests returns total number of digests created.

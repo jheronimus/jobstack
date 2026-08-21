@@ -1,4 +1,4 @@
-package classifier_test
+package rank_test
 
 import (
 	"context"
@@ -7,14 +7,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"jobstack/internal/classifier"
-	"jobstack/internal/store"
+	"jobstack/internal/db"
+	"jobstack/internal/rank"
 )
 
-func setupClassifierTestStore(t *testing.T, mockURL string) *store.Store {
+func setupClassifierTestStore(t *testing.T, mockURL string) *db.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
@@ -25,7 +25,7 @@ func setupClassifierTestStore(t *testing.T, mockURL string) *store.Store {
 	_ = st.SetSetting(ctx, "work_mode", "remote")
 	_ = st.SetSetting(ctx, "classification_prompt", "Score jobs against criteria")
 
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "mock-primary",
 		Endpoint: mockURL + "/v1",
 		Model:    "mock-model",
@@ -79,7 +79,7 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 	st := setupClassifierTestStore(t, mockServer.URL)
 	defer func() { _ = st.Close() }()
 
-	jobs := []store.Job{
+	jobs := []db.Job{
 		{
 			AdsID:    "tg:101:1",
 			Title:    "Lead Product Manager",
@@ -106,7 +106,7 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 		},
 	}
 
-	cls := classifier.New(st)
+	cls := rank.New(st)
 	scoredJobs, err := cls.ClassifyJobs(ctx, jobs)
 	if err != nil {
 		t.Fatalf("ClassifyJobs failed: %v", err)
@@ -116,21 +116,21 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 		t.Fatalf("expected 2 scored matching jobs (excluding reject), got %d", len(scoredJobs))
 	}
 
-	if scoredJobs[0].Tier != classifier.TierRecommended {
-		t.Errorf("expected job 1 tier %s, got %s", classifier.TierRecommended, scoredJobs[0].Tier)
+	if scoredJobs[0].Tier != rank.TierRecommended {
+		t.Errorf("expected job 1 tier %s, got %s", rank.TierRecommended, scoredJobs[0].Tier)
 	}
 	if scoredJobs[0].Score != 90 {
 		t.Errorf("expected score 90, got %d", scoredJobs[0].Score)
 	}
 
-	if scoredJobs[1].Tier != classifier.TierConsider {
-		t.Errorf("expected job 2 tier %s, got %s", classifier.TierConsider, scoredJobs[1].Tier)
+	if scoredJobs[1].Tier != rank.TierConsider {
+		t.Errorf("expected job 2 tier %s, got %s", rank.TierConsider, scoredJobs[1].Tier)
 	}
 }
 
 func TestClassifyJobs_ProviderFailover(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestClassifyJobs_ProviderFailover(t *testing.T) {
 	}))
 	defer successServer.Close()
 
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "failing",
 		Endpoint: failServer.URL + "/v1",
 		Model:    "m1",
@@ -175,7 +175,7 @@ func TestClassifyJobs_ProviderFailover(t *testing.T) {
 		Priority: 1,
 		IsActive: true,
 	})
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "working",
 		Endpoint: successServer.URL + "/v1",
 		Model:    "m2",
@@ -184,8 +184,8 @@ func TestClassifyJobs_ProviderFailover(t *testing.T) {
 		IsActive: true,
 	})
 
-	cls := classifier.New(st)
-	scored, err := cls.ClassifyJobs(ctx, []store.Job{
+	cls := rank.New(st)
+	scored, err := cls.ClassifyJobs(ctx, []db.Job{
 		{
 			AdsID:    "tg:201:1",
 			Title:    "Product Director",

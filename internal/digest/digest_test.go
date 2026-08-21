@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	"jobstack/internal/classifier"
+	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	"jobstack/internal/store"
+	"jobstack/internal/rank"
 )
 
-func sampleJobs() []classifier.ScoredJob {
-	return []classifier.ScoredJob{
+func sampleJobs() []rank.ScoredJob {
+	return []rank.ScoredJob{
 		{
-			Job: store.Job{
+			Job: db.Job{
 				AdsID:    "tg:101:1",
 				Title:    "Lead Product Manager",
 				Employer: "Fintech Startup",
@@ -21,12 +21,12 @@ func sampleJobs() []classifier.ScoredJob {
 				Body:     "- Управление продуктом\n- Запуск новых фичей",
 			},
 			Score:     95,
-			Tier:      classifier.TierRecommended,
+			Tier:      rank.TierRecommended,
 			FitReason: "Отличный матч по роли и домену финтех.",
 			OriginURL: "https://t.me/c/101/1",
 		},
 		{
-			Job: store.Job{
+			Job: db.Job{
 				AdsID:    "hh:202",
 				Title:    "Product Manager",
 				Employer: "E-com Platform",
@@ -35,12 +35,12 @@ func sampleJobs() []classifier.ScoredJob {
 				Body:     "- Развитие корзины и чекаута",
 			},
 			Score:     75,
-			Tier:      classifier.TierConsider,
+			Tier:      rank.TierConsider,
 			FitReason: "Хороший опыт, но гибридный формат.",
 			OriginURL: "https://hh.ru/vacancy/202",
 		},
 		{
-			Job: store.Job{
+			Job: db.Job{
 				AdsID:    "tg:303:3",
 				Title:    "Маркетинговый аналитик",
 				Employer: "Agency X",
@@ -48,7 +48,7 @@ func sampleJobs() []classifier.ScoredJob {
 				Body:     "- Анализ каналов трафика",
 			},
 			Score:     55,
-			Tier:      classifier.TierFallback,
+			Tier:      rank.TierFallback,
 			FitReason: "Смежная аналитическая позиция.",
 			OriginURL: "https://t.me/c/303/3",
 		},
@@ -105,16 +105,16 @@ func TestFormat_InvalidCustomTemplateFallback(t *testing.T) {
 }
 
 func TestFormat_EmptyTierPlaceholder(t *testing.T) {
-	jobs := []classifier.ScoredJob{
+	jobs := []rank.ScoredJob{
 		{
-			Job: store.Job{
+			Job: db.Job{
 				AdsID:    "tg:101:1",
 				Title:    "Head of Product",
 				Employer: "ScaleUp",
 				WorkMode: "remote",
 			},
 			Score:     92,
-			Tier:      classifier.TierRecommended,
+			Tier:      rank.TierRecommended,
 			FitReason: "Сильный управленческий матч.",
 		},
 	}
@@ -130,10 +130,10 @@ func TestFormat_EmptyTierPlaceholder(t *testing.T) {
 }
 
 func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
-	var manyJobs []classifier.ScoredJob
+	var manyJobs []rank.ScoredJob
 	for i := 1; i <= 30; i++ {
-		manyJobs = append(manyJobs, classifier.ScoredJob{
-			Job: store.Job{
+		manyJobs = append(manyJobs, rank.ScoredJob{
+			Job: db.Job{
 				AdsID:    "tg:999:1",
 				Title:    "Senior Product Growth Manager with Long Description",
 				Employer: "Very Big International Enterprise Corporation Limited",
@@ -142,7 +142,7 @@ func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
 				Body:     "- Много обязанностей и требований пункт 1\n- Пункт 2 с описанием задач\n- Пункт 3 с требованиями к стеку и опыту",
 			},
 			Score:     90 - i,
-			Tier:      classifier.TierRecommended,
+			Tier:      rank.TierRecommended,
 			FitReason: "Детальное обоснование соответствия кандидата требованиям вакансии и культуре компании.",
 			OriginURL: "https://t.me/c/999/1",
 		})

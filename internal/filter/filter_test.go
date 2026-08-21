@@ -1,4 +1,4 @@
-package normalizer_test
+package filter_test
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"jobstack/internal/normalizer"
-	"jobstack/internal/store"
+	"jobstack/internal/db"
+	"jobstack/internal/filter"
 )
 
 func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
@@ -59,7 +59,7 @@ func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dropped, reason := normalizer.ShouldDrop(tc.text)
+			dropped, reason := filter.ShouldDrop(tc.text)
 			if dropped != tc.shouldDrop {
 				t.Errorf("text: %q -> got dropped=%v (reason=%s), want dropped=%v", tc.text, dropped, reason, tc.shouldDrop)
 			}
@@ -69,23 +69,23 @@ func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 
 func TestHeuristicExtraction_SalaryAndWorkMode(t *testing.T) {
 	text1 := "Вакансия: Lead PM. Зарплата: от 250 000 до 350 000 руб. Формат: полная удаленка."
-	salary1 := normalizer.ExtractSalaryHeuristic(text1)
+	salary1 := filter.ExtractSalaryHeuristic(text1)
 	if !strings.Contains(salary1, "250 000") || !strings.Contains(salary1, "350 000") {
 		t.Errorf("expected salary extracted, got %q", salary1)
 	}
-	mode1 := normalizer.ExtractWorkModeHeuristic(text1)
+	mode1 := filter.ExtractWorkModeHeuristic(text1)
 	if mode1 != "remote" {
 		t.Errorf("expected mode 'remote', got %q", mode1)
 	}
 
 	text2 := "Ищем маркетолога в офис в Санкт-Петербурге. Оклад: 150000 - 200000 ₽"
-	mode2 := normalizer.ExtractWorkModeHeuristic(text2)
+	mode2 := filter.ExtractWorkModeHeuristic(text2)
 	if mode2 != "office" {
 		t.Errorf("expected mode 'office', got %q", mode2)
 	}
 
 	text3 := "Руководитель проекта. Гибридный график (2 дня офис, 3 дня дом)."
-	mode3 := normalizer.ExtractWorkModeHeuristic(text3)
+	mode3 := filter.ExtractWorkModeHeuristic(text3)
 	if mode3 != "hybrid" {
 		t.Errorf("expected mode 'hybrid', got %q", mode3)
 	}
@@ -93,14 +93,14 @@ func TestHeuristicExtraction_SalaryAndWorkMode(t *testing.T) {
 
 func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
 
 	// 1. Setup mock raw ads
-	rawAds := []store.RawAd{
+	rawAds := []db.RawAd{
 		{
 			ID:          "tg:100:1",
 			Fingerprint: "fp_pm_1",
@@ -157,7 +157,7 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 
 	// 3. Configure store with provider and prompt
 	_ = st.SetSetting(ctx, "normalization_prompt", "Extract structured vacancy fields into JSON")
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "mock-primary",
 		Endpoint: mockServer.URL + "/v1",
 		Model:    "mock-model",
@@ -167,7 +167,7 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 	})
 
 	// 4. Run Normalizer Pipeline Stage
-	norm := normalizer.New(st)
+	norm := filter.New(st)
 	processedCount, normalizedJobsCount, err := norm.ProcessPendingAds(ctx, 10)
 	if err != nil {
 		t.Fatalf("ProcessPendingAds failed: %v", err)
@@ -207,14 +207,14 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 
 func TestNormalizer_ProviderFailover(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
 	defer func() { _ = st.Close() }()
 
 	// Raw ad
-	_, _ = st.SaveRawAds(ctx, []store.RawAd{
+	_, _ = st.SaveRawAds(ctx, []db.RawAd{
 		{
 			ID:          "tg:200:1",
 			Fingerprint: "fp_failover_1",
@@ -259,7 +259,7 @@ func TestNormalizer_ProviderFailover(t *testing.T) {
 
 	_ = st.SetSetting(ctx, "normalization_prompt", "Extract fields")
 	// Priority 1 -> failing
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "failing-provider",
 		Endpoint: failServer.URL + "/v1",
 		Model:    "bad-model",
@@ -268,7 +268,7 @@ func TestNormalizer_ProviderFailover(t *testing.T) {
 		IsActive: true,
 	})
 	// Priority 2 -> success
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "backup-provider",
 		Endpoint: successServer.URL + "/v1",
 		Model:    "good-model",
@@ -277,7 +277,7 @@ func TestNormalizer_ProviderFailover(t *testing.T) {
 		IsActive: true,
 	})
 
-	norm := normalizer.New(st)
+	norm := filter.New(st)
 	processed, saved, err := norm.ProcessPendingAds(ctx, 10)
 	if err != nil {
 		t.Fatalf("failover failed: %v", err)

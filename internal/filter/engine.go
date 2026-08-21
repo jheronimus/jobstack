@@ -1,4 +1,4 @@
-package normalizer
+package filter
 
 import (
 	"context"
@@ -7,21 +7,21 @@ import (
 	"log/slog"
 	"strings"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
-// Normalizer orchestrates the deterministic filtering and LLM normalization stage.
-type Normalizer struct {
-	st *store.Store
+// Engine orchestrates the deterministic filtering and LLM extraction stage.
+type Engine struct {
+	st *db.Store
 }
 
-// New creates a new Normalizer instance.
-func New(st *store.Store) *Normalizer {
-	return &Normalizer{st: st}
+// New creates a new Filter Engine instance.
+func New(st *db.Store) *Engine {
+	return &Engine{st: st}
 }
 
 // ProcessAllPending continuously processes batches of pending ads until the queue is drained or context is cancelled.
-func (n *Normalizer) ProcessAllPending(ctx context.Context, batchSize int) (int, int, error) {
+func (e *Engine) ProcessAllPending(ctx context.Context, batchSize int) (int, int, error) {
 	if batchSize <= 0 {
 		batchSize = 100
 	}
@@ -35,7 +35,7 @@ func (n *Normalizer) ProcessAllPending(ctx context.Context, batchSize int) (int,
 		default:
 		}
 
-		processed, jobs, err := n.ProcessPendingAds(ctx, batchSize)
+		processed, jobs, err := e.ProcessPendingAds(ctx, batchSize)
 		if err != nil {
 			return totalProcessed, totalJobs, err
 		}
@@ -48,13 +48,13 @@ func (n *Normalizer) ProcessAllPending(ctx context.Context, batchSize int) (int,
 	return totalProcessed, totalJobs, nil
 }
 
-// ProcessPendingAds retrieves unnormalized raw ads, filters spam, normalizes valid jobs via LLM, and persists them into the jobs table.
-func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int, int, error) {
+// ProcessPendingAds retrieves unnormalized raw ads, filters spam, extracts valid jobs via LLM, and persists them into the jobs table.
+func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int, error) {
 	if batchSize <= 0 {
 		batchSize = 20
 	}
 
-	pendingAds, err := n.st.GetPendingRawAds(ctx, batchSize)
+	pendingAds, err := e.st.GetPendingRawAds(ctx, batchSize)
 	if err != nil {
 		return 0, 0, fmt.Errorf("get pending ads: %w", err)
 	}
@@ -67,7 +67,7 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 
 	var (
 		toDropIDs []string
-		validAds  []store.RawAd
+		validAds  []db.RawAd
 		fpToAdID  = make(map[string]string)
 	)
 
@@ -85,7 +85,7 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 
 	// Immediately mark dropped ads as processed
 	if len(toDropIDs) > 0 {
-		if err := n.st.MarkAdsProcessed(ctx, toDropIDs); err != nil {
+		if err := e.st.MarkAdsProcessed(ctx, toDropIDs); err != nil {
 			slog.Warn("failed to mark dropped ads processed", "error", err)
 		}
 	}
@@ -94,12 +94,15 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 		return len(toDropIDs), 0, nil
 	}
 
-	systemPrompt, _ := n.st.GetSetting(ctx, "normalization_prompt")
+	systemPrompt, _ := e.st.GetSetting(ctx, "filter_prompt")
 	if systemPrompt == "" {
-		systemPrompt = defaultNormalizationPrompt
+		systemPrompt, _ = e.st.GetSetting(ctx, "normalization_prompt")
+	}
+	if systemPrompt == "" {
+		systemPrompt = defaultFilterPrompt
 	}
 
-	providers, err := n.st.GetActiveProviders(ctx)
+	providers, err := e.st.GetActiveProviders(ctx)
 	if err != nil || len(providers) == 0 {
 		return len(toDropIDs), 0, fmt.Errorf("no active AI providers configured: %w", err)
 	}
@@ -138,11 +141,11 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 
 		llmResp, err := CallLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
 		if err != nil {
-			slog.Error("chunk normalization LLM call failed", "error", err)
+			slog.Error("chunk filter LLM call failed", "error", err)
 			continue
 		}
 
-		var jobsToSave []store.Job
+		var jobsToSave []db.Job
 		for _, item := range llmResp.Items {
 			adID, ok := fpToAdID[item.SourceFingerprint]
 			if !ok && len(chunk) == 1 {
@@ -167,7 +170,7 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 				workMode = ExtractWorkModeHeuristic(item.Responsibilities)
 			}
 
-			jobsToSave = append(jobsToSave, store.Job{
+			jobsToSave = append(jobsToSave, db.Job{
 				AdsID:    adID,
 				Title:    strings.TrimSpace(item.Title),
 				Employer: strings.TrimSpace(employer),
@@ -178,9 +181,9 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 			})
 		}
 
-		saved, err := n.st.SaveJobs(ctx, jobsToSave)
+		saved, err := e.st.SaveJobs(ctx, jobsToSave)
 		if err != nil {
-			slog.Error("failed to save normalized jobs chunk", "error", err)
+			slog.Error("failed to save filtered jobs chunk", "error", err)
 		} else {
 			totalSavedJobs += saved
 		}
@@ -189,18 +192,18 @@ func (n *Normalizer) ProcessPendingAds(ctx context.Context, batchSize int) (int,
 		for _, ad := range chunk {
 			chunkIDs = append(chunkIDs, ad.ID)
 		}
-		if err := n.st.MarkAdsProcessed(ctx, chunkIDs); err != nil {
+		if err := e.st.MarkAdsProcessed(ctx, chunkIDs); err != nil {
 			slog.Warn("failed to mark chunk ads processed", "error", err)
 		}
 	}
 
 	totalProcessed := len(toDropIDs) + len(validAds)
-	slog.Info("completed normalization batch", "total_processed", totalProcessed, "jobs_created", totalSavedJobs)
+	slog.Info("completed filter batch", "total_processed", totalProcessed, "jobs_created", totalSavedJobs)
 
 	return totalProcessed, totalSavedJobs, nil
 }
 
-func extractRawText(ad store.RawAd) string {
+func extractRawText(ad db.RawAd) string {
 	var payloadMap map[string]any
 	if err := json.Unmarshal([]byte(ad.Payload), &payloadMap); err == nil {
 		if text, ok := payloadMap["text"].(string); ok && text != "" {
@@ -213,7 +216,7 @@ func extractRawText(ad store.RawAd) string {
 	return ad.Payload
 }
 
-const defaultNormalizationPrompt = `Ты фильтруешь и нормализуешь сырые публикации о вакансиях.
+const defaultFilterPrompt = `Ты фильтруешь и нормализуешь сырые публикации о вакансиях.
 Для каждой реальной вакансии извлеки:
 - title: точное название должности
 - company: компания работодателя

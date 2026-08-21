@@ -1,4 +1,4 @@
-package orchestrator_test
+package cron_test
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"jobstack/internal/orchestrator"
-	"jobstack/internal/store"
+	"jobstack/internal/cron"
+	"jobstack/internal/db"
 )
 
 func TestOrchestrator_ScheduleMatching(t *testing.T) {
@@ -18,25 +18,25 @@ func TestOrchestrator_ScheduleMatching(t *testing.T) {
 	tenMinutesAgo := time.Date(2026, 8, 20, 10, 50, 0, 0, time.UTC)
 
 	// Case 1: Matching schedule time, last run yesterday -> Should run
-	if !orchestrator.IsTimeToRunDigest(now, "11:00", &yesterday) {
+	if !cron.IsTimeToRunDigest(now, "11:00", &yesterday) {
 		t.Error("expected digest to trigger at 11:00 when last run was yesterday")
 	}
 
 	// Case 2: Matching schedule time, but ran 10 min ago -> Should NOT run
-	if orchestrator.IsTimeToRunDigest(now, "11:00", &tenMinutesAgo) {
+	if cron.IsTimeToRunDigest(now, "11:00", &tenMinutesAgo) {
 		t.Error("expected digest to NOT trigger if already run 10 min ago")
 	}
 
 	// Case 3: Different time -> Should NOT run
 	otherTime := time.Date(2026, 8, 20, 14, 30, 0, 0, time.UTC)
-	if orchestrator.IsTimeToRunDigest(otherTime, "11:00", &yesterday) {
+	if cron.IsTimeToRunDigest(otherTime, "11:00", &yesterday) {
 		t.Error("expected digest to NOT trigger at 14:30 when scheduled for 11:00")
 	}
 }
 
-func TestOrchestrator_RunPipelineOnce(t *testing.T) {
+func TestScheduler_RunPipelineOnce(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestOrchestrator_RunPipelineOnce(t *testing.T) {
 	_ = st.SetSetting(ctx, "schedule", "11:00")
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "mock-llm",
 		Endpoint: mockLLM.URL + "/v1",
 		Model:    "mock-model",
@@ -93,7 +93,7 @@ func TestOrchestrator_RunPipelineOnce(t *testing.T) {
 	})
 
 	// 4. Save sample raw ad
-	_, _ = st.SaveRawAds(ctx, []store.RawAd{
+	_, _ = st.SaveRawAds(ctx, []db.RawAd{
 		{
 			ID:          "tg:10:1",
 			Fingerprint: "fp_orch_1",
@@ -104,12 +104,12 @@ func TestOrchestrator_RunPipelineOnce(t *testing.T) {
 		},
 	})
 
-	orch := orchestrator.New(st, orchestrator.Config{
+	sched := cron.New(st, cron.Config{
 		TelegramBotBaseURL: mockBot.URL,
 	})
 
 	// 5. Run full pipeline once
-	err = orch.RunPipelineOnce(ctx)
+	err = sched.RunPipelineOnce(ctx)
 	if err != nil {
 		t.Fatalf("RunPipelineOnce failed: %v", err)
 	}

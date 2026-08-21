@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 const (
@@ -71,7 +71,7 @@ func NewFetcher(cfg Config) *Fetcher {
 }
 
 // FetchSearchQuery executes paginated search for a query and saves new vacancies into the database.
-func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *store.Store, query string, limit int) (int, error) {
+func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query string, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -157,7 +157,7 @@ func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *store.Store, query s
 }
 
 // FetchAllQueries fetches vacancies for multiple queries.
-func (f *Fetcher) FetchAllQueries(ctx context.Context, st *store.Store, queries []string, limitPerQuery int) (int, error) {
+func (f *Fetcher) FetchAllQueries(ctx context.Context, st *db.Store, queries []string, limitPerQuery int) (int, error) {
 	total := 0
 	for _, q := range queries {
 		slog.Info("fetching HeadHunter query", "query", q)

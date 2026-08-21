@@ -1,4 +1,4 @@
-package store
+package db
 
 import (
 	"context"
@@ -156,4 +156,9 @@ func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 		jobs = append(jobs, j)
 	}
 	return jobs, nil
+}
+
+// GetAllJobs retrieves all normalized jobs from the jobs table.
+func (s *Store) GetAllJobs(ctx context.Context) ([]Job, error) {
+	return s.GetJobs(ctx, 10000)
 }

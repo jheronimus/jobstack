@@ -1,10 +1,10 @@
-package classifier
+package rank
 
 import (
 	"encoding/json"
 	"strings"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 const (
@@ -14,9 +14,9 @@ const (
 	TierReject      = "reject"
 )
 
-// ScoredJob represents a job vacancy evaluated and scored by the LLM classification prompt.
+// ScoredJob represents a job vacancy evaluated and scored by the LLM ranking prompt.
 type ScoredJob struct {
-	Job       store.Job `json:"job"`
+	Job       db.Job `json:"job"`
 	Score     int       `json:"score"`
 	Tier      string    `json:"tier"`
 	FitReason string    `json:"fit_reason"`

@@ -51,15 +51,15 @@
       </p>
 
       <p>
-        Для сортировки записей я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
-        Последний раз сортировка прошла <strong>{{ .LastSortTime }}</strong>, следующий раз буду сортировать данные через <strong>{{ .NextSortTime }}</strong>.
-        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=normalization_prompt" hx-target="#norm-prompt-box">правила</a>, по которым я их сортирую.
+        Для фильтрации и извлечения вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
+        Последний раз фильтрация прошла <strong>{{ .LastSortTime }}</strong>, следующий раз буду фильтровать данные через <strong>{{ .NextSortTime }}</strong>.
+        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=filter_prompt" hx-target="#norm-prompt-box">правила</a>, по которым я их фильтрую.
       </p>
       <div id="norm-prompt-box"></div>
 
       <p>
-        Для классификации вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
-        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=classification_prompt" hx-target="#class-prompt-box">правила</a>, по которым я их отбираю.
+        Для ранжирования вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
+        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=rank_prompt" hx-target="#class-prompt-box">правила</a>, по которым я их отбираю.
       </p>
       <div id="class-prompt-box"></div>
 

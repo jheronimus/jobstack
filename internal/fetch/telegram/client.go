@@ -9,7 +9,7 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 // ChannelTarget defines a Telegram channel to monitor and its category.
@@ -133,7 +133,7 @@ func (f *Fetcher) FetchChannelMessages(ctx context.Context, target ChannelTarget
 }
 
 // FetchAndStoreChannel fetches new messages since the last saved checkpoint and stores them in the database.
-func (f *Fetcher) FetchAndStoreChannel(ctx context.Context, st *store.Store, target ChannelTarget, limit int) (int, error) {
+func (f *Fetcher) FetchAndStoreChannel(ctx context.Context, st *db.Store, target ChannelTarget, limit int) (int, error) {
 	sinceMsgID, err := st.GetLatestMessageID(ctx, target.ID)
 	if err != nil {
 		return 0, fmt.Errorf("get latest message id for channel %d: %w", target.ID, err)
@@ -148,7 +148,7 @@ func (f *Fetcher) FetchAndStoreChannel(ctx context.Context, st *store.Store, tar
 }
 
 // FetchAllFolders connects via MTProto, discovers all folders from user account, and fetches new messages from all channels in those folders.
-func (f *Fetcher) FetchAllFolders(ctx context.Context, st *store.Store, limitPerChannel int) (int, error) {
+func (f *Fetcher) FetchAllFolders(ctx context.Context, st *db.Store, limitPerChannel int) (int, error) {
 	if limitPerChannel <= 0 {
 		limitPerChannel = 50
 	}

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/db"
 	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/store"
 )
 
 const sampleSearchHTML = `
@@ -156,7 +156,7 @@ func TestBuildRawAdFromHHVacancy(t *testing.T) {
 
 func TestIngestHHVacanciesToStore(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}

@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"jobstack/internal/db"
 	"jobstack/internal/fetch/telegram"
-	"jobstack/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,7 +33,7 @@ func main() {
 	ctx := context.Background()
 
 	slog.Info("opening destination Go database", "path", *goDBPath)
-	st, err := store.Open(ctx, *goDBPath)
+	st, err := db.Open(ctx, *goDBPath)
 	if err != nil {
 		slog.Error("failed to open Go database", "error", err)
 		os.Exit(1)
@@ -65,7 +65,7 @@ func main() {
 	slog.Info("import completed successfully!")
 }
 
-func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
+func importSettings(ctx context.Context, pyDB *sql.DB, st *db.Store) error {
 	var (
 		endpoint       string
 		apiKey         string
@@ -102,8 +102,14 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 		}
 		apiKey = kvSettings["llm_api_key"]
 		model = kvSettings["llm_model"]
-		filterPrompt = kvSettings["normalization_prompt"]
-		classifyPrompt = kvSettings["classification_prompt"]
+		filterPrompt = kvSettings["filter_prompt"]
+		if filterPrompt == "" {
+			filterPrompt = kvSettings["normalization_prompt"]
+		}
+		classifyPrompt = kvSettings["rank_prompt"]
+		if classifyPrompt == "" {
+			classifyPrompt = kvSettings["classification_prompt"]
+		}
 		hhQueries = kvSettings["hh_queries"]
 		scheduleTime = kvSettings["schedule"]
 		botToken = kvSettings["telegram_bot_token"]
@@ -152,7 +158,7 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 			var pActive int
 			if err := profRows.Scan(&pName, &pEndpoint, &pKey, &pModel, &pActive); err == nil {
 				slog.Info("importing AI profile", "name", pName, "model", pModel, "active", pActive, "priority", priority)
-				_ = st.SaveProvider(ctx, store.Provider{
+				_ = st.SaveProvider(ctx, db.Provider{
 					Name:     pName,
 					Endpoint: pEndpoint,
 					Model:    pModel,
@@ -171,7 +177,7 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 			model = "gpt-4o-mini"
 		}
 		slog.Info("importing primary AI provider", "model", model, "endpoint", endpoint)
-		_ = st.SaveProvider(ctx, store.Provider{
+		_ = st.SaveProvider(ctx, db.Provider{
 			Name:     "primary",
 			Endpoint: endpoint,
 			Model:    model,
@@ -192,7 +198,9 @@ func importSettings(ctx context.Context, pyDB *sql.DB, st *store.Store) error {
 		"scoring_rubric":        scoringRubric,
 		"system_prompt":         systemPrompt,
 		"schedule":              scheduleTime,
+		"filter_prompt":         filterPrompt,
 		"normalization_prompt":  filterPrompt,
+		"rank_prompt":           classifyPrompt,
 		"classification_prompt": classifyPrompt,
 		"hh_queries":            hhQueries,
 	}

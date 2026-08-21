@@ -1,4 +1,4 @@
-package normalizer
+package filter
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 // LLMItem represents a single normalized job item returned by the LLM.
@@ -37,7 +37,7 @@ type LLMResponse struct {
 }
 
 // CallLLMWithFailover calls OpenAI-compatible /chat/completions trying providers in priority order.
-func CallLLMWithFailover(ctx context.Context, providers []store.Provider, systemPrompt, userPrompt string) (*LLMResponse, error) {
+func CallLLMWithFailover(ctx context.Context, providers []db.Provider, systemPrompt, userPrompt string) (*LLMResponse, error) {
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("no active AI providers configured")
 	}

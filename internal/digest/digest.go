@@ -7,7 +7,7 @@ import (
 	"strings"
 	"text/template"
 
-	"jobstack/internal/classifier"
+	"jobstack/internal/rank"
 )
 
 // DigestViewModel represents the top-level data context passed to the Go template.
@@ -90,7 +90,7 @@ const DefaultDigestTemplate = `<b>Рекомендую</b>
 `
 
 // Format renders scored jobs using Go's built-in template engine.
-func Format(jobs []classifier.ScoredJob, customTemplate string) string {
+func Format(jobs []rank.ScoredJob, customTemplate string) string {
 	tmplStr := strings.TrimSpace(customTemplate)
 	if tmplStr == "" {
 		tmplStr = DefaultDigestTemplate
@@ -111,11 +111,11 @@ func Format(jobs []classifier.ScoredJob, customTemplate string) string {
 	for _, j := range jobs {
 		item := toDigestItem(j)
 		switch j.Tier {
-		case classifier.TierRecommended:
+		case rank.TierRecommended:
 			recommended = append(recommended, item)
-		case classifier.TierConsider:
+		case rank.TierConsider:
 			consider = append(consider, item)
-		case classifier.TierFallback:
+		case rank.TierFallback:
 			fallback = append(fallback, item)
 		}
 	}
@@ -154,7 +154,7 @@ func Format(jobs []classifier.ScoredJob, customTemplate string) string {
 	}
 }
 
-func toDigestItem(j classifier.ScoredJob) DigestItem {
+func toDigestItem(j rank.ScoredJob) DigestItem {
 	title := html.EscapeString(j.Job.Title)
 	if title == "" {
 		title = "Вакансия"

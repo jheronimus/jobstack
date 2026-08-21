@@ -1,4 +1,4 @@
-package classifier
+package rank
 
 import (
 	"context"
@@ -8,21 +8,21 @@ import (
 	"sort"
 	"strings"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 // Classifier evaluates normalized jobs against target user preferences and rubric.
 type Classifier struct {
-	st *store.Store
+	st *db.Store
 }
 
 // New creates a new Classifier instance.
-func New(st *store.Store) *Classifier {
+func New(st *db.Store) *Classifier {
 	return &Classifier{st: st}
 }
 
-// ClassifyJobs evaluates a slice of normalized vacancies, returning matching scored jobs.
-func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]ScoredJob, error) {
+// RankJobs evaluates a slice of normalized vacancies, returning matching scored jobs.
+func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
 	if len(jobs) == 0 {
 		return nil, nil
 	}
@@ -36,13 +36,16 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 
 	systemPrompt := criteria.SystemPrompt
 	if systemPrompt == "" {
+		systemPrompt, _ = c.st.GetSetting(ctx, "rank_prompt")
+	}
+	if systemPrompt == "" {
 		systemPrompt, _ = c.st.GetSetting(ctx, "classification_prompt")
 	}
 	if systemPrompt == "" {
-		systemPrompt = defaultClassificationPrompt
+		systemPrompt = defaultRankPrompt
 	}
 
-	jobsMap := make(map[string]store.Job)
+	jobsMap := make(map[string]db.Job)
 	for _, j := range jobs {
 		jobsMap[j.AdsID] = j
 	}
@@ -93,13 +96,13 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 		}
 		userPromptBytes, err := json.Marshal(payloadMap)
 		if err != nil {
-			slog.Error("failed to marshal classification prompt payload", "error", err)
+			slog.Error("failed to marshal rank prompt payload", "error", err)
 			continue
 		}
 
-		evalResp, err := CallClassificationLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
+		evalResp, err := CallRankLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
 		if err != nil {
-			slog.Error("classification LLM chunk failed", "error", err)
+			slog.Error("rank LLM chunk failed", "error", err)
 			continue
 		}
 
@@ -139,6 +142,11 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []store.Job) ([]Scor
 	return allScored, nil
 }
 
+// ClassifyJobs is an alias for RankJobs.
+func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
+	return c.RankJobs(ctx, jobs)
+}
+
 func (c *Classifier) loadUserCriteria(ctx context.Context) UserCriteria {
 	targetRoles, _ := c.st.GetSetting(ctx, "target_roles")
 	targetDomains, _ := c.st.GetSetting(ctx, "target_domains")
@@ -171,7 +179,7 @@ func buildOriginURL(adsID string) string {
 	return ""
 }
 
-const defaultClassificationPrompt = `Ты персональный ассистент по подбору вакансий.
+const defaultRankPrompt = `Ты персональный ассистент по подбору вакансий.
 Оцени каждую вакансию по соответствию критериям пользователя (target_roles, target_domains, min_salary, work_mode, scoring_rubric).
 
 Присвой:

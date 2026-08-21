@@ -9,26 +9,26 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/db"
 	"jobstack/internal/server"
-	"jobstack/internal/store"
 )
 
-func setupTestStore(t *testing.T) *store.Store {
+func setupTestStore(t *testing.T) *db.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
 
 	// 1. Configure settings
-	_ = st.SetSetting(ctx, "normalization_prompt", "Extract job fields into JSON")
-	_ = st.SetSetting(ctx, "classification_prompt", "Score job relevance 1-100")
+	_ = st.SetSetting(ctx, "filter_prompt", "Extract job fields into JSON")
+	_ = st.SetSetting(ctx, "rank_prompt", "Score job relevance 1-100")
 	_ = st.SetSetting(ctx, "digest_template", "Daily Jobstack Digest")
 	_ = st.SetSetting(ctx, "schedule", "09:00")
 
 	// 2. Configure active provider
-	_ = st.SaveProvider(ctx, store.Provider{
+	_ = st.SaveProvider(ctx, db.Provider{
 		Name:     "primary",
 		Endpoint: "https://api.openai.com/v1",
 		Model:    "gpt-4o-mini",
@@ -38,7 +38,7 @@ func setupTestStore(t *testing.T) *store.Store {
 	})
 
 	// 3. Save sample raw ads
-	rawAds := []store.RawAd{
+	rawAds := []db.RawAd{
 		{
 			ID:          "tg:1001:1",
 			Fingerprint: "fp1",
@@ -114,7 +114,7 @@ func TestPromptInlineEditor(t *testing.T) {
 	})
 
 	// 1. GET inline form
-	req := httptest.NewRequest(http.MethodGet, "/settings/prompt?key=normalization_prompt", nil)
+	req := httptest.NewRequest(http.MethodGet, "/settings/prompt?key=filter_prompt", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 
@@ -127,7 +127,7 @@ func TestPromptInlineEditor(t *testing.T) {
 
 	// 2. POST update
 	form := url.Values{}
-	form.Set("key", "normalization_prompt")
+	form.Set("key", "filter_prompt")
 	form.Set("value", "Updated prompt text for testing")
 
 	postReq := httptest.NewRequest(http.MethodPost, "/settings/prompt", strings.NewReader(form.Encode()))
@@ -141,7 +141,7 @@ func TestPromptInlineEditor(t *testing.T) {
 	}
 
 	// Verify database setting was updated
-	updatedVal, err := st.GetSetting(context.Background(), "normalization_prompt")
+	updatedVal, err := st.GetSetting(context.Background(), "filter_prompt")
 	if err != nil {
 		t.Fatalf("failed to get setting: %v", err)
 	}

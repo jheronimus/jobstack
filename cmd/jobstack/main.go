@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"jobstack/internal/orchestrator"
+	"jobstack/internal/cron"
+	"jobstack/internal/db"
 	"jobstack/internal/server"
-	"jobstack/internal/store"
 )
 
 const version = "1.0.0 (go-rewrite)"
@@ -56,20 +56,20 @@ func main() {
 	defer cancel()
 
 	slog.Info("opening database store", "path", dbPath)
-	st, err := store.Open(ctx, dbPath)
+	st, err := db.Open(ctx, dbPath)
 	if err != nil {
 		slog.Error("failed to open database store", "error", err)
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
 
-	orch := orchestrator.New(st, orchestrator.Config{
+	sched := cron.New(st, cron.Config{
 		ConfigDir: configDir,
 	})
 
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
-		if err := orch.RunPipelineOnce(ctx); err != nil {
+		if err := sched.RunPipelineOnce(ctx); err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)
 		}
@@ -78,8 +78,8 @@ func main() {
 	}
 
 	// Daemon mode: WebUI and Background Scheduler
-	go orch.Start(ctx)
-	defer orch.Stop()
+	go sched.Start(ctx)
+	defer sched.Stop()
 
 	webServer := server.New(st, server.Config{
 		ConfigDir: configDir,
@@ -122,7 +122,7 @@ func printStatus(dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	st, err := store.Open(ctx, dbPath)
+	st, err := db.Open(ctx, dbPath)
 	if err != nil {
 		fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
 		return

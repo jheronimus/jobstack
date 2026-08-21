@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 	"jobstack/internal/telegram"
 )
 
@@ -46,7 +46,7 @@ func TestBot_SendMessageSuccess(t *testing.T) {
 
 func TestBot_DeliverDigestToStore(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

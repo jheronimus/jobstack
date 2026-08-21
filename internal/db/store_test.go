@@ -1,17 +1,17 @@
-package store_test
+package db_test
 
 import (
 	"context"
 	"testing"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
-func setupTestStore(t *testing.T) *store.Store {
+func setupTestStore(t *testing.T) *db.Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
 	}
@@ -24,7 +24,7 @@ func TestSaveRawAds_InsertAndDedup(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []store.RawAd{
+	ads := []db.RawAd{
 		{
 			ID:          "tg:1001:10",
 			Fingerprint: "fp_hash_1",
@@ -79,7 +79,7 @@ func TestSaveRawAds_FingerprintLookup(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ad := store.RawAd{
+	ad := db.RawAd{
 		ID:          "tg:1001:55",
 		Fingerprint: "fp_hash_unique_123",
 		Source:      "telegram",
@@ -88,7 +88,7 @@ func TestSaveRawAds_FingerprintLookup(t *testing.T) {
 		PublishedAt: now,
 	}
 
-	if _, err := st.SaveRawAds(ctx, []store.RawAd{ad}); err != nil {
+	if _, err := st.SaveRawAds(ctx, []db.RawAd{ad}); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
@@ -116,7 +116,7 @@ func TestGetLatestMessageID_Checkpoint(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []store.RawAd{
+	ads := []db.RawAd{
 		{
 			ID:          "tg:1001:10",
 			Fingerprint: "fp1",
@@ -179,7 +179,7 @@ func TestPendingRawAdsAndProcessing(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []store.RawAd{
+	ads := []db.RawAd{
 		{
 			ID:          "tg:1001:1",
 			Fingerprint: "fp1",

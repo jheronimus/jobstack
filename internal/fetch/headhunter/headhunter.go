@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 var (
@@ -141,8 +141,8 @@ func ComputeFingerprint(title, employer, desc string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// BuildRawAd converts a JobPosting into a store.RawAd.
-func BuildRawAd(p *JobPosting, category string) (*store.RawAd, error) {
+// BuildRawAd converts a JobPosting into a db.RawAd.
+func BuildRawAd(p *JobPosting, category string) (*db.RawAd, error) {
 	payloadBytes, err := json.Marshal(p)
 	if err != nil {
 		return nil, fmt.Errorf("marshal job posting payload: %w", err)
@@ -150,7 +150,7 @@ func BuildRawAd(p *JobPosting, category string) (*store.RawAd, error) {
 
 	fp := ComputeFingerprint(p.Title, p.Employer, p.Description)
 
-	return &store.RawAd{
+	return &db.RawAd{
 		ID:          "hh:" + p.VacancyID,
 		Fingerprint: fp,
 		Source:      "headhunter",
@@ -160,9 +160,9 @@ func BuildRawAd(p *JobPosting, category string) (*store.RawAd, error) {
 	}, nil
 }
 
-// IngestVacancies converts a batch of JobPostings into RawAds and saves them into the database store.
-func IngestVacancies(ctx context.Context, st *store.Store, postings []*JobPosting, category string) (int, error) {
-	var rawAds []store.RawAd
+// IngestVacancies converts a batch of JobPostings into RawAds and saves them into the database db.
+func IngestVacancies(ctx context.Context, st *db.Store, postings []*JobPosting, category string) (int, error) {
+	var rawAds []db.RawAd
 	for _, p := range postings {
 		ad, err := BuildRawAd(p, category)
 		if err != nil {

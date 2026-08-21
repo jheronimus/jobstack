@@ -2,7 +2,7 @@
 
 A personal job-search daemon for non-tech roles in tech/digital
 (marketing, product, content). It ingests raw ads from Telegram and
-HH.ru, normalizes them, uses an LLM to score relevance against target
+HH.ru, filters them, uses an LLM to score relevance against target
 criteria, and delivers a clean daily digest via Telegram bot.
 
 Strictly **single-user**: all user preferences, rubric, and channels
@@ -22,14 +22,15 @@ live in a unified local SQLite store.
 
 | Package | Role |
 |---|---|
-| `internal/store` | Pure Go SQLite persistence (`raw`, `ads`, `digests`, `runs`, `settings`, `providers`) |
-| `internal/fetch` | Raw ad ingestion (Telegram MTProto channels + HH parser, resume raise & activity booster) |
-| `internal/normalizer` | Rule-based filtering, heuristic extraction (salary, mode, contacts), SHA-256 deduplication |
-| `internal/classifier` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
+| `internal/db` | Pure Go SQLite persistence (`raw`, `ads`, `digests`, `runs`, `settings`, `providers`) |
+| `internal/fetch` | Raw ad ingestion (Telegram MTProto channels + HeadHunter search parser) |
+| `internal/browse` | Headless browser automation (HH resume raise, activity refresh, session warmup) |
+| `internal/filter` | Rule-based filtering, heuristic extraction (salary, mode), LLM normalization |
+| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
 | `internal/server` | HTMX WebUI (conversational narrative dashboard + inline settings accordions) |
-| `internal/orchestrator`| 1-minute ticker background scheduler coordinating ingestion, raises, and digest delivery |
+| `internal/cron` | 1-minute ticker background scheduler coordinating ingestion, raises, and digest delivery |
 
 ## Skills & Agent Workflows
 

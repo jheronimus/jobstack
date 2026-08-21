@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/classifier"
+	"jobstack/internal/browse"
+	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	"jobstack/internal/fetch/headhunter"
 	tgfetch "jobstack/internal/fetch/telegram"
-	"jobstack/internal/normalizer"
-	"jobstack/internal/store"
+	"jobstack/internal/filter"
+	"jobstack/internal/rank"
 	tgbot "jobstack/internal/telegram"
 )
 
@@ -33,7 +34,7 @@ type Config struct {
 
 // Server implements the WebUI and API HTTP endpoints.
 type Server struct {
-	st      *store.Store
+	st      *db.Store
 	cfg     Config
 	mux     *http.ServeMux
 	tmpl    *template.Template
@@ -74,7 +75,7 @@ type ReportViewData struct {
 }
 
 // New creates and initializes a new WebUI Server.
-func New(st *store.Store, cfg Config) *Server {
+func New(st *db.Store, cfg Config) *Server {
 	tmpl := template.Must(template.ParseFS(embeddedFS, "templates/*.html"))
 
 	staticSub, err := fs.Sub(embeddedFS, "static")
@@ -106,7 +107,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/providers/save", s.handleProviderSave)
 	s.mux.HandleFunc("POST /api/fetch-telegram", s.handleFetchTelegram)
 	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)
-	s.mux.HandleFunc("POST /api/normalize", s.handleNormalize)
+	s.mux.HandleFunc("POST /api/filter", s.handleFilter)
+	s.mux.HandleFunc("POST /api/normalize", s.handleFilter)
+	s.mux.HandleFunc("POST /api/rank", s.handleTriggerDigest)
 	s.mux.HandleFunc("POST /api/trigger-digest", s.handleTriggerDigest)
 	s.mux.HandleFunc("POST /api/hh/raise", s.handleHHRaise)
 	s.mux.HandleFunc("POST /api/hh/refresh", s.handleHHRefresh)
@@ -245,7 +248,7 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p := store.Provider{
+	p := db.Provider{
 		Name:     name,
 		Endpoint: endpoint,
 		Model:    model,
@@ -275,7 +278,7 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+	session := browse.NewHumanSession(browse.SessionConfig{
 		Cookies: cookies,
 	})
 
@@ -310,7 +313,7 @@ func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal([]byte(queriesRaw), &queries)
 	}
 
-	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+	session := browse.NewHumanSession(browse.SessionConfig{
 		Cookies: cookies,
 	})
 
@@ -560,14 +563,14 @@ func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleNormalize(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	go func() {
-		norm := normalizer.New(s.st)
+		filt := filter.New(s.st)
 		normCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		_, _, _ = norm.ProcessAllPending(normCtx, 100)
+		_, _, _ = filt.ProcessAllPending(normCtx, 100)
 	}()
 
 	data := s.buildReportData(ctx)
@@ -587,8 +590,8 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		cls := classifier.New(s.st)
-		scoredJobs, err := cls.ClassifyJobs(bgCtx, jobs)
+		cls := rank.New(s.st)
+		scoredJobs, err := cls.RankJobs(bgCtx, jobs)
 		if err != nil {
 			slog.Error("background digest classification failed", "error", err)
 			return

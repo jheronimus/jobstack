@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 var whitespaceRegex = regexp.MustCompile(`[^\S\r\n]+`)
@@ -53,8 +53,8 @@ func ComputeFingerprint(text string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// ParseMessageToRawAd transforms raw message metadata into a store.RawAd.
-func ParseMessageToRawAd(msg MessageInput) (*store.RawAd, bool) {
+// ParseMessageToRawAd transforms raw message metadata into a db.RawAd.
+func ParseMessageToRawAd(msg MessageInput) (*db.RawAd, bool) {
 	if msg.IsService {
 		return nil, false
 	}
@@ -76,7 +76,7 @@ func ParseMessageToRawAd(msg MessageInput) (*store.RawAd, bool) {
 
 	rawID := fmt.Sprintf("tg:%d:%d", msg.ChannelID, msg.MessageID)
 
-	return &store.RawAd{
+	return &db.RawAd{
 		ID:          rawID,
 		Fingerprint: fingerprint,
 		Source:      "telegram",
@@ -87,12 +87,12 @@ func ParseMessageToRawAd(msg MessageInput) (*store.RawAd, bool) {
 }
 
 // IngestMessages parses a slice of raw messages and stores them in the database.
-func IngestMessages(ctx context.Context, st *store.Store, messages []MessageInput) (int, error) {
+func IngestMessages(ctx context.Context, st *db.Store, messages []MessageInput) (int, error) {
 	if len(messages) == 0 {
 		return 0, nil
 	}
 
-	var rawAds []store.RawAd
+	var rawAds []db.RawAd
 	for _, m := range messages {
 		if ad, ok := ParseMessageToRawAd(m); ok {
 			rawAds = append(rawAds, *ad)

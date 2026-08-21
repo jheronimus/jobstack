@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 const defaultBotBaseURL = "https://api.telegram.org"
@@ -106,7 +106,7 @@ func (b *Bot) SendMessage(ctx context.Context, chatID int64, text, parseMode str
 }
 
 // DeliverDigest sends the formatted digest and records it into the database store.
-func (b *Bot) DeliverDigest(ctx context.Context, st *store.Store, chatID int64, digestText string) error {
+func (b *Bot) DeliverDigest(ctx context.Context, st *db.Store, chatID int64, digestText string) error {
 	slog.Info("delivering digest to telegram chat", "chat_id", chatID, "chars", len([]rune(digestText)))
 
 	err := b.SendMessage(ctx, chatID, digestText, "HTML")

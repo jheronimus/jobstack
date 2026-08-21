@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/db"
 	"jobstack/internal/fetch/telegram"
-	"jobstack/internal/store"
 )
 
 func TestCleanTextAndFingerprint(t *testing.T) {
@@ -102,7 +102,7 @@ func TestParseMessageToRawAd_SkipEmptyAndService(t *testing.T) {
 
 func TestSaveChannelMessagesToStore(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
 	}

@@ -1,4 +1,4 @@
-package headhunter
+package browse
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
 // RefreshResult reports the outcome of an activity simulation run.
@@ -29,7 +29,7 @@ var (
 // RefreshActivity visits vacancy pages with human jitter to maintain applicant activity score.
 func (s *HumanSession) RefreshActivity(
 	ctx context.Context,
-	st *store.Store,
+	st *db.Store,
 	targetPercent int,
 	spreadMinutes int,
 	searchQueries []string,

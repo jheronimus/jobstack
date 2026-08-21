@@ -1,4 +1,4 @@
-package headhunter_test
+package browse_test
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/store"
+	"jobstack/internal/browse"
+	"jobstack/internal/db"
 )
 
 func TestHumanSession_WarmupAndHeaders(t *testing.T) {
@@ -26,7 +26,7 @@ func TestHumanSession_WarmupAndHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+	session := browse.NewHumanSession(browse.SessionConfig{
 		BaseURL:   server.URL,
 		Cookies:   "hhtoken=test-token; hhuid=test-uid",
 		FastSleep: true, // fast mode for unit testing
@@ -76,7 +76,7 @@ func TestRaiseResumes_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+	session := browse.NewHumanSession(browse.SessionConfig{
 		BaseURL:   server.URL,
 		Cookies:   "hhtoken=token; _xsrf=test-xsrf",
 		FastSleep: true,
@@ -103,7 +103,7 @@ func TestRaiseResumes_Success(t *testing.T) {
 
 func TestRefreshActivity_ReachesTarget(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.OpenInMemory(ctx)
+	st, err := db.OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestRefreshActivity_ReachesTarget(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := headhunter.NewHumanSession(headhunter.SessionConfig{
+	session := browse.NewHumanSession(browse.SessionConfig{
 		BaseURL:   server.URL,
 		Cookies:   "hhtoken=token",
 		FastSleep: true,

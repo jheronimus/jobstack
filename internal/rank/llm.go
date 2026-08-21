@@ -1,4 +1,4 @@
-package classifier
+package rank
 
 import (
 	"bytes"
@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/store"
+	"jobstack/internal/db"
 )
 
-// CallClassificationLLMWithFailover calls OpenAI-compatible /chat/completions trying providers in priority order.
-func CallClassificationLLMWithFailover(ctx context.Context, providers []store.Provider, systemPrompt, userPrompt string) (*EvaluationResponse, error) {
+// CallRankLLMWithFailover calls OpenAI-compatible /chat/completions trying providers in priority order.
+func CallRankLLMWithFailover(ctx context.Context, providers []db.Provider, systemPrompt, userPrompt string) (*EvaluationResponse, error) {
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("no active AI providers configured")
 	}

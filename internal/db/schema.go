@@ -1,4 +1,4 @@
-package store
+package db
 
 import (
 	"context"
@@ -94,6 +94,14 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, defaultSettings); err != nil {
 		return fmt.Errorf("init default settings: %w", err)
 	}
+
+	// Migrate legacy setting keys (normalization_prompt -> filter_prompt, classification_prompt -> rank_prompt)
+	const migrateSettings = `
+	UPDATE settings SET key = 'filter_prompt' WHERE key = 'normalization_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'filter_prompt');
+	UPDATE settings SET key = 'rank_prompt' WHERE key = 'classification_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'rank_prompt');
+	DELETE FROM settings WHERE key IN ('normalization_prompt', 'classification_prompt');
+	`
+	_, _ = db.ExecContext(ctx, migrateSettings)
 
 	const defaultSchedule = `
 	INSERT INTO schedule (task_name, period, interval_hours, first_run_time, is_enabled) VALUES
