@@ -221,4 +221,3 @@ func TestSubpathRouting(t *testing.T) {
 		t.Fatalf("expected valid status on /jobstack/status, got %d %s", recStatus.Code, recStatus.Body.String())
 	}
 }
-
