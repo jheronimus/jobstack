@@ -121,6 +121,20 @@ func (s *Server) registerRoutes() {
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if path == "/jobstack" {
+		http.Redirect(w, r, "/jobstack/", http.StatusPermanentRedirect)
+		return
+	}
+	if strings.HasPrefix(path, "/jobstack/") {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = strings.TrimPrefix(path, "/jobstack")
+		if r2.URL.RawPath != "" {
+			r2.URL.RawPath = strings.TrimPrefix(r2.URL.RawPath, "/jobstack")
+		}
+		s.mux.ServeHTTP(w, r2)
+		return
+	}
 	s.mux.ServeHTTP(w, r)
 }
 

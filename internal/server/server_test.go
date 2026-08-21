@@ -174,3 +174,51 @@ func TestHealthAndStatusEndpoints(t *testing.T) {
 		t.Errorf("unexpected /status response: %s", rec2.Body.String())
 	}
 }
+
+func TestSubpathRouting(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	// 1. /jobstack -> redirect to /jobstack/
+	reqRedirect := httptest.NewRequest(http.MethodGet, "/jobstack", nil)
+	recRedirect := httptest.NewRecorder()
+	srv.ServeHTTP(recRedirect, reqRedirect)
+	if recRedirect.Code != http.StatusPermanentRedirect {
+		t.Fatalf("expected redirect 308, got %d", recRedirect.Code)
+	}
+	if loc := recRedirect.Header().Get("Location"); loc != "/jobstack/" {
+		t.Errorf("expected Location /jobstack/, got %s", loc)
+	}
+
+	// 2. /jobstack/ -> 200 OK dashboard
+	reqDash := httptest.NewRequest(http.MethodGet, "/jobstack/", nil)
+	recDash := httptest.NewRecorder()
+	srv.ServeHTTP(recDash, reqDash)
+	if recDash.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on /jobstack/, got %d", recDash.Code)
+	}
+	if !strings.Contains(recDash.Body.String(), "Jobstack Status") {
+		t.Errorf("expected dashboard html on /jobstack/")
+	}
+
+	// 3. /jobstack/static/simple.min.css -> 200 OK
+	reqStatic := httptest.NewRequest(http.MethodGet, "/jobstack/static/simple.min.css", nil)
+	recStatic := httptest.NewRecorder()
+	srv.ServeHTTP(recStatic, reqStatic)
+	if recStatic.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on /jobstack/static/simple.min.css, got %d", recStatic.Code)
+	}
+
+	// 4. /jobstack/status -> 200 OK status json
+	reqStatus := httptest.NewRequest(http.MethodGet, "/jobstack/status", nil)
+	recStatus := httptest.NewRecorder()
+	srv.ServeHTTP(recStatus, reqStatus)
+	if recStatus.Code != http.StatusOK || !strings.Contains(recStatus.Body.String(), `"pending_ads":2`) {
+		t.Fatalf("expected valid status on /jobstack/status, got %d %s", recStatus.Code, recStatus.Body.String())
+	}
+}
+

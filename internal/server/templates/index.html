@@ -4,9 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Jobstack Status</title>
-  <link rel="stylesheet" href="/static/simple.min.css">
-  <script src="/static/htmx.min.js"></script>
-  <script src="/static/alpine.min.js" defer></script>
+  <link rel="stylesheet" href="static/simple.min.css">
+  <script src="static/htmx.min.js"></script>
+  <script src="static/alpine.min.js" defer></script>
   <style>
     .inline-action { cursor: pointer; text-decoration: underline; color: var(--accent); }
     .inline-action:hover { opacity: 0.8; }
@@ -43,28 +43,28 @@
         С тех пор я спарсил <strong>{{ .TelegramPostsCount }} новых постов</strong> из Telegram и <strong>{{ .HHPostsCount }} страниц</strong> из HH.
         Из них получилось <strong>{{ .NormalizedJobsCount }} вакансий</strong>.
         Я отсортирую их для дайджеста, который будет выслан в <strong>{{ .ScheduleTime }}</strong> (через {{ .NextDigestInHours }} ч.).
-        Но можно <a href="#" class="inline-action" hx-post="/api/trigger-digest" hx-target="#action-banner" hx-swap="innerHTML">отправить его сейчас</a>,
-        <a href="#" class="inline-action" hx-post="/api/fetch-telegram" hx-target="#status-narrative" hx-swap="outerHTML">собрать Telegram</a>,
-        <a href="#" class="inline-action" hx-post="/api/fetch-hh" hx-target="#status-narrative" hx-swap="outerHTML">собрать HH</a>,
-        <a href="#" class="inline-action" hx-post="/api/hh/raise" hx-target="#action-banner" hx-swap="innerHTML">поднять резюме</a>
-        или <a href="#" class="inline-action" hx-post="/api/hh/refresh" hx-target="#action-banner" hx-swap="innerHTML">прокачать активность</a>.
+        Но можно <a href="#" class="inline-action" hx-post="api/trigger-digest" hx-target="#action-banner" hx-swap="innerHTML">отправить его сейчас</a>,
+        <a href="#" class="inline-action" hx-post="api/fetch-telegram" hx-target="#status-narrative" hx-swap="outerHTML">собрать Telegram</a>,
+        <a href="#" class="inline-action" hx-post="api/fetch-hh" hx-target="#status-narrative" hx-swap="outerHTML">собрать HH</a>,
+        <a href="#" class="inline-action" hx-post="api/hh/raise" hx-target="#action-banner" hx-swap="innerHTML">поднять резюме</a>
+        или <a href="#" class="inline-action" hx-post="api/hh/refresh" hx-target="#action-banner" hx-swap="innerHTML">прокачать активность</a>.
       </p>
 
       <p>
         Для фильтрации и извлечения вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
         Последний раз фильтрация прошла <strong>{{ .LastSortTime }}</strong>, следующий раз буду фильтровать данные через <strong>{{ .NextSortTime }}</strong>.
-        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=filter_prompt" hx-target="#norm-prompt-box">правила</a>, по которым я их фильтрую.
+        Можно проверить <a href="#" class="inline-action" hx-get="settings/prompt?key=filter_prompt" hx-target="#norm-prompt-box">правила</a>, по которым я их фильтрую.
       </p>
       <div id="norm-prompt-box"></div>
 
       <p>
         Для ранжирования вакансий я использую модель <strong>{{ .AIModel }}</strong> через провайдера <strong>{{ .AIProvider }}</strong>.
-        Можно проверить <a href="#" class="inline-action" hx-get="/settings/prompt?key=rank_prompt" hx-target="#class-prompt-box">правила</a>, по которым я их отбираю.
+        Можно проверить <a href="#" class="inline-action" hx-get="settings/prompt?key=rank_prompt" hx-target="#class-prompt-box">правила</a>, по которым я их отбираю.
       </p>
       <div id="class-prompt-box"></div>
 
       <p>
-        Для формирования дайджеста я использую шаблон, его можно <a href="#" class="inline-action" hx-get="/settings/prompt?key=digest_template" hx-target="#template-box">отредактировать</a>.
+        Для формирования дайджеста я использую шаблон, его можно <a href="#" class="inline-action" hx-get="settings/prompt?key=digest_template" hx-target="#template-box">отредактировать</a>.
       </p>
       <div id="template-box"></div>
     </article>
@@ -76,10 +76,10 @@
 
       <details id="details-telegram">
         <summary>Telegram (Авторизация пользователя и Бот)</summary>
-        <div id="tg-auth-status" hx-get="/api/telegram/auth/status" hx-trigger="load">
+        <div id="tg-auth-status" hx-get="api/telegram/auth/status" hx-trigger="load">
           Загрузка статуса сессии...
         </div>
-        <form hx-post="/settings/save" hx-target="#action-banner" hx-swap="innerHTML" style="margin-top: 1rem;">
+        <form hx-post="settings/save" hx-target="#action-banner" hx-swap="innerHTML" style="margin-top: 1rem;">
           <div class="form-row">
             <label>Telegram App API ID</label>
             <input type="text" name="tg_api_id" value="{{ .TgAppID }}" placeholder="e.g. 1234567">
@@ -102,7 +102,7 @@
 
       <details id="details-headhunter">
         <summary>HeadHunter (Авто-поднятие резюме и Прокачка активности)</summary>
-        <form hx-post="/settings/save" hx-target="#action-banner" hx-swap="innerHTML">
+        <form hx-post="settings/save" hx-target="#action-banner" hx-swap="innerHTML">
           <div class="form-row">
             <label>Куки HeadHunter (hhtoken=...; hhuid=... или JSON)</label>
             <textarea name="hh_cookies" placeholder="hhtoken=...; hhuid=...; _xsrf=...">{{ .HHCookies }}</textarea>
@@ -129,15 +129,15 @@
           </div>
           <div class="btn-group">
             <button type="submit">Сохранить настройки HH</button>
-            <button type="button" hx-post="/api/hh/raise" hx-target="#action-banner">Поднять резюме сейчас</button>
-            <button type="button" hx-post="/api/hh/refresh" hx-target="#action-banner">Прокачать активность сейчас</button>
+            <button type="button" hx-post="api/hh/raise" hx-target="#action-banner">Поднять резюме сейчас</button>
+            <button type="button" hx-post="api/hh/refresh" hx-target="#action-banner">Прокачать активность сейчас</button>
           </div>
         </form>
       </details>
 
       <details id="details-ai">
         <summary>AI Провайдеры и Модели</summary>
-        <form hx-post="/api/providers/save" hx-target="#action-banner" hx-swap="innerHTML">
+        <form hx-post="api/providers/save" hx-target="#action-banner" hx-swap="innerHTML">
           <div class="form-row">
             <label>Имя провайдера (Основной)</label>
             <input type="text" name="name" value="{{ .AIProvider }}" placeholder="OpenCode Go">
@@ -160,7 +160,7 @@
 
       <details id="details-criteria">
         <summary>Критерии поиска и Время расписания</summary>
-        <form hx-post="/settings/save" hx-target="#action-banner" hx-swap="innerHTML">
+        <form hx-post="settings/save" hx-target="#action-banner" hx-swap="innerHTML">
           <div class="form-row">
             <label>Время отправки дайджеста (HH:MM)</label>
             <input type="text" name="schedule" value="{{ .ScheduleTime }}" placeholder="11:00">
