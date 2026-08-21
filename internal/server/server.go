@@ -565,7 +565,7 @@ func (s *Server) handleNormalize(w http.ResponseWriter, r *http.Request) {
 
 	go func() {
 		norm := normalizer.New(s.st)
-		normCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		normCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
 		_, _, _ = norm.ProcessAllPending(normCtx, 100)
 	}()
