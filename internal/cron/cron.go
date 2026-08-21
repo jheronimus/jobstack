@@ -56,6 +56,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 	defer ticker.Stop()
 
 	lastFetchTime := time.Time{}
+	lastFilterTime := time.Time{}
 	lastHHRaiseTime := time.Time{}
 	lastHHRefreshTime := time.Time{}
 
@@ -77,6 +78,22 @@ func (s *Scheduler) Start(ctx context.Context) {
 					slog.Warn("feed fetch encounter warning", "error", err)
 				}
 				lastFetchTime = now
+			}
+
+			// Periodic background filtering of pending raw ads
+			if time.Since(lastFilterTime) >= 2*time.Minute {
+				go func() {
+					filt := filter.New(s.st)
+					filtCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+					defer cancel()
+					proc, saved, err := filt.ProcessAllPending(filtCtx, 100)
+					if err != nil {
+						slog.Warn("background filter warning", "error", err)
+					} else if proc > 0 {
+						slog.Info("background filter processed pending ads", "processed", proc, "saved_jobs", saved)
+					}
+				}()
+				lastFilterTime = now
 			}
 
 			// 2. HeadHunter Auto-Raise (~every 4 hours with human jitter)

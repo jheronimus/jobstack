@@ -164,7 +164,7 @@ func (s *Store) GetAllJobs(ctx context.Context) ([]Job, error) {
 	return s.GetJobs(ctx, 10000)
 }
 
-// CountJobsSince counts normalized jobs belonging to ads published at or after since time.
+// CountJobsSince counts normalized jobs belonging to ads processed or published at or after since time.
 // If since is nil, returns total count of jobs.
 func (s *Store) CountJobsSince(ctx context.Context, since *time.Time) (int, error) {
 	if since == nil {
@@ -174,10 +174,11 @@ func (s *Store) CountJobsSince(ctx context.Context, since *time.Time) (int, erro
 	SELECT count(*)
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
-	WHERE a.published_at >= ?;
+	WHERE (a.processed_at >= ? OR a.published_at >= ?);
 	`
 	var count int
-	err := s.db.QueryRowContext(ctx, query, since.UTC().Format(time.RFC3339)).Scan(&count)
+	timeStr := since.UTC().Format(time.RFC3339)
+	err := s.db.QueryRowContext(ctx, query, timeStr, timeStr).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count jobs since: %w", err)
 	}
