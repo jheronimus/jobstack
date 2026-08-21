@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// SetSetting writes or updates a setting in the settings table.
+func (s *Store) SetSetting(ctx context.Context, key, val string) error {
+	const query = `
+	INSERT INTO settings (key, value, updated_at)
+	VALUES (?, ?, ?)
+	ON CONFLICT(key) DO UPDATE SET
+		value = excluded.value,
+		updated_at = excluded.updated_at;
+	`
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx, query, key, val, now); err != nil {
+		return fmt.Errorf("set setting %q: %w", key, err)
+	}
+	return nil
+}
+
+// GetSetting retrieves a setting value by key.
+func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?;", key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get setting %q: %w", key, err)
+	}
+	return val, nil
+}
+
+// GetAllSettings returns all key-value pairs from the settings table.
+func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT key, value FROM settings;")
+	if err != nil {
+		return nil, fmt.Errorf("query settings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	result := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, fmt.Errorf("scan setting: %w", err)
+		}
+		result[k] = v
+	}
+	return result, rows.Err()
+}
+
+// SaveProvider inserts or updates an LLM provider configuration.
+func (s *Store) SaveProvider(ctx context.Context, p Provider) error {
+	const query = `
+	INSERT INTO providers (name, endpoint, model, api_key, priority, is_active, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO UPDATE SET
+		name = excluded.name,
+		endpoint = excluded.endpoint,
+		model = excluded.model,
+		api_key = excluded.api_key,
+		priority = excluded.priority,
+		is_active = excluded.is_active,
+		updated_at = excluded.updated_at;
+	`
+	now := time.Now().UTC().Format(time.RFC3339)
+	isActive := 1
+	if !p.IsActive {
+		isActive = 0
+	}
+	_, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now)
+	if err != nil {
+		return fmt.Errorf("save provider: %w", err)
+	}
+	return nil
+}
+
+// GetActiveProviders returns all active providers ordered by priority.
+func (s *Store) GetActiveProviders(ctx context.Context) ([]Provider, error) {
+	const query = `
+	SELECT id, name, endpoint, model, api_key, priority, is_active, updated_at
+	FROM providers
+	WHERE is_active = 1
+	ORDER BY priority ASC;
+	`
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("query active providers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var providers []Provider
+	for rows.Next() {
+		var (
+			p        Provider
+			isActive int
+			updStr   string
+		)
+		if err := rows.Scan(&p.ID, &p.Name, &p.Endpoint, &p.Model, &p.APIKey, &p.Priority, &isActive, &updStr); err != nil {
+			return nil, fmt.Errorf("scan provider: %w", err)
+		}
+		p.IsActive = isActive == 1
+		if t, err := time.Parse(time.RFC3339, updStr); err == nil {
+			p.UpdatedAt = t
+		}
+		providers = append(providers, p)
+	}
+	return providers, rows.Err()
+}

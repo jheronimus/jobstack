@@ -1,0 +1,289 @@
+package normalizer_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"jobstack/internal/normalizer"
+	"jobstack/internal/store"
+)
+
+func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
+	testCases := []struct {
+		name        string
+		text        string
+		shouldDrop  bool
+		dropReason  string
+	}{
+		{
+			name:       "Real vacancy",
+			text:       "Ищем Senior Product Manager в финтех стартап. Опыт от 3 лет. Зарплата от 300 000 руб. Откликаться в лс @hr_lead",
+			shouldDrop: false,
+		},
+		{
+			name:       "Candidate resume hashtag",
+			text:       "#резюме Привет! Я Product Manager с опытом 4 года в e-commerce, ищу работу на удаленке. Мой стек: SQL, Amplitude.",
+			shouldDrop: true,
+			dropReason: "resume",
+		},
+		{
+			name:       "Looking for work phrase",
+			text:       "Привет всем! Я открыт к предложениям на позицию маркетолога или бренд-менеджера. Мое портфолио по ссылке...",
+			shouldDrop: true,
+			dropReason: "resume",
+		},
+		{
+			name:       "Webinar event announcement",
+			text:       "Приглашаем на бесплатный вебинар: как войти в продакт-менеджмент в 2026 году. Регистрация по ссылке...",
+			shouldDrop: true,
+			dropReason: "event",
+		},
+		{
+			name:       "Crypto spam",
+			text:       "Новый airdrop токенов от крипто-проекта! Успейте забрать бесплатные монеты в казино...",
+			shouldDrop: true,
+			dropReason: "spam",
+		},
+		{
+			name:       "Too short text",
+			text:       "Подписывайтесь на канал!",
+			shouldDrop: true,
+			dropReason: "short",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dropped, reason := normalizer.ShouldDrop(tc.text)
+			if dropped != tc.shouldDrop {
+				t.Errorf("text: %q -> got dropped=%v (reason=%s), want dropped=%v", tc.text, dropped, reason, tc.shouldDrop)
+			}
+		})
+	}
+}
+
+func TestHeuristicExtraction_SalaryAndWorkMode(t *testing.T) {
+	text1 := "Вакансия: Lead PM. Зарплата: от 250 000 до 350 000 руб. Формат: полная удаленка."
+	salary1 := normalizer.ExtractSalaryHeuristic(text1)
+	if !strings.Contains(salary1, "250 000") || !strings.Contains(salary1, "350 000") {
+		t.Errorf("expected salary extracted, got %q", salary1)
+	}
+	mode1 := normalizer.ExtractWorkModeHeuristic(text1)
+	if mode1 != "remote" {
+		t.Errorf("expected mode 'remote', got %q", mode1)
+	}
+
+	text2 := "Ищем маркетолога в офис в Санкт-Петербурге. Оклад: 150000 - 200000 ₽"
+	mode2 := normalizer.ExtractWorkModeHeuristic(text2)
+	if mode2 != "office" {
+		t.Errorf("expected mode 'office', got %q", mode2)
+	}
+
+	text3 := "Руководитель проекта. Гибридный график (2 дня офис, 3 дня дом)."
+	mode3 := normalizer.ExtractWorkModeHeuristic(text3)
+	if mode3 != "hybrid" {
+		t.Errorf("expected mode 'hybrid', got %q", mode3)
+	}
+}
+
+func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// 1. Setup mock raw ads
+	rawAds := []store.RawAd{
+		{
+			ID:          "tg:100:1",
+			Fingerprint: "fp_pm_1",
+			Source:      "telegram",
+			Category:    "product",
+			Payload:     `{"text":"Ищем Senior Product Manager в финтех. Опыт от 3 лет. Зарплата от 300 000 руб.","channel_username":"tg_jobs","message_id":1}`,
+			PublishedAt: time.Now().UTC(),
+		},
+		{
+			ID:          "tg:100:2",
+			Fingerprint: "fp_resume_2",
+			Source:      "telegram",
+			Category:    "product",
+			Payload:     `{"text":"#резюме Ищу работу продактом","channel_username":"tg_jobs","message_id":2}`,
+			PublishedAt: time.Now().UTC(),
+		},
+	}
+	if _, err := st.SaveRawAds(ctx, rawAds); err != nil {
+		t.Fatalf("save raw ads: %v", err)
+	}
+
+	// 2. Mock OpenAI chat completions server
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": `{
+							"items": [
+								{
+									"source_fingerprint": "fp_pm_1",
+									"title": "Senior Product Manager",
+									"company": "Fintech Corp",
+									"responsibilities": "- Drive product roadmap\n- Lead cross-functional team",
+									"url": "https://t.me/tg_jobs/1",
+									"location": "Москва",
+									"work_mode": "remote",
+									"salary": {
+										"from_amount": 300000,
+										"to_amount": 400000,
+										"currency": "RUR"
+									}
+								}
+							]
+						}`,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer mockServer.Close()
+
+	// 3. Configure store with provider and prompt
+	_ = st.SetSetting(ctx, "normalization_prompt", "Extract structured vacancy fields into JSON")
+	_ = st.SaveProvider(ctx, store.Provider{
+		Name:     "mock-primary",
+		Endpoint: mockServer.URL + "/v1",
+		Model:    "mock-model",
+		APIKey:   "test-key",
+		Priority: 1,
+		IsActive: true,
+	})
+
+	// 4. Run Normalizer Pipeline Stage
+	norm := normalizer.New(st)
+	processedCount, normalizedJobsCount, err := norm.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds failed: %v", err)
+	}
+
+	if processedCount != 2 {
+		t.Errorf("expected 2 ads processed (1 normalized + 1 filtered), got %d", processedCount)
+	}
+	if normalizedJobsCount != 1 {
+		t.Errorf("expected 1 normalized job created, got %d", normalizedJobsCount)
+	}
+
+	// Verify job saved in database
+	job, err := st.GetJobByAdsID(ctx, "tg:100:1")
+	if err != nil {
+		t.Fatalf("failed to get job tg:100:1: %v", err)
+	}
+	if job == nil {
+		t.Fatal("expected non-nil job for tg:100:1")
+	}
+	if job.Title != "Senior Product Manager" {
+		t.Errorf("expected Title 'Senior Product Manager', got %q", job.Title)
+	}
+	if job.Employer != "Fintech Corp" {
+		t.Errorf("expected Employer 'Fintech Corp', got %q", job.Employer)
+	}
+
+	// Verify pending queue is now 0
+	pending, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("get pending ads: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Errorf("expected 0 pending ads, got %d", len(pending))
+	}
+}
+
+func TestNormalizer_ProviderFailover(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	// Raw ad
+	_, _ = st.SaveRawAds(ctx, []store.RawAd{
+		{
+			ID:          "tg:200:1",
+			Fingerprint: "fp_failover_1",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"Ищем Head of Marketing. Опыт 5 лет. Зарплата 400 000 руб."}`,
+			PublishedAt: time.Now().UTC(),
+		},
+	})
+
+	// Server 1: failing with 500
+	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "Provider internal error", http.StatusInternalServerError)
+	}))
+	defer failServer.Close()
+
+	// Server 2: working
+	successServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": `{
+							"items": [
+								{
+									"source_fingerprint": "fp_failover_1",
+									"title": "Head of Marketing",
+									"company": "ScaleUp Ltd",
+									"responsibilities": "- Lead global marketing",
+									"work_mode": "remote"
+								}
+							]
+						}`,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer successServer.Close()
+
+	_ = st.SetSetting(ctx, "normalization_prompt", "Extract fields")
+	// Priority 1 -> failing
+	_ = st.SaveProvider(ctx, store.Provider{
+		Name:     "failing-provider",
+		Endpoint: failServer.URL + "/v1",
+		Model:    "bad-model",
+		APIKey:   "k1",
+		Priority: 1,
+		IsActive: true,
+	})
+	// Priority 2 -> success
+	_ = st.SaveProvider(ctx, store.Provider{
+		Name:     "backup-provider",
+		Endpoint: successServer.URL + "/v1",
+		Model:    "good-model",
+		APIKey:   "k2",
+		Priority: 2,
+		IsActive: true,
+	})
+
+	norm := normalizer.New(st)
+	processed, saved, err := norm.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("failover failed: %v", err)
+	}
+
+	if processed != 1 || saved != 1 {
+		t.Errorf("expected 1 processed & 1 saved via failover, got processed=%d saved=%d", processed, saved)
+	}
+}

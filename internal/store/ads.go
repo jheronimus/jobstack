@@ -1,0 +1,220 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// SaveRawAds batch inserts raw ads, ignoring duplicates by id. Returns count of new rows.
+func (s *Store) SaveRawAds(ctx context.Context, ads []RawAd) (int, error) {
+	if len(ads) == 0 {
+		return 0, nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const query = `
+	INSERT INTO ads (id, fingerprint, source, category, payload, published_at, processed_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(id) DO NOTHING;
+	`
+	stmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return 0, fmt.Errorf("prepare insert raw ad: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+
+	inserted := 0
+	for _, a := range ads {
+		pubStr := a.PublishedAt.UTC().Format(time.RFC3339)
+		var procStr sql.NullString
+		if a.ProcessedAt != nil {
+			procStr = sql.NullString{String: a.ProcessedAt.UTC().Format(time.RFC3339), Valid: true}
+		}
+
+		res, err := stmt.ExecContext(ctx, a.ID, a.Fingerprint, a.Source, a.Category, a.Payload, pubStr, procStr)
+		if err != nil {
+			return 0, fmt.Errorf("exec insert raw ad (%s): %w", a.ID, err)
+		}
+		rows, err := res.RowsAffected()
+		if err == nil && rows > 0 {
+			inserted += int(rows)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit raw ads: %w", err)
+	}
+	return inserted, nil
+}
+
+// GetRawAd retrieves a single raw ad by its ID.
+func (s *Store) GetRawAd(ctx context.Context, id string) (*RawAd, error) {
+	const query = `
+	SELECT id, fingerprint, source, category, payload, published_at, processed_at
+	FROM ads
+	WHERE id = ?
+	LIMIT 1;
+	`
+	return s.scanRawAd(ctx, query, id)
+}
+
+// GetAdByFingerprint checks if an ad with the given SHA-256 fingerprint exists.
+func (s *Store) GetAdByFingerprint(ctx context.Context, fingerprint string) (*RawAd, error) {
+	const query = `
+	SELECT id, fingerprint, source, category, payload, published_at, processed_at
+	FROM ads
+	WHERE fingerprint = ?
+	LIMIT 1;
+	`
+	return s.scanRawAd(ctx, query, fingerprint)
+}
+
+// GetLatestMessageID returns the highest message ID stored for a given Telegram channel.
+func (s *Store) GetLatestMessageID(ctx context.Context, channelID int64) (int64, error) {
+	prefix := fmt.Sprintf("tg:%d:%%", channelID)
+	const query = `
+	SELECT id FROM ads
+	WHERE id LIKE ? AND source = 'telegram'
+	ORDER BY rowid DESC;
+	`
+	rows, err := s.db.QueryContext(ctx, query, prefix)
+	if err != nil {
+		return 0, fmt.Errorf("query channel message IDs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var maxMsgID int64
+	for rows.Next() {
+		var idStr string
+		if err := rows.Scan(&idStr); err != nil {
+			return 0, fmt.Errorf("scan channel message id: %w", err)
+		}
+		parts := strings.Split(strings.TrimPrefix(idStr, "tg:"), ":")
+		if len(parts) == 2 {
+			if msgID, err := strconv.ParseInt(parts[1], 10, 64); err == nil {
+				if msgID > maxMsgID {
+					maxMsgID = msgID
+				}
+			}
+		}
+	}
+	return maxMsgID, rows.Err()
+}
+
+// GetPendingRawAds retrieves raw ads that have not yet been normalized.
+func (s *Store) GetPendingRawAds(ctx context.Context, limit int) ([]RawAd, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+
+	const query = `
+	SELECT id, fingerprint, source, category, payload, published_at, processed_at
+	FROM ads
+	WHERE processed_at IS NULL
+	ORDER BY published_at ASC
+	LIMIT ?;
+	`
+	rows, err := s.db.QueryContext(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query pending ads: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var result []RawAd
+	for rows.Next() {
+		var (
+			a       RawAd
+			pubStr  string
+			procStr sql.NullString
+		)
+		if err := rows.Scan(&a.ID, &a.Fingerprint, &a.Source, &a.Category, &a.Payload, &pubStr, &procStr); err != nil {
+			return nil, fmt.Errorf("scan pending ad: %w", err)
+		}
+		if t, err := time.Parse(time.RFC3339, pubStr); err == nil {
+			a.PublishedAt = t
+		}
+		if procStr.Valid {
+			if t, err := time.Parse(time.RFC3339, procStr.String); err == nil {
+				a.ProcessedAt = &t
+			}
+		}
+		result = append(result, a)
+	}
+	return result, rows.Err()
+}
+
+// MarkAdsProcessed updates processed_at for a batch of ad IDs.
+func (s *Store) MarkAdsProcessed(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	placeholders := strings.Repeat("?,", len(ids))
+	placeholders = placeholders[:len(placeholders)-1]
+
+	query := fmt.Sprintf("UPDATE ads SET processed_at = ? WHERE id IN (%s);", placeholders)
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, now)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+
+	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("mark ads processed: %w", err)
+	}
+	return nil
+}
+
+// PruneOldAds deletes raw ads published before the given cutoff timestamp.
+func (s *Store) PruneOldAds(ctx context.Context, olderThan time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM ads WHERE published_at < ?;", olderThan.UTC().Format(time.RFC3339))
+	if err != nil {
+		return 0, fmt.Errorf("prune old ads: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*RawAd, error) {
+	var (
+		a       RawAd
+		pubStr  string
+		procStr sql.NullString
+	)
+
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(
+		&a.ID,
+		&a.Fingerprint,
+		&a.Source,
+		&a.Category,
+		&a.Payload,
+		&pubStr,
+		&procStr,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("scan raw ad: %w", err)
+	}
+
+	if t, err := time.Parse(time.RFC3339, pubStr); err == nil {
+		a.PublishedAt = t
+	}
+	if procStr.Valid {
+		if t, err := time.Parse(time.RFC3339, procStr.String); err == nil {
+			a.ProcessedAt = &t
+		}
+	}
+	return &a, nil
+}

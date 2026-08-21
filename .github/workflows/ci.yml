@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [go-rewrite, main]
   workflow_dispatch:
 
 permissions:
@@ -19,25 +19,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
-        with:
-          enable-cache: true
+          go-version-file: "go.mod"
+          cache: true
 
       - name: Install just
-        uses: taiki-e/install-action@16b05812d776ae1dfaabc8277e421fb6d2506419 # v2
+        uses: taiki-e/install-action@v2
         with:
           tool: just
-
-      - name: Install dependencies
-        run: uv sync
 
       - name: Run verification checks
         run: just validate
@@ -51,11 +44,11 @@ jobs:
       SHORT_SHA: ${{ github.sha }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@v4
 
       - name: Login to GHCR
         run: |
-          echo "${{ github.token }}" | docker login ghcr.io \
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
             -u "${{ github.actor }}" --password-stdin
 
       - name: Build container image
@@ -63,31 +56,29 @@ jobs:
           docker build \
             -f deploy/Dockerfile \
             -t "$IMAGE:latest" \
+            -t "$IMAGE:go-rewrite" \
             -t "$IMAGE:sha-${SHORT_SHA:0:7}" \
             .
 
       - name: Push to GHCR
         run: |
           docker push "$IMAGE:sha-${SHORT_SHA:0:7}"
+          docker push "$IMAGE:go-rewrite"
           docker push "$IMAGE:latest"
 
-      - name: Smoke test (boot + API)
+      - name: Smoke test (boot + /healthz)
         run: |
           docker run -d --name jobstack-smoke \
             -p 8000:8000 \
-            -e TELEGRAM_BOT_TOKEN="12345:FAKE" \
-            -e JOBSTACK_ROOT_PATH="" \
-            -e TELEGRAM_API_ID="0" \
-            -e TELEGRAM_API_HASH="" \
             "$IMAGE:sha-${SHORT_SHA:0:7}"
           for _ in $(seq 1 20); do
-            if curl -sf -o /dev/null http://localhost:8000/api/status; then
-              echo "API reachable"
+            if curl -sf http://localhost:8000/healthz; then
+              echo "Healthcheck passed successfully"
               exit 0
             fi
             sleep 2
           done
-          echo "TIMEOUT: API never came up"
+          echo "TIMEOUT: Healthcheck endpoint never came up"
           docker logs jobstack-smoke
           exit 1
 

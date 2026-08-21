@@ -1,63 +1,57 @@
 # jobstack
 
 A personal job-search daemon for non-tech roles in tech/digital
-(marketing, product, content). It monitors Telegram channels and
-HH.ru for new postings, uses an LLM to score and filter them, and
-delivers a clean daily digest via Telegram bot.
+(marketing, product, content). It ingests raw ads from Telegram and
+HH.ru, normalizes them, uses an LLM to score relevance against target
+criteria, and delivers a clean daily digest via Telegram bot.
 
-## Architecture at a glance
+Strictly **single-user**: all user preferences, rubric, and channels
+live in a unified local SQLite store.
 
-| Layer | Role |
+## Core Engineering Values
+
+- **Clean idiomatic Go**: Go 1.27, clear scopes, single responsibility per package.
+- **Minimal dependencies**: Prefer Go standard library (`net/http`, `text/template`, `crypto/sha256`) and pure Go drivers (`modernc.org/sqlite` without CGO).
+- **Tests first & implementation-independent**:
+  - Tests verify observable behaviors and public contracts, not private internals.
+  - Use `package foo_test`, `httptest.NewServer`, and in-memory SQLite instances.
+  - Tests must remain fast (<2s full suite) and deterministic.
+- **Human emulation**: External automation (e.g. HH auto-raise and refresh) must emulate natural user sessions with warmup trails, log-normal jitter, and realistic browser fingerprints.
+
+## Architecture
+
+| Package | Role |
 |---|---|
-| Collectors | Pull raw job ads from Telegram and HH.ru |
-| Classifier | Score each ad against the target scope via LLM |
-| Digest builder | Assemble and format the daily summary |
-| Delivery | Send the digest to the user over Telegram Bot API |
-| Bot menu | Let the user manage their own preferences in-chat |
-| Server UI | Admin panel for global settings (API keys, endpoints) |
+| `internal/store` | Pure Go SQLite persistence (`raw`, `ads`, `digests`, `runs`, `settings`, `providers`) |
+| `internal/fetch` | Raw ad ingestion (Telegram MTProto channels + HH parser, resume raise & activity booster) |
+| `internal/normalizer` | Rule-based filtering, heuristic extraction (salary, mode, contacts), SHA-256 deduplication |
+| `internal/classifier` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
+| `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
+| `internal/telegram` | Telegram Bot API delivery and command handling |
+| `internal/server` | HTMX WebUI (conversational narrative dashboard + inline settings accordions) |
+| `internal/orchestrator`| 1-minute ticker background scheduler coordinating ingestion, raises, and digest delivery |
 
-Jobstack is **structurally multi-user but operationally single-user**. User-owned
-data and service boundaries carry user identity; sources, ads, and global
-settings remain explicitly shared. Onboarding, authorization hardening, and
-multi-user load work are deferred until additional users are planned.
+## Skills & Agent Workflows
 
-## Branches
+Use specialized skills to drive quality and alignment:
+- `/grill-me` — **Mandatory for new tasks & architectural changes**. Interview the user relentlessly to align on every branch of the decision tree before writing code.
+- `/browse` — Use Playwright/browser tools to inspect and verify WebUI interfaces.
+- `/improve-codebase-architecture` — Scan for refactoring and structural deepening opportunities.
+- `/add-style` — Enforce and reconcile project coding conventions.
 
-- `main` — all active development; every push runs CI
-
-## Agent directives
-
-### Document size limit
-
-**No markdown documentation file (e.g. .md files in docs/ or AGENTS.md) in this repo may exceed 5 KB.** If a markdown file crosses that
-threshold, stop, notify the user, and plan a split before adding more
-content. This limit does not apply to source code files.
-
+## Directives & Gates
 
 ### Validation gate
-
-Before proposing commits or reporting tasks as done, run the quality gate:
-
+Before proposing commits or reporting tasks as done, always run:
 ```sh
 just validate
 ```
+Enforces `go test ./...` and `go vet ./...`. Wired locally to `pre-push` hook via `just init`.
 
-The gate is automatically enforced locally on `git push` via a pre-push hook
-(`scripts/hooks/pre-push`, wired in with `core.hooksPath` by `just init`).
+### Document size limit
+**No markdown file (`docs/*.md`, `AGENTS.md`) may exceed 5 KB.** If a document crosses that threshold, stop, notify the user, and plan a split before adding content.
 
 ### Layout rules
-
-- `src/jobstack/` contains one subdirectory per domain. Current set:
-  `telegram/`, `headhunter/`, `agent/`, `digest/`, `bot/`, `server/`, `storage/`,
-  `sql/`.
-  The full layout is in `docs/adr/ARCHITECTURE.md` § Source layout.
-- `__init__.py` files stay empty — no re-exports, no side effects.
-- Import directly from namespaced submodules:
-  `from jobstack.telegram.collect import fetch`.
-
-### See also
-
-- `docs/adr/RULES.md` — project-level principles
-- `docs/DIGEST.md` — Telegram digest presentation contract
-- `just setup` — provision a host (Docker, Caddy) once
-- `just update` — pull the CI-built GHCR image to the host, restart, verify
+- `cmd/jobstack/` contains application entrypoint (`main.go`).
+- `cmd/import-config/` contains settings migration CLI.
+- `internal/` contains domain packages communicating via public APIs.

@@ -1,0 +1,21 @@
+services:
+  jobstack:
+    image: ${DEPLOY_IMAGE:-ghcr.io/jheronimus/jobstack:latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: ${DEPLOY_CONTAINER:-jobstack}
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${DEPLOY_DATA_DIR:-/home/user/.local/share/jobstack}:/var/lib/jobstack
+      - ${DEPLOY_CONFIG_DIR:-/home/user/.config/jobstack}:/etc/jobstack
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      - JOBSTACK_DATA_DIR=/var/lib/jobstack
+      - JOBSTACK_CONFIG_DIR=/etc/jobstack
+      - JOBSTACK_PORT=8000
+      - JOBSTACK_HOST=0.0.0.0
