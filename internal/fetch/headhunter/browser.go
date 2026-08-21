@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -15,9 +16,13 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// HasBrowserBinary checks if a Chromium/Chrome binary is installed on the system.
-func HasBrowserBinary() bool {
+// FindBrowserBinary returns the path to the best available headless browser binary.
+func FindBrowserBinary() string {
 	candidates := []string{
+		"chrome-headless-shell",
+		"/usr/local/bin/chrome-headless-shell",
+		"/opt/chrome-headless-shell-linux64/chrome-headless-shell",
+		"/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell",
 		"chromium",
 		"chromium-browser",
 		"google-chrome",
@@ -26,16 +31,25 @@ func HasBrowserBinary() bool {
 		"/usr/bin/chromium-browser",
 	}
 	for _, c := range candidates {
-		if _, err := exec.LookPath(c); err == nil {
-			return true
+		if path, err := exec.LookPath(c); err == nil {
+			return path
+		}
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return c
 		}
 	}
-	return false
+	return ""
 }
 
-// RaiseResumesBrowser executes resume raising via headless Chromium, executing client-side JS and captcha-free DOM clicks.
+// HasBrowserBinary checks if a headless browser or Chromium binary is available.
+func HasBrowserBinary() bool {
+	return FindBrowserBinary() != ""
+}
+
+// RaiseResumesBrowser executes resume raising via headless Chromium / chrome-headless-shell.
 func RaiseResumesBrowser(ctx context.Context, cookiesRaw string) (*RaiseResult, error) {
-	slog.Info("starting HeadHunter resume raise via headless Chromium")
+	binPath := FindBrowserBinary()
+	slog.Info("starting HeadHunter resume raise via browser automation", "binary", binPath)
 
 	allocOpts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", "new"),
@@ -45,6 +59,9 @@ func RaiseResumesBrowser(ctx context.Context, cookiesRaw string) (*RaiseResult, 
 		chromedp.Flag("disable-blink-features", "AutomationControlled"),
 		chromedp.UserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"),
 	)
+	if binPath != "" {
+		allocOpts = append(allocOpts, chromedp.ExecPath(binPath))
+	}
 
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, allocOpts...)
 	defer cancelAlloc()
