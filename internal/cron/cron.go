@@ -165,7 +165,7 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastRunAt *time.Time) b
 	}
 
 	// Prevent running multiple times within the same hour
-	if lastRunAt != nil && time.Since(*lastRunAt) < 20*time.Hour {
+	if lastRunAt != nil && now.Sub(*lastRunAt) < 20*time.Hour {
 		return false
 	}
 

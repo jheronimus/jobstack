@@ -54,5 +54,4 @@ Enforces `go test ./...` and `go vet ./...`. Wired locally to `pre-push` hook vi
 
 ### Layout rules
 - `cmd/jobstack/` contains application entrypoint (`main.go`).
-- `cmd/import-config/` contains settings migration CLI.
 - `internal/` contains domain packages communicating via public APIs.
