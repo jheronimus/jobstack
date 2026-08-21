@@ -647,10 +647,11 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
 	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
+	totalJobsInDB, _ := s.st.CountJobs(ctx)
 	if lastDigestCreated == nil {
 		lastReviewed = tgCount + hhCount
 	} else {
-		lastReviewed = jobsCount
+		lastReviewed = totalJobsInDB
 	}
 
 	// Query active AI provider
