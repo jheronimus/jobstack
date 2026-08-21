@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcomposite1 \
     libxdamage1 \
     libxrandr2 \
+    libxfixes3 \
     libgbm1 \
     libasound2 \
     fonts-liberation \
