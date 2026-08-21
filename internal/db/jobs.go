@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // SaveJob inserts or updates a normalized vacancy in the jobs table.
@@ -161,4 +162,24 @@ func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 // GetAllJobs retrieves all normalized jobs from the jobs table.
 func (s *Store) GetAllJobs(ctx context.Context) ([]Job, error) {
 	return s.GetJobs(ctx, 10000)
+}
+
+// CountJobsSince counts normalized jobs belonging to ads published at or after since time.
+// If since is nil, returns total count of jobs.
+func (s *Store) CountJobsSince(ctx context.Context, since *time.Time) (int, error) {
+	if since == nil {
+		return s.CountJobs(ctx)
+	}
+	const query = `
+	SELECT count(*)
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE a.published_at >= ?;
+	`
+	var count int
+	err := s.db.QueryRowContext(ctx, query, since.UTC().Format(time.RFC3339)).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count jobs since: %w", err)
+	}
+	return count, nil
 }

@@ -626,28 +626,31 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	now := time.Now()
 	russianDate := formatRussianDate(now)
 
-	// Query pending raw ads counts
-	pending, _ := s.st.GetPendingRawAds(ctx, 5000)
-	tgCount := 0
-	hhCount := 0
-	for _, ad := range pending {
-		if strings.HasPrefix(ad.ID, "tg:") {
-			tgCount++
-		} else if strings.HasPrefix(ad.ID, "hh:") {
-			hhCount++
+	// Query last digest
+	var (
+		lastDigestCreated *time.Time
+		lastDigestTime    = "еще не отправлялся"
+		lastReviewed      = 0
+		lastSelected      = 0
+	)
+
+	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
+		lastDigestCreated = &lastDigest.CreatedAt
+		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
+		lastSelected = strings.Count(lastDigest.DigestText, "<b>")
+		if lastSelected <= 0 {
+			lastSelected = strings.Count(lastDigest.DigestText, "🔗")
 		}
 	}
 
-	jobsCount, _ := s.st.CountJobs(ctx)
+	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
+	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
+	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
-	// Query last digest
-	lastDigestTime := "еще не отправлялся"
-	lastReviewed := 0
-	lastSelected := 0
-	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
-		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
+	if lastDigestCreated == nil {
+		lastReviewed = tgCount + hhCount
+	} else {
 		lastReviewed = jobsCount
-		lastSelected = strings.Count(lastDigest.DigestText, " в ")
 	}
 
 	// Query active AI provider
@@ -686,6 +689,8 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	minSalary, _ := s.st.GetSetting(ctx, "min_salary")
 	workMode, _ := s.st.GetSetting(ctx, "work_mode")
 
+	nextHours := calculateHoursUntil(now, schedule)
+
 	return ReportViewData{
 		CurrentDate:            russianDate,
 		LastDigestTime:         lastDigestTime,
@@ -694,7 +699,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		TelegramPostsCount:     tgCount,
 		HHPostsCount:           hhCount,
 		NormalizedJobsCount:    jobsCount,
-		NextDigestInHours:      4,
+		NextDigestInHours:      nextHours,
 		ScheduleTime:           schedule,
 		AIModel:                modelName,
 		AIProvider:             providerName,
@@ -716,6 +721,30 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		MinSalary:              minSalary,
 		WorkMode:               workMode,
 	}
+}
+
+func calculateHoursUntil(now time.Time, scheduleHHMM string) int {
+	parts := strings.Split(scheduleHHMM, ":")
+	if len(parts) != 2 {
+		return 4
+	}
+	targetHour, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	targetMin, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil {
+		return 4
+	}
+
+	target := time.Date(now.Year(), now.Month(), now.Day(), targetHour, targetMin, 0, 0, now.Location())
+	if !target.After(now) {
+		target = target.Add(24 * time.Hour)
+	}
+
+	diff := target.Sub(now)
+	hours := int(diff.Hours())
+	if hours <= 0 {
+		hours = 1
+	}
+	return hours
 }
 
 func formatRussianDate(t time.Time) string {

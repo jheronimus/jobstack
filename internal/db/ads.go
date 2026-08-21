@@ -218,3 +218,21 @@ func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*RawA
 	}
 	return &a, nil
 }
+
+// CountAdsBySourceSince counts raw ads from a given source published after or at since time.
+// If since is nil, counts all ads from the source.
+func (s *Store) CountAdsBySourceSince(ctx context.Context, source string, since *time.Time) (int, error) {
+	var count int
+	var err error
+	if since != nil {
+		const query = `SELECT count(*) FROM ads WHERE source = ? AND published_at >= ?;`
+		err = s.db.QueryRowContext(ctx, query, source, since.UTC().Format(time.RFC3339)).Scan(&count)
+	} else {
+		const query = `SELECT count(*) FROM ads WHERE source = ?;`
+		err = s.db.QueryRowContext(ctx, query, source).Scan(&count)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("count ads for source %s: %w", source, err)
+	}
+	return count, nil
+}
