@@ -113,8 +113,8 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		Text              string `json:"text"`
 	}
 
-	// Process valid ads in micro-batches of up to 10 ads for optimal LLM throughput
-	chunkSize := 10
+	// Process valid ads in micro-batches of up to 5 ads for fast LLM throughput
+	chunkSize := 5
 	totalSavedJobs := 0
 
 	for i := 0; i < len(validAds); i += chunkSize {

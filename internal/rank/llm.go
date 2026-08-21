@@ -21,7 +21,7 @@ func CallRankLLMWithFailover(ctx context.Context, providers []db.Provider, syste
 	}
 
 	httpClient := &http.Client{
-		Timeout: 90 * time.Second,
+		Timeout: 120 * time.Second,
 	}
 
 	var lastErr error

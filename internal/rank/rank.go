@@ -50,8 +50,8 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 		jobsMap[j.AdsID] = j
 	}
 
-	// Chunk jobs into micro-batches of up to 10 for optimal LLM throughput
-	chunkSize := 10
+	// Chunk jobs into micro-batches of up to 5 for fast LLM throughput
+	chunkSize := 5
 	var allScored []ScoredJob
 
 	type inputJobItem struct {
