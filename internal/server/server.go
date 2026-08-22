@@ -53,6 +53,7 @@ type ReportViewData struct {
 	LastDigestReviewed     int
 	LastDigestSelected     int
 	TelegramChannelsCount  int
+	TelegramFoldersCount   int
 	TelegramLastFetchAgo   string
 	TelegramSessionActive  bool
 	TelegramSessionPath    string
@@ -192,21 +193,26 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 	switch section {
 	case "tg-channels":
 		val, _ := s.st.GetSetting(ctx, "telegram_channels")
-		if val == "" {
-			val = "[]"
-		}
+		foldersCount, _ := s.st.CountDistinctTelegramFolders(ctx)
+		channelsCount, _ := s.st.CountDistinctTelegramChannels(ctx)
+
 		fmt.Fprintf(w, `
 		<div class="editor-box" id="editor-tg-channels">
+			<h4>Источники Telegram</h4>
+			<p style="margin-bottom: 0.75rem; font-size: 0.9rem;">
+				В вашей сессии отслеживается: <strong>%d каналов</strong> в <strong>%d папках</strong>.
+				Здесь также можно вручную переопределить список каналов (JSON массив юзернеймов).
+			</p>
 			<form hx-post="settings/save" hx-target="#action-banner">
 				<label><strong>Каналы Telegram (JSON или список юзернеймов)</strong></label>
-				<textarea name="telegram_channels" rows="6">%s</textarea>
+				<textarea name="telegram_channels" rows="5" placeholder='["channel1", "channel2"]'>%s</textarea>
 				<div class="btn-group">
 					<button type="submit">Сохранить</button>
 					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
-		`, template.HTMLEscapeString(val))
+		`, channelsCount, foldersCount, template.HTMLEscapeString(val))
 
 	case "tg-auth":
 		status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
@@ -908,13 +914,21 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		lastReviewed = totalJobsInDB
 	}
 
-	// Telegram channels count
-	tgChannelsCount := 14
-	if chRaw, _ := s.st.GetSetting(ctx, "telegram_channels"); chRaw != "" {
-		var chList []any
-		if err := json.Unmarshal([]byte(chRaw), &chList); err == nil && len(chList) > 0 {
-			tgChannelsCount = len(chList)
+	// Telegram channels and folders count
+	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
+	dbTGFolders, _ := s.st.CountDistinctTelegramFolders(ctx)
+	tgChannelsCount := dbTGChannels
+	tgFoldersCount := dbTGFolders
+	if tgChannelsCount == 0 {
+		if chRaw, _ := s.st.GetSetting(ctx, "telegram_channels"); chRaw != "" {
+			var chList []any
+			if err := json.Unmarshal([]byte(chRaw), &chList); err == nil && len(chList) > 0 {
+				tgChannelsCount = len(chList)
+			}
 		}
+	}
+	if tgChannelsCount == 0 {
+		tgChannelsCount = 14
 	}
 
 	// Telegram session status
@@ -981,6 +995,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		LastDigestReviewed:     lastReviewed,
 		LastDigestSelected:     lastSelected,
 		TelegramChannelsCount:  tgChannelsCount,
+		TelegramFoldersCount:   tgFoldersCount,
 		TelegramLastFetchAgo:   "недавно",
 		TelegramSessionActive:  tgStatus.IsAuthorized,
 		TelegramSessionPath:    tgStatus.SessionPath,

@@ -44,7 +44,7 @@
 
       <!-- 2. Telegram -->
       <p>
-        В Telegram я отслеживаю <a href="#" class="inline-action" hx-get="settings/editor?section=tg-channels" hx-target="#tg-channels-box"><strong>{{ .TelegramChannelsCount }} каналов</strong></a>
+        В Telegram я отслеживаю <a href="#" class="inline-action" hx-get="settings/editor?section=tg-channels" hx-target="#tg-channels-box"><strong>{{ .TelegramChannelsCount }} каналов{{ if .TelegramFoldersCount }} в {{ .TelegramFoldersCount }} папках{{ end }}</strong></a>
         (последний сбор был <strong>{{ .TelegramLastFetchAgo }}</strong>, повторяется <strong>каждый час</strong>).
         Сессия пользователя
         {{ if .TelegramSessionActive }}

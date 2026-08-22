@@ -237,3 +237,23 @@ func (s *Store) CountAdsBySourceSince(ctx context.Context, source string, since 
 	}
 	return count, nil
 }
+
+// CountDistinctTelegramChannels returns count of unique Telegram channels recorded in ads.
+func (s *Store) CountDistinctTelegramChannels(ctx context.Context) (int, error) {
+	const query = `SELECT count(DISTINCT json_extract(payload, '$.channel_id')) FROM ads WHERE source = 'telegram';`
+	var count int
+	if err := s.db.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count distinct telegram channels: %w", err)
+	}
+	return count, nil
+}
+
+// CountDistinctTelegramFolders returns count of unique Telegram folders/categories recorded in ads.
+func (s *Store) CountDistinctTelegramFolders(ctx context.Context) (int, error) {
+	const query = `SELECT count(DISTINCT category) FROM ads WHERE source = 'telegram' AND category != '';`
+	var count int
+	if err := s.db.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count distinct telegram folders: %w", err)
+	}
+	return count, nil
+}
