@@ -88,19 +88,53 @@ func TestRenderStatusReportNarrative(t *testing.T) {
 	body := rec.Body.String()
 	t.Logf("received body:\n%s", body)
 
-	// Verify narrative sections from docs/adr/UI.md
+	// Verify narrative sections
 	expectedFragments := []string{
 		"Сегодня",
 		"Telegram",
 		"gpt-4o-mini",
-		"правила",
-		"отредактировать",
-		"2 новых постов", // from 2 raw ads in store
+		"правила фильтрации",
+		"правила и промпт ранжирования",
+		"шаблон оформления",
+		"2 постов", // from 2 raw ads in store
 	}
 
 	for _, fragment := range expectedFragments {
 		if !strings.Contains(body, fragment) {
 			t.Errorf("expected HTML body to contain %q, but it was missing", fragment)
+		}
+	}
+}
+
+func TestGetEditorEndpoints(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	sections := []string{
+		"tg-channels",
+		"tg-auth",
+		"tg-bot",
+		"hh-queries",
+		"hh-cookies",
+		"hh-automation",
+		"ai",
+		"schedule",
+	}
+
+	for _, sec := range sections {
+		req := httptest.NewRequest(http.MethodGet, "/settings/editor?section="+sec, nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected HTTP 200 on /settings/editor?section=%s, got %d", sec, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "editor-") {
+			t.Errorf("expected editor container in response for %s, got: %s", sec, rec.Body.String())
 		}
 	}
 }

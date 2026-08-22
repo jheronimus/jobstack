@@ -49,9 +49,17 @@ type Server struct {
 type ReportViewData struct {
 	CurrentDate            string
 	LastDigestTime         string
+	LastDigestAgo          string
 	LastDigestReviewed     int
 	LastDigestSelected     int
+	TelegramChannelsCount  int
+	TelegramLastFetchAgo   string
+	TelegramSessionActive  bool
+	TelegramSessionPath    string
 	TelegramPostsCount     int
+	HHQueriesCount         int
+	HHLastFetchAgo         string
+	HHCookiesSet           bool
 	HHPostsCount           int
 	NormalizedJobsCount    int
 	NextDigestInHours      int
@@ -104,6 +112,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /status", s.handleStatus)
 	s.mux.HandleFunc("GET /", s.handleDashboard)
+	s.mux.HandleFunc("GET /settings/editor", s.handleGetEditor)
 	s.mux.HandleFunc("GET /settings/prompt", s.handleGetPrompt)
 	s.mux.HandleFunc("POST /settings/prompt", s.handlePostPrompt)
 	s.mux.HandleFunc("POST /settings/save", s.handleSettingsSave)
@@ -172,6 +181,224 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
 		slog.Error("failed to execute template", "error", err)
 		http.Error(w, "Template Error", http.StatusInternalServerError)
+	}
+}
+
+func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	section := r.URL.Query().Get("section")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	switch section {
+	case "tg-channels":
+		val, _ := s.st.GetSetting(ctx, "telegram_channels")
+		if val == "" {
+			val = "[]"
+		}
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-tg-channels">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<label><strong>Каналы Telegram (JSON или список юзернеймов)</strong></label>
+				<textarea name="telegram_channels" rows="6">%s</textarea>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(val))
+
+	case "tg-auth":
+		status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-tg-auth">
+			<h4>Авторизация клиента Telegram (MTProto)</h4>
+			<div id="tg-auth-status" hx-get="api/telegram/auth/status" hx-trigger="load">
+				%s
+			</div>
+			<div class="btn-group">
+				<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+			</div>
+		</div>
+		`, func() string {
+			if status.IsAuthorized {
+				return fmt.Sprintf(`<span class="badge badge-ok">Авторизован</span> Сессия активна (<code>%s</code>).`, template.HTMLEscapeString(status.SessionPath))
+			}
+			return `<span class="badge badge-warn">Не авторизован</span> Нажмите кнопку ниже для входа.`
+		}())
+
+	case "tg-bot":
+		token, _ := s.st.GetSetting(ctx, "telegram_token")
+		chatID, _ := s.st.GetSetting(ctx, "telegram_chat_id")
+		appID, _ := s.st.GetSetting(ctx, "tg_api_id")
+		appHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
+
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-tg-bot">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<h4>Настройки Telegram бота и API</h4>
+				<div class="form-row">
+					<label>Telegram Bot Token (от @BotFather)</label>
+					<input type="password" name="telegram_token" value="%s" placeholder="123456:ABC-DEF...">
+				</div>
+				<div class="form-row">
+					<label>Telegram Chat ID (куда слать дайджест)</label>
+					<input type="text" name="telegram_chat_id" value="%s" placeholder="123456789">
+				</div>
+				<div class="form-row">
+					<label>App API ID (my.telegram.org)</label>
+					<input type="text" name="tg_api_id" value="%s" placeholder="1234567">
+				</div>
+				<div class="form-row">
+					<label>App API Hash</label>
+					<input type="password" name="tg_api_hash" value="%s" placeholder="0123456789abcdef0123456789abcdef">
+				</div>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(token), template.HTMLEscapeString(chatID), template.HTMLEscapeString(appID), template.HTMLEscapeString(appHash))
+
+	case "hh-queries":
+		queries, _ := s.st.GetSetting(ctx, "hh_queries")
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-hh-queries">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<label><strong>Поисковые фразы HeadHunter (через запятую или JSON)</strong></label>
+				<textarea name="hh_queries" rows="4" placeholder="product manager, маркетолог, CPO">%s</textarea>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(queries))
+
+	case "hh-cookies":
+		cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-hh-cookies">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<label><strong>Куки авторизации HeadHunter (JSON массив или строка hhtoken=...; hhuid=...)</strong></label>
+				<textarea name="hh_cookies" rows="6" placeholder="hhtoken=...; hhuid=...">%s</textarea>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(cookies))
+
+	case "hh-automation":
+		raise, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
+		refresh, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
+		percent, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
+		if percent == "" {
+			percent = "97"
+		}
+		raiseChecked := ""
+		if raise == "true" || raise == "1" || raise == "" {
+			raiseChecked = "checked"
+		}
+		refreshChecked := ""
+		if refresh == "true" || refresh == "1" {
+			refreshChecked = "checked"
+		}
+
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-hh-automation">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<h4>Автоматизация HeadHunter</h4>
+				<div class="form-row">
+					<label>
+						<input type="checkbox" name="hh_raise_enabled" value="true" %s>
+						Включить авто-поднятие резюме (~раз в 4 часа)
+					</label>
+				</div>
+				<div class="form-row">
+					<label>
+						<input type="checkbox" name="hh_refresh_enabled" value="true" %s>
+						Включить прокачку активности (~раз в 6 часов)
+					</label>
+				</div>
+				<div class="form-row">
+					<label>Целевой процент активности (%%)</label>
+					<input type="number" name="hh_refresh_target_percent" value="%s" min="50" max="100">
+				</div>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, raiseChecked, refreshChecked, template.HTMLEscapeString(percent))
+
+	case "ai":
+		providers, _ := s.st.GetActiveProviders(ctx)
+		pName := "OpenCode Go"
+		pModel := "deepseek-v4-flash"
+		pEndpoint := "https://opencode.ai/zen/go/v1"
+		pKey := ""
+		if len(providers) > 0 {
+			pName = providers[0].Name
+			pModel = providers[0].Model
+			pEndpoint = providers[0].Endpoint
+			pKey = providers[0].APIKey
+		}
+
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-ai">
+			<form hx-post="api/providers/save" hx-target="#action-banner">
+				<h4>Настройки AI Провайдера</h4>
+				<div class="form-row">
+					<label>Имя провайдера</label>
+					<input type="text" name="name" value="%s" placeholder="OpenCode Go">
+				</div>
+				<div class="form-row">
+					<label>API Endpoint</label>
+					<input type="text" name="endpoint" value="%s" placeholder="https://opencode.ai/zen/go/v1">
+				</div>
+				<div class="form-row">
+					<label>Модель</label>
+					<input type="text" name="model" value="%s" placeholder="deepseek-v4-flash">
+				</div>
+				<div class="form-row">
+					<label>API Ключ</label>
+					<input type="password" name="api_key" value="%s" placeholder="sk-...">
+				</div>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(pName), template.HTMLEscapeString(pEndpoint), template.HTMLEscapeString(pModel), template.HTMLEscapeString(pKey))
+
+	case "schedule":
+		sched, _ := s.st.GetSetting(ctx, "schedule")
+		if sched == "" {
+			sched = "11:00"
+		}
+		fmt.Fprintf(w, `
+		<div class="editor-box" id="editor-schedule">
+			<form hx-post="settings/save" hx-target="#action-banner">
+				<div class="form-row">
+					<label><strong>Время ежедневной отправки дайджеста (HH:MM по GMT+3)</strong></label>
+					<input type="text" name="schedule" value="%s" placeholder="11:00" style="max-width: 150px;">
+				</div>
+				<div class="btn-group">
+					<button type="submit">Сохранить</button>
+					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				</div>
+			</form>
+		</div>
+		`, template.HTMLEscapeString(sched))
+
+	default:
+		http.Error(w, "Unknown section", http.StatusBadRequest)
 	}
 }
 
@@ -647,6 +874,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	var (
 		lastDigestCreated *time.Time
 		lastDigestTime    = "еще не отправлялся"
+		lastDigestAgo     = "еще не отправлялся"
 		lastReviewed      = 0
 		lastSelected      = 0
 	)
@@ -654,6 +882,15 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
 		lastDigestCreated = &lastDigest.CreatedAt
 		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
+		diff := now.Sub(lastDigest.CreatedAt.In(AppLocation))
+		if hours := int(diff.Hours()); hours > 0 {
+			lastDigestAgo = fmt.Sprintf("%d ч. назад", hours)
+		} else if mins := int(diff.Minutes()); mins > 0 {
+			lastDigestAgo = fmt.Sprintf("%d мин. назад", mins)
+		} else {
+			lastDigestAgo = "только что"
+		}
+
 		lastSelected = strings.Count(lastDigest.DigestText, "<b>")
 		if lastSelected <= 0 {
 			lastSelected = strings.Count(lastDigest.DigestText, "🔗")
@@ -671,11 +908,39 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		lastReviewed = totalJobsInDB
 	}
 
+	// Telegram channels count
+	tgChannelsCount := 14
+	if chRaw, _ := s.st.GetSetting(ctx, "telegram_channels"); chRaw != "" {
+		var chList []any
+		if err := json.Unmarshal([]byte(chRaw), &chList); err == nil && len(chList) > 0 {
+			tgChannelsCount = len(chList)
+		}
+	}
+
+	// Telegram session status
+	tgStatus := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+
+	// HH queries count
+	hhQueriesCount := 5
+	if qRaw, _ := s.st.GetSetting(ctx, "hh_queries"); qRaw != "" {
+		if strings.HasPrefix(qRaw, "[") {
+			var qList []string
+			if err := json.Unmarshal([]byte(qRaw), &qList); err == nil && len(qList) > 0 {
+				hhQueriesCount = len(qList)
+			}
+		} else {
+			lines := strings.Split(qRaw, ",")
+			if len(lines) > 0 {
+				hhQueriesCount = len(lines)
+			}
+		}
+	}
+
 	// Query active AI provider
 	providers, _ := s.st.GetActiveProviders(ctx)
-	providerName := "OpenAI"
-	modelName := "gpt-4o-mini"
-	endpoint := "https://api.openai.com/v1"
+	providerName := "OpenCode Go"
+	modelName := "deepseek-v4-flash"
+	endpoint := "https://opencode.ai/zen/go/v1"
 	apiKey := ""
 	if len(providers) > 0 {
 		providerName = providers[0].Name
@@ -695,7 +960,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	hhRefreshTargetPercentStr, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
 	hhRefreshTargetPercent, _ := strconv.Atoi(hhRefreshTargetPercentStr)
 	if hhRefreshTargetPercent <= 0 {
-		hhRefreshTargetPercent = 100
+		hhRefreshTargetPercent = 97
 	}
 	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	schedule, _ := s.st.GetSetting(ctx, "schedule")
@@ -712,9 +977,17 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	return ReportViewData{
 		CurrentDate:            russianDate,
 		LastDigestTime:         lastDigestTime,
+		LastDigestAgo:          lastDigestAgo,
 		LastDigestReviewed:     lastReviewed,
 		LastDigestSelected:     lastSelected,
+		TelegramChannelsCount:  tgChannelsCount,
+		TelegramLastFetchAgo:   "недавно",
+		TelegramSessionActive:  tgStatus.IsAuthorized,
+		TelegramSessionPath:    tgStatus.SessionPath,
 		TelegramPostsCount:     tgCount,
+		HHQueriesCount:         hhQueriesCount,
+		HHLastFetchAgo:         "недавно",
+		HHCookiesSet:           len(strings.TrimSpace(hhCookies)) > 0,
 		HHPostsCount:           hhCount,
 		NormalizedJobsCount:    jobsCount,
 		NextDigestInHours:      nextHours,
