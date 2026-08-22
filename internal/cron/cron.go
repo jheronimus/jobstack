@@ -23,6 +23,9 @@ import (
 	tgbot "jobstack/internal/telegram"
 )
 
+// AppLocation defines the fixed GMT+3 timezone for Jobstack.
+var AppLocation = time.FixedZone("GMT+3", 3*60*60)
+
 // Config holds runtime configuration for the cron scheduler.
 type Config struct {
 	ConfigDir          string
@@ -69,7 +72,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			slog.Info("cron scheduler stopped")
 			return
 		case <-ticker.C:
-			now := time.Now()
+			now := time.Now().In(AppLocation)
 
 			// 1. Hourly ingestion (Telegram channels + HeadHunter search)
 			if time.Since(lastFetchTime) >= 1*time.Hour {
@@ -97,8 +100,11 @@ func (s *Scheduler) Start(ctx context.Context) {
 			}
 
 			// 2. HeadHunter Auto-Raise (~every 4 hours with human jitter)
-			hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_auto_raise")
-			if hhRaiseEnabled == "true" || hhRaiseEnabled == "1" {
+			hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
+			if hhRaiseEnabled == "" {
+				hhRaiseEnabled, _ = s.st.GetSetting(ctx, "hh_auto_raise")
+			}
+			if hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "" {
 				if time.Since(lastHHRaiseTime) >= (4*time.Hour + getRandomJitter(30*time.Minute)) {
 					slog.Info("triggering scheduled HeadHunter resume raise")
 					if err := s.RunHHRaiseOnce(ctx); err != nil {
@@ -109,7 +115,10 @@ func (s *Scheduler) Start(ctx context.Context) {
 			}
 
 			// 3. HeadHunter Activity Refresh (~every 6 hours with jitter)
-			hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_auto_refresh")
+			hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
+			if hhRefreshEnabled == "" {
+				hhRefreshEnabled, _ = s.st.GetSetting(ctx, "hh_auto_refresh")
+			}
 			if hhRefreshEnabled == "true" || hhRefreshEnabled == "1" {
 				if time.Since(lastHHRefreshTime) >= (6*time.Hour + getRandomJitter(45*time.Minute)) {
 					slog.Info("triggering scheduled HeadHunter activity refresh")
@@ -123,13 +132,18 @@ func (s *Scheduler) Start(ctx context.Context) {
 			// 4. Daily Digest check
 			scheduleTime, _ := s.st.GetSetting(ctx, "schedule")
 			if scheduleTime == "" {
-				scheduleTime = "09:00"
+				scheduleTime = "11:00"
 			}
-			lastDigestRun, _ := s.st.GetLatestDigestTime(ctx)
-			if s.isDue(now, scheduleTime, lastDigestRun) {
+			var lastScheduledRun *time.Time
+			if schedItem, err := s.st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil {
+				lastScheduledRun = schedItem.LastRunAt
+			}
+			if s.isDue(now, scheduleTime, lastScheduledRun) {
 				slog.Info("triggering scheduled daily digest pipeline", "target_time", scheduleTime)
 				if err := s.RunPipelineOnce(ctx); err != nil {
 					slog.Error("scheduled digest pipeline failed", "error", err)
+				} else {
+					_ = s.st.UpdateScheduleLastRun(ctx, "digest", now.UTC())
 				}
 			}
 		}
@@ -141,12 +155,12 @@ func (s *Scheduler) Stop() {
 	close(s.stopChan)
 }
 
-func (s *Scheduler) isDue(now time.Time, targetHHMM string, lastRunAt *time.Time) bool {
-	return IsTimeToRunDigest(now, targetHHMM, lastRunAt)
+func (s *Scheduler) isDue(now time.Time, targetHHMM string, lastScheduledRunAt *time.Time) bool {
+	return IsTimeToRunDigest(now, targetHHMM, lastScheduledRunAt)
 }
 
-// IsTimeToRunDigest tests whether the current time matches the scheduled HH:MM time.
-func IsTimeToRunDigest(now time.Time, targetHHMM string, lastRunAt *time.Time) bool {
+// IsTimeToRunDigest tests whether the current GMT+3 time matches targetHHMM and hasn't already run today.
+func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *time.Time) bool {
 	parts := strings.Split(targetHHMM, ":")
 	if len(parts) != 2 {
 		return false
@@ -157,16 +171,17 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastRunAt *time.Time) b
 		return false
 	}
 
-	currentHour := now.Hour()
-	currentMin := now.Minute()
-
-	if currentHour != targetHour || currentMin != targetMin {
+	nowLocal := now.In(AppLocation)
+	if nowLocal.Hour() != targetHour || nowLocal.Minute() != targetMin {
 		return false
 	}
 
-	// Prevent running multiple times within the same hour
-	if lastRunAt != nil && now.Sub(*lastRunAt) < 20*time.Hour {
-		return false
+	// Prevent running multiple times on the same calendar day in GMT+3
+	if lastScheduledRunAt != nil {
+		lastLocal := lastScheduledRunAt.In(AppLocation)
+		if lastLocal.Year() == nowLocal.Year() && lastLocal.Month() == nowLocal.Month() && lastLocal.Day() == nowLocal.Day() {
+			return false
+		}
 	}
 
 	return true

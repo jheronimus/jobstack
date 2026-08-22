@@ -8,8 +8,8 @@ Convert all remaining dashboard forms and settings accordions into seamless, flo
 
 ### Objectives
 1. **Full Natural Language Settings**: Replace detached textboxes and checkboxes with inline editable tokens and sentence toggles (e.g., *"Я ищу роли [Head of Product, CPO] с зарплатой от [250 000 ₽] в формате [только удаленно]..."*).
-2. **Reactive Scrubbers via Alpine.js**: Embed click-and-drag number scrubbers and cycling toggles that dynamically recalculate narrative metrics on the client in 0ms.
-3. **Auto-Persist via HTMX**: Debounce and flush inline edits directly to the SQLite `settings` table on change/release (`@change` -> `hx-post="/settings/save"`).
+2. **Reactive Scrubbers & Inline Toggles**: Embed click-and-drag number scrubbers and cycling toggles that dynamically recalculate narrative metrics in real time.
+3. **Auto-Persist via HTMX**: Debounce and flush inline edits directly to the SQLite `settings` table on change/release (`hx-post="/settings/save"`).
 
 ### Design References & Inspirations
 - **Bret Victor — Explorable Explanations / Tangle.js**: [worrydream.com/Tangle](http://worrydream.com/Tangle/)  

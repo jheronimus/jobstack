@@ -24,6 +24,9 @@ import (
 	tgbot "jobstack/internal/telegram"
 )
 
+// AppLocation defines the fixed GMT+3 timezone for Jobstack.
+var AppLocation = time.FixedZone("GMT+3", 3*60*60)
+
 //go:embed static/* templates/*
 var embeddedFS embed.FS
 
@@ -637,7 +640,7 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildReportData(ctx context.Context) ReportViewData {
-	now := time.Now()
+	now := time.Now().In(AppLocation)
 	russianDate := formatRussianDate(now)
 
 	// Query last digest
@@ -749,12 +752,13 @@ func calculateHoursUntil(now time.Time, scheduleHHMM string) int {
 		return 4
 	}
 
-	target := time.Date(now.Year(), now.Month(), now.Day(), targetHour, targetMin, 0, 0, now.Location())
-	if !target.After(now) {
+	nowLocal := now.In(AppLocation)
+	target := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), targetHour, targetMin, 0, 0, AppLocation)
+	if !target.After(nowLocal) {
 		target = target.Add(24 * time.Hour)
 	}
 
-	diff := target.Sub(now)
+	diff := target.Sub(nowLocal)
 	hours := int(diff.Hours())
 	if hours <= 0 {
 		hours = 1
@@ -763,6 +767,7 @@ func calculateHoursUntil(now time.Time, scheduleHHMM string) int {
 }
 
 func formatRussianDate(t time.Time) string {
+	tLocal := t.In(AppLocation)
 	weekdays := map[time.Weekday]string{
 		time.Sunday:    "воскресенье",
 		time.Monday:    "понедельник",
@@ -786,7 +791,7 @@ func formatRussianDate(t time.Time) string {
 		time.November:  "ноября",
 		time.December:  "декабря",
 	}
-	return fmt.Sprintf("%s, %d %s", weekdays[t.Weekday()], t.Day(), months[t.Month()])
+	return fmt.Sprintf("%s, %d %s", weekdays[tLocal.Weekday()], tLocal.Day(), months[tLocal.Month()])
 }
 
 func findSessionFile(configDir string) string {

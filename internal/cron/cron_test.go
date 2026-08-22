@@ -13,24 +13,30 @@ import (
 )
 
 func TestOrchestrator_ScheduleMatching(t *testing.T) {
-	now := time.Date(2026, 8, 20, 11, 0, 15, 0, time.UTC)
-	yesterday := time.Date(2026, 8, 19, 11, 0, 0, 0, time.UTC)
-	tenMinutesAgo := time.Date(2026, 8, 20, 10, 50, 0, 0, time.UTC)
+	// 08:00 UTC == 11:00 GMT+3
+	now := time.Date(2026, 8, 20, 8, 0, 15, 0, time.UTC)
+	yesterday := time.Date(2026, 8, 19, 8, 0, 0, 0, time.UTC)
+	earlierToday := time.Date(2026, 8, 20, 8, 0, 1, 0, time.UTC)
 
-	// Case 1: Matching schedule time, last run yesterday -> Should run
+	// Case 1: Matching 11:00 GMT+3, last scheduled run yesterday -> Should run
 	if !cron.IsTimeToRunDigest(now, "11:00", &yesterday) {
-		t.Error("expected digest to trigger at 11:00 when last run was yesterday")
+		t.Error("expected digest to trigger at 11:00 GMT+3 when last scheduled run was yesterday")
 	}
 
-	// Case 2: Matching schedule time, but ran 10 min ago -> Should NOT run
-	if cron.IsTimeToRunDigest(now, "11:00", &tenMinutesAgo) {
-		t.Error("expected digest to NOT trigger if already run 10 min ago")
+	// Case 2: Matching 11:00 GMT+3, but already ran scheduled digest today -> Should NOT run
+	if cron.IsTimeToRunDigest(now, "11:00", &earlierToday) {
+		t.Error("expected digest to NOT trigger if scheduled digest already ran today")
 	}
 
 	// Case 3: Different time -> Should NOT run
-	otherTime := time.Date(2026, 8, 20, 14, 30, 0, 0, time.UTC)
+	otherTime := time.Date(2026, 8, 20, 11, 30, 0, 0, time.UTC) // 14:30 GMT+3
 	if cron.IsTimeToRunDigest(otherTime, "11:00", &yesterday) {
-		t.Error("expected digest to NOT trigger at 14:30 when scheduled for 11:00")
+		t.Error("expected digest to NOT trigger at 14:30 GMT+3 when scheduled for 11:00")
+	}
+
+	// Case 4: No previous scheduled run (nil) -> Should run
+	if !cron.IsTimeToRunDigest(now, "11:00", nil) {
+		t.Error("expected digest to trigger at 11:00 GMT+3 when last scheduled run is nil")
 	}
 }
 

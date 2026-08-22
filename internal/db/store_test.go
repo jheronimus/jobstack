@@ -222,3 +222,34 @@ func TestPendingRawAdsAndProcessing(t *testing.T) {
 		t.Fatalf("expected only tg:1001:2 pending, got %+v", pendingAfter)
 	}
 }
+
+func TestScheduleTasks(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	// Fetch default initialized schedule item
+	item, err := st.GetScheduleTask(ctx, "digest")
+	if err != nil {
+		t.Fatalf("GetScheduleTask failed: %v", err)
+	}
+	if item == nil {
+		t.Fatal("expected digest schedule item to be present")
+	}
+	if item.LastRunAt != nil {
+		t.Errorf("expected LastRunAt to be nil initially, got %v", item.LastRunAt)
+	}
+
+	// Update last run
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := st.UpdateScheduleLastRun(ctx, "digest", now); err != nil {
+		t.Fatalf("UpdateScheduleLastRun failed: %v", err)
+	}
+
+	updated, err := st.GetScheduleTask(ctx, "digest")
+	if err != nil || updated == nil {
+		t.Fatalf("GetScheduleTask after update failed: %v", err)
+	}
+	if updated.LastRunAt == nil || !updated.LastRunAt.Equal(now) {
+		t.Errorf("expected LastRunAt %v, got %v", now, updated.LastRunAt)
+	}
+}
