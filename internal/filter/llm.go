@@ -123,12 +123,23 @@ func CallLLMWithFailover(ctx context.Context, providers []db.Provider, systemPro
 		}
 
 		content := strings.TrimSpace(chatResp.Choices[0].Message.Content)
+		if strings.HasPrefix(content, "```json") {
+			content = strings.TrimPrefix(content, "```json")
+			content = strings.TrimSuffix(content, "```")
+			content = strings.TrimSpace(content)
+		} else if strings.HasPrefix(content, "```") {
+			content = strings.TrimPrefix(content, "```")
+			content = strings.TrimSuffix(content, "```")
+			content = strings.TrimSpace(content)
+		}
+
 		var llmResult LLMResponse
 		if err := json.Unmarshal([]byte(content), &llmResult); err != nil {
 			slog.Warn("failed to parse JSON items from LLM content", "name", p.Name, "content", content, "error", err)
 			lastErr = fmt.Errorf("parse items JSON: %w", err)
 			continue
 		}
+
 
 		slog.Info("LLM normalization succeeded", "provider", p.Name, "items_returned", len(llmResult.Items))
 		return &llmResult, nil

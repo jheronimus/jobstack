@@ -99,20 +99,12 @@ func (s *Store) SaveJobs(ctx context.Context, jobs []Job) (int, error) {
 // GetJobByAdsID retrieves a normalized job by its underlying raw ad ID.
 func (s *Store) GetJobByAdsID(ctx context.Context, adsID string) (*Job, error) {
 	const query = `
-	SELECT ads_id, title, employer, location, work_mode, salary, body
+	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at
 	FROM jobs
 	WHERE ads_id = ?;
 	`
-	var j Job
-	err := s.db.QueryRowContext(ctx, query, adsID).Scan(
-		&j.AdsID,
-		&j.Title,
-		&j.Employer,
-		&j.Location,
-		&j.WorkMode,
-		&j.Salary,
-		&j.Body,
-	)
+	row := s.db.QueryRowContext(ctx, query, adsID)
+	j, err := scanJob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -132,13 +124,87 @@ func (s *Store) CountJobs(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+// CountUnrankedJobs returns the count of vacancies that have not been scored by LLM yet.
+func (s *Store) CountUnrankedJobs(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM jobs WHERE ranked_at IS NULL;").Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count unranked jobs: %w", err)
+	}
+	return count, nil
+}
+
+// SaveJobRankings updates scores and tiers for a batch of jobs in a transaction.
+func (s *Store) SaveJobRankings(ctx context.Context, rankings []JobRanking) error {
+	if len(rankings) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const query = `
+	UPDATE jobs SET score = ?, tier = ?, fit_reason = ?, ranked_at = ?
+	WHERE ads_id = ?;
+	`
+	stmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return fmt.Errorf("prepare update ranking stmt: %w", err)
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, r := range rankings {
+		timeStr := r.RankedAt.UTC().Format(time.RFC3339)
+		if _, err := stmt.ExecContext(ctx, r.Score, r.Tier, r.FitReason, timeStr, r.AdsID); err != nil {
+			return fmt.Errorf("exec update ranking for %s: %w", r.AdsID, err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save rankings tx: %w", err)
+	}
+	return nil
+}
+
+// GetUnrankedJobs retrieves normalized jobs that haven't been scored yet.
+func (s *Store) GetUnrankedJobs(ctx context.Context, limit int) ([]Job, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	const query = `
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE j.ranked_at IS NULL
+	ORDER BY a.published_at DESC
+	LIMIT ?;
+	`
+	rows, err := s.db.QueryContext(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query unranked jobs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var jobs []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan unranked job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
 // GetJobs retrieves up to limit normalized jobs from the jobs table.
 func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	const query = `
-	SELECT ads_id, title, employer, location, work_mode, salary, body
+	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at
 	FROM jobs
 	LIMIT ?;
 	`
@@ -150,8 +216,8 @@ func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 
 	var jobs []Job
 	for rows.Next() {
-		var j Job
-		if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+		j, err := scanJob(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan job: %w", err)
 		}
 		jobs = append(jobs, j)
@@ -161,7 +227,7 @@ func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 
 // GetAllJobs retrieves all normalized jobs from the jobs table.
 func (s *Store) GetAllJobs(ctx context.Context) ([]Job, error) {
-	return s.GetJobs(ctx, 10000)
+	return s.GetJobs(ctx, 100000)
 }
 
 // CountJobsSince counts normalized jobs belonging to ads processed or published at or after since time.
@@ -193,7 +259,7 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	}
 	if since == nil {
 		const query = `
-		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body
+		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at
 		FROM jobs j
 		JOIN ads a ON j.ads_id = a.id
 		ORDER BY a.published_at DESC
@@ -207,8 +273,8 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 
 		var jobs []Job
 		for rows.Next() {
-			var j Job
-			if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+			j, err := scanJob(rows)
+			if err != nil {
 				return nil, fmt.Errorf("scan job: %w", err)
 			}
 			jobs = append(jobs, j)
@@ -217,7 +283,7 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	}
 
 	const query = `
-	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
 	WHERE (a.processed_at >= ? OR a.published_at >= ?)
@@ -233,12 +299,51 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 
 	var jobs []Job
 	for rows.Next() {
-		var j Job
-		if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+		j, err := scanJob(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan job: %w", err)
 		}
 		jobs = append(jobs, j)
 	}
 	return jobs, nil
 }
+
+func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
+	var j Job
+	var score sql.NullInt64
+	var tier, fitReason, rankedAt sql.NullString
+	err := scanner.Scan(
+		&j.AdsID,
+		&j.Title,
+		&j.Employer,
+		&j.Location,
+		&j.WorkMode,
+		&j.Salary,
+		&j.Body,
+		&score,
+		&tier,
+		&fitReason,
+		&rankedAt,
+	)
+	if err != nil {
+		return j, err
+	}
+	if score.Valid {
+		sc := int(score.Int64)
+		j.Score = &sc
+	}
+	if tier.Valid {
+		j.Tier = tier.String
+	}
+	if fitReason.Valid {
+		j.FitReason = fitReason.String
+	}
+	if rankedAt.Valid {
+		if t, err := time.Parse(time.RFC3339, rankedAt.String); err == nil {
+			j.RankedAt = &t
+		}
+	}
+	return j, nil
+}
+
 

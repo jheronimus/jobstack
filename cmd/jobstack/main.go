@@ -15,7 +15,9 @@ import (
 
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
+	"jobstack/internal/rank"
 	"jobstack/internal/server"
+
 )
 
 const version = "1.0.0 (go-rewrite)"
@@ -23,6 +25,7 @@ const version = "1.0.0 (go-rewrite)"
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
+	rankFlag := flag.Bool("rank", false, "Backfill ranking for all unranked legacy jobs and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 	flag.Parse()
 
@@ -63,9 +66,24 @@ func main() {
 	}
 	defer func() { _ = st.Close() }()
 
+	if *rankFlag {
+		slog.Info("starting ranking backfill for unranked jobs")
+		cls := rank.New(st)
+		unrankedCount, _ := st.CountUnrankedJobs(ctx)
+		slog.Info("unranked jobs found", "count", unrankedCount)
+		proc, scored, err := cls.BackfillUnrankedJobs(ctx, 50)
+		if err != nil {
+			slog.Error("backfill ranking failed", "error", err, "processed", proc, "scored", scored)
+			os.Exit(1)
+		}
+		slog.Info("backfill ranking completed successfully", "total_processed", proc, "matching_scored", scored)
+		return
+	}
+
 	sched := cron.New(st, cron.Config{
 		ConfigDir: configDir,
 	})
+
 
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
@@ -135,10 +153,12 @@ func printStatus(dataDir string) {
 		return
 	}
 	jobsCount, _ := st.CountJobs(ctx)
+	unrankedCount, _ := st.CountUnrankedJobs(ctx)
 	pending, _ := st.GetPendingRawAds(ctx, 5000)
-	fmt.Printf("Jobstack daemon status: ok (version: %s, configured settings: %d, pending ads: %d, normalized jobs: %d)\n",
-		version, len(settings), len(pending), jobsCount)
+	fmt.Printf("Jobstack daemon status: ok (version: %s, configured settings: %d, pending ads: %d, normalized jobs: %d, unranked jobs: %d)\n",
+		version, len(settings), len(pending), jobsCount, unrankedCount)
 }
+
 
 func getEnv(key, defaultVal string) string {
 	if val := os.Getenv(key); val != "" {

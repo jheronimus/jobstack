@@ -319,3 +319,98 @@ func TestGetJobsSince(t *testing.T) {
 	}
 }
 
+func TestSaveJobRankingsAndUnranked(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	ads := []db.RawAd{
+		{
+			ID:          "hh:501",
+			Fingerprint: "fp501",
+			Source:      "headhunter",
+			Payload:     "raw",
+			PublishedAt: now,
+		},
+		{
+			ID:          "hh:502",
+			Fingerprint: "fp502",
+			Source:      "headhunter",
+			Payload:     "raw",
+			PublishedAt: now,
+		},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	jobs := []db.Job{
+		{
+			AdsID:    "hh:501",
+			Title:    "Lead PM",
+			Employer: "Acme",
+			Body:     "Lead product team",
+		},
+		{
+			AdsID:    "hh:502",
+			Title:    "Junior Copywriter",
+			Employer: "Blog",
+			Body:     "Write posts",
+		},
+	}
+	if _, err := st.SaveJobs(ctx, jobs); err != nil {
+		t.Fatalf("SaveJobs failed: %v", err)
+	}
+
+	// Both should initially be unranked
+	unrankedCount, err := st.CountUnrankedJobs(ctx)
+	if err != nil {
+		t.Fatalf("CountUnrankedJobs failed: %v", err)
+	}
+	if unrankedCount != 2 {
+		t.Fatalf("expected 2 unranked jobs, got %d", unrankedCount)
+	}
+
+	unranked, err := st.GetUnrankedJobs(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetUnrankedJobs failed: %v", err)
+	}
+	if len(unranked) != 2 {
+		t.Fatalf("expected 2 unranked items, got %d", len(unranked))
+	}
+
+	// Save ranking for one job
+	rankings := []db.JobRanking{
+		{
+			AdsID:     "hh:501",
+			Score:     95,
+			Tier:      "recommended",
+			FitReason: "Great product leadership match",
+			RankedAt:  now,
+		},
+	}
+	if err := st.SaveJobRankings(ctx, rankings); err != nil {
+		t.Fatalf("SaveJobRankings failed: %v", err)
+	}
+
+	// Now only 1 unranked job remains
+	unrankedCountAfter, _ := st.CountUnrankedJobs(ctx)
+	if unrankedCountAfter != 1 {
+		t.Errorf("expected 1 unranked job after saving, got %d", unrankedCountAfter)
+	}
+
+	// Verify loaded job has score and tier
+	savedJob, err := st.GetJobByAdsID(ctx, "hh:501")
+	if err != nil || savedJob == nil {
+		t.Fatalf("GetJobByAdsID failed: %v", err)
+	}
+	if savedJob.Score == nil || *savedJob.Score != 95 {
+		t.Errorf("expected score 95, got %v", savedJob.Score)
+	}
+	if savedJob.Tier != "recommended" {
+		t.Errorf("expected tier 'recommended', got %q", savedJob.Tier)
+	}
+}
+
+

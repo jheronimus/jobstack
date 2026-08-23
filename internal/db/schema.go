@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     location TEXT,
     work_mode TEXT,
     salary TEXT,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    score INTEGER,
+    tier TEXT,
+    fit_reason TEXT,
+    ranked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS digests (
@@ -73,11 +77,21 @@ CREATE TABLE IF NOT EXISTS schedule (
 `
 
 func initSchema(ctx context.Context, db *sql.DB) error {
+	// Idempotent column migrations for existing databases before running schemaDDL indexes
+	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN score INTEGER;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN tier TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN fit_reason TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN ranked_at TEXT;")
+
 	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
 		return fmt.Errorf("init schema: %w", err)
 	}
 
+	_, _ = db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_jobs_unranked ON jobs(ranked_at) WHERE ranked_at IS NULL;")
+	_, _ = db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_jobs_score ON jobs(score DESC) WHERE score IS NOT NULL;")
+
 	const defaultSettings = `
+
 	INSERT INTO settings (key, value, updated_at) VALUES
 		('target_roles', '', datetime('now')),
 		('target_domains', '', datetime('now')),
@@ -115,3 +129,4 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 
 	return nil
 }
+

@@ -347,7 +347,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 	case "ai":
 		providers, _ := s.st.GetActiveProviders(ctx)
 		pName := "OpenCode Go"
-		pModel := "deepseek-v4-flash"
+		pModel := "ox-alpha-free"
 		pEndpoint := "https://opencode.ai/zen/go/v1"
 		pKey := ""
 		if len(providers) > 0 {
@@ -371,13 +371,14 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				</div>
 				<div class="form-row">
 					<label>Модель</label>
-					<input type="text" name="model" value="%s" placeholder="deepseek-v4-flash">
+					<input type="text" name="model" value="%s" placeholder="ox-alpha-free">
 				</div>
 				<div class="form-row">
 					<label>API Ключ</label>
 					<input type="password" name="api_key" value="%s" placeholder="sk-...">
 				</div>
 				<div class="btn-group">
+
 					<button type="submit">Сохранить</button>
 					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
@@ -969,7 +970,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	// Query active AI provider
 	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "OpenCode Go"
-	modelName := "deepseek-v4-flash"
+	modelName := "ox-alpha-free"
 	endpoint := "https://opencode.ai/zen/go/v1"
 	apiKey := ""
 	if len(providers) > 0 {
@@ -978,6 +979,7 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		endpoint = providers[0].Endpoint
 		apiKey = providers[0].APIKey
 	}
+
 
 	// Query settings
 	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")

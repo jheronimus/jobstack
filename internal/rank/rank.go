@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"jobstack/internal/db"
 )
@@ -21,7 +23,7 @@ func New(st *db.Store) *Classifier {
 	return &Classifier{st: st}
 }
 
-// RankJobs evaluates a slice of normalized vacancies, returning matching scored jobs.
+// RankJobs evaluates a slice of normalized vacancies, returning matching scored jobs and saving rankings to the database.
 func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
 	if len(jobs) == 0 {
 		return nil, nil
@@ -52,7 +54,14 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 
 	// Chunk jobs into micro-batches of up to 5 for fast LLM throughput
 	chunkSize := 5
-	var allScored []ScoredJob
+	var chunks [][]db.Job
+	for i := 0; i < len(jobs); i += chunkSize {
+		end := i + chunkSize
+		if end > len(jobs) {
+			end = len(jobs)
+		}
+		chunks = append(chunks, jobs[i:end])
+	}
 
 	type inputJobItem struct {
 		Fingerprint      string `json:"fingerprint"`
@@ -67,82 +76,120 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 		Body             string `json:"body"`
 	}
 
-	for i := 0; i < len(jobs); i += chunkSize {
-		end := i + chunkSize
-		if end > len(jobs) {
-			end = len(jobs)
-		}
-		chunk := jobs[i:end]
+	var (
+		mu        sync.Mutex
+		allScored []ScoredJob
+	)
 
-		var inputJobs []inputJobItem
-		for _, j := range chunk {
-			inputJobs = append(inputJobs, inputJobItem{
-				Fingerprint:      j.AdsID,
-				AdsID:            j.AdsID,
-				Title:            j.Title,
-				Employer:         j.Employer,
-				Company:          j.Employer,
-				Location:         j.Location,
-				WorkMode:         j.WorkMode,
-				Salary:           j.Salary,
-				Responsibilities: j.Body,
-				Body:             j.Body,
-			})
-		}
-
-		payloadMap := map[string]any{
-			"user_criteria": criteria,
-			"jobs":          inputJobs,
-		}
-		userPromptBytes, err := json.Marshal(payloadMap)
-		if err != nil {
-			slog.Error("failed to marshal rank prompt payload", "error", err)
-			continue
-		}
-
-		if ctx.Err() != nil {
-			slog.Warn("ranking cancelled or timed out, returning collected scored jobs", "scored_so_far", len(allScored), "error", ctx.Err())
-			break
-		}
-
-		evalResp, err := CallRankLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
-		if err != nil {
-			if ctx.Err() != nil {
-				slog.Warn("ranking cancelled or timed out, returning collected scored jobs", "scored_so_far", len(allScored), "error", ctx.Err())
-				break
-			}
-			slog.Error("rank LLM chunk failed", "error", err)
-			continue
-		}
-
-
-		for _, item := range evalResp.AllItems() {
-			tier := item.NormalizedTier()
-			if tier == TierReject || item.Score < 40 {
-				continue
-			}
-
-			id := item.ID()
-			origJob, exists := jobsMap[id]
-			if !exists && len(chunk) == 1 {
-				origJob = chunk[0]
-			}
-			if origJob.AdsID == "" {
-				continue
-			}
-
-			originURL := buildOriginURL(origJob.AdsID)
-
-			allScored = append(allScored, ScoredJob{
-				Job:       origJob,
-				Score:     item.Score,
-				Tier:      tier,
-				FitReason: strings.TrimSpace(item.Rationale()),
-				Concerns:  strings.TrimSpace(item.RiskSummary()),
-				OriginURL: originURL,
-			})
-		}
+	// Bounded concurrency pool for chunk evaluation
+	numWorkers := 4
+	if len(chunks) < numWorkers {
+		numWorkers = len(chunks)
 	}
+
+	chunkChan := make(chan []db.Job, len(chunks))
+	for _, ch := range chunks {
+		chunkChan <- ch
+	}
+	close(chunkChan)
+
+	var wg sync.WaitGroup
+	for w := 0; w < numWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for chunk := range chunkChan {
+				if ctx.Err() != nil {
+					return
+				}
+
+				var inputJobs []inputJobItem
+				for _, j := range chunk {
+					inputJobs = append(inputJobs, inputJobItem{
+						Fingerprint:      j.AdsID,
+						AdsID:            j.AdsID,
+						Title:            j.Title,
+						Employer:         j.Employer,
+						Company:          j.Employer,
+						Location:         j.Location,
+						WorkMode:         j.WorkMode,
+						Salary:           j.Salary,
+						Responsibilities: j.Body,
+						Body:             j.Body,
+					})
+				}
+
+				payloadMap := map[string]any{
+					"user_criteria": criteria,
+					"jobs":          inputJobs,
+				}
+				userPromptBytes, err := json.Marshal(payloadMap)
+				if err != nil {
+					slog.Error("failed to marshal rank prompt payload", "error", err)
+					continue
+				}
+
+				evalResp, err := CallRankLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					slog.Error("rank LLM chunk failed", "error", err)
+					continue
+				}
+
+				var (
+					chunkScored   []ScoredJob
+					chunkRankings []db.JobRanking
+					now           = time.Now().UTC()
+				)
+
+				for _, item := range evalResp.AllItems() {
+					tier := item.NormalizedTier()
+					id := item.ID()
+					origJob, exists := jobsMap[id]
+					if !exists && len(chunk) == 1 {
+						origJob = chunk[0]
+					}
+					if origJob.AdsID == "" {
+						continue
+					}
+
+					chunkRankings = append(chunkRankings, db.JobRanking{
+						AdsID:     origJob.AdsID,
+						Score:     item.Score,
+						Tier:      string(tier),
+						FitReason: strings.TrimSpace(item.Rationale()),
+						RankedAt:  now,
+					})
+
+					if tier == TierReject || item.Score < 40 {
+						continue
+					}
+
+					originURL := buildOriginURL(origJob.AdsID)
+					chunkScored = append(chunkScored, ScoredJob{
+						Job:       origJob,
+						Score:     item.Score,
+						Tier:      tier,
+						FitReason: strings.TrimSpace(item.Rationale()),
+						Concerns:  strings.TrimSpace(item.RiskSummary()),
+						OriginURL: originURL,
+					})
+				}
+
+				if len(chunkRankings) > 0 {
+					_ = c.st.SaveJobRankings(ctx, chunkRankings)
+				}
+
+				mu.Lock()
+				allScored = append(allScored, chunkScored...)
+				mu.Unlock()
+			}
+		}()
+	}
+
+	wg.Wait()
 
 	// Sort by Score descending
 	sort.Slice(allScored, func(i, j int) bool {
@@ -152,10 +199,45 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 	return allScored, nil
 }
 
+// BackfillUnrankedJobs ranks unranked jobs in batches until all are processed or ctx is done.
+func (c *Classifier) BackfillUnrankedJobs(ctx context.Context, batchSize int) (int, int, error) {
+	if batchSize <= 0 {
+		batchSize = 100
+	}
+	totalProcessed := 0
+	totalScored := 0
+
+	for {
+		if ctx.Err() != nil {
+			return totalProcessed, totalScored, ctx.Err()
+		}
+
+		unranked, err := c.st.GetUnrankedJobs(ctx, batchSize)
+		if err != nil {
+			return totalProcessed, totalScored, fmt.Errorf("get unranked jobs: %w", err)
+		}
+		if len(unranked) == 0 {
+			break
+		}
+
+		scored, err := c.RankJobs(ctx, unranked)
+		if err != nil {
+			return totalProcessed, totalScored, fmt.Errorf("rank unranked batch: %w", err)
+		}
+
+		totalProcessed += len(unranked)
+		totalScored += len(scored)
+		slog.Info("backfilled batch of unranked jobs", "batch_size", len(unranked), "matching_scored", len(scored), "total_processed", totalProcessed)
+	}
+
+	return totalProcessed, totalScored, nil
+}
+
 // ClassifyJobs is an alias for RankJobs.
 func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
 	return c.RankJobs(ctx, jobs)
 }
+
 
 func (c *Classifier) loadUserCriteria(ctx context.Context) UserCriteria {
 	targetRoles, _ := c.st.GetSetting(ctx, "target_roles")
