@@ -12,6 +12,13 @@ import (
 	"jobstack/internal/db"
 )
 
+// DefaultAppID and DefaultAppHash provide standard Telegram Desktop application credentials
+// when not explicitly specified via environment or settings.
+const (
+	DefaultAppID   = 2040
+	DefaultAppHash = "b18441a1ff607e10a989891a5462e627"
+)
+
 // ChannelTarget defines a Telegram channel to monitor and its category.
 type ChannelTarget struct {
 	ID         int64  `json:"id"`
@@ -34,8 +41,15 @@ type Fetcher struct {
 
 // NewFetcher creates a new Telegram channel fetcher.
 func NewFetcher(cfg ClientConfig) *Fetcher {
+	if cfg.AppID == 0 {
+		cfg.AppID = DefaultAppID
+	}
+	if cfg.AppHash == "" {
+		cfg.AppHash = DefaultAppHash
+	}
 	return &Fetcher{cfg: cfg}
 }
+
 
 // FetchChannelMessages connects via MTProto, retrieves new messages for a channel, and returns parsed inputs.
 func (f *Fetcher) FetchChannelMessages(ctx context.Context, target ChannelTarget, sinceMsgID int64, limit int) ([]MessageInput, error) {

@@ -204,21 +204,37 @@ func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	}
 
 	// 2. Ranking phase
-	allJobs, err := s.st.GetAllJobs(ctx)
+	var since *time.Time
+	if schedItem, err := s.st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
+		since = schedItem.LastRunAt
+	} else {
+		t := time.Now().Add(-24 * time.Hour)
+		since = &t
+	}
+
+	candidateJobs, err := s.st.GetJobsSince(ctx, since, 200)
 	if err != nil {
 		return fmt.Errorf("retrieve normalized jobs: %w", err)
 	}
 
-	if len(allJobs) == 0 {
+	if len(candidateJobs) == 0 {
+		// Fallback to most recent jobs if no jobs in the interval (e.g. testing or initial run)
+		candidateJobs, err = s.st.GetJobsSince(ctx, nil, 50)
+		if err != nil {
+			return fmt.Errorf("retrieve recent jobs: %w", err)
+		}
+	}
+
+	if len(candidateJobs) == 0 {
 		slog.Info("no jobs available for ranking and digest delivery")
 		return nil
 	}
 
 	cls := rank.New(s.st)
-	classCtx, cancelClass := context.WithTimeout(ctx, 5*time.Minute)
+	classCtx, cancelClass := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancelClass()
 
-	scoredJobs, err := cls.RankJobs(classCtx, allJobs)
+	scoredJobs, err := cls.RankJobs(classCtx, candidateJobs)
 	if err != nil {
 		return fmt.Errorf("rank jobs: %w", err)
 	}
@@ -264,7 +280,18 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
 	appHash := getEnv("TG_API_HASH", "")
 
-	if sessionPath != "" && appID != 0 && appHash != "" {
+	if appID == 0 {
+		if val, err := s.st.GetSetting(ctx, "tg_api_id"); err == nil && val != "" {
+			appID, _ = strconv.Atoi(val)
+		}
+	}
+	if appHash == "" {
+		if val, err := s.st.GetSetting(ctx, "tg_api_hash"); err == nil {
+			appHash = val
+		}
+	}
+
+	if sessionPath != "" {
 		tgFetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
 			AppID:       appID,
 			AppHash:     appHash,
@@ -281,6 +308,7 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 			slog.Info("telegram feed ingestion completed", "new_messages", count)
 		}
 	}
+
 
 	hhFetcher := headhunter.NewFetcher(headhunter.Config{})
 	queries := []string{

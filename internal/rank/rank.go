@@ -100,11 +100,21 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 			continue
 		}
 
+		if ctx.Err() != nil {
+			slog.Warn("ranking cancelled or timed out, returning collected scored jobs", "scored_so_far", len(allScored), "error", ctx.Err())
+			break
+		}
+
 		evalResp, err := CallRankLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
 		if err != nil {
+			if ctx.Err() != nil {
+				slog.Warn("ranking cancelled or timed out, returning collected scored jobs", "scored_so_far", len(allScored), "error", ctx.Err())
+				break
+			}
 			slog.Error("rank LLM chunk failed", "error", err)
 			continue
 		}
+
 
 		for _, item := range evalResp.AllItems() {
 			tier := item.NormalizedTier()

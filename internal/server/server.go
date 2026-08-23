@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+
 	"strings"
 	"time"
 
@@ -757,8 +759,15 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 
 		appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
 		appHash := getEnv("TG_API_HASH", "")
-		if appID == 0 || appHash == "" {
-			return
+		if appID == 0 {
+			if val, err := s.st.GetSetting(fetchCtx, "tg_api_id"); err == nil && val != "" {
+				appID, _ = strconv.Atoi(val)
+			}
+		}
+		if appHash == "" {
+			if val, err := s.st.GetSetting(fetchCtx, "tg_api_hash"); err == nil {
+				appHash = val
+			}
 		}
 
 		fetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
@@ -767,8 +776,15 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 			SessionPath: sessionPath,
 		})
 
-		_, _ = fetcher.FetchAllFolders(fetchCtx, s.st, 50)
+		count, err := fetcher.FetchAllFolders(fetchCtx, s.st, 50)
+		if err != nil {
+			slog.Warn("telegram on-demand fetch error", "error", err)
+		} else {
+			slog.Info("telegram on-demand fetch completed", "new_messages", count)
+		}
 	}()
+
+
 
 	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -1084,17 +1100,20 @@ func formatRussianDate(t time.Time) string {
 
 func findSessionFile(configDir string) string {
 	candidates := []string{
-		configDir + "/telegram.session",
-		configDir + "/session.session",
-		configDir + "/anon.session",
+		filepath.Join(configDir, "telegram.session"),
+		filepath.Join(configDir, "tg_session.session"),
+		filepath.Join(configDir, "telethon.session"),
+		"/etc/jobstack/telegram.session",
+		"/home/user/.config/jobstack/telegram.session",
 	}
 	for _, c := range candidates {
-		if c != "" {
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() && fi.Size() > 0 {
 			return c
 		}
 	}
 	return ""
 }
+
 
 func getEnv(key, defaultVal string) string {
 	if val := os.Getenv(key); val != "" {

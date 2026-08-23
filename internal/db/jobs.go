@@ -184,3 +184,61 @@ func (s *Store) CountJobsSince(ctx context.Context, since *time.Time) (int, erro
 	}
 	return count, nil
 }
+
+// GetJobsSince retrieves normalized jobs belonging to ads processed or published at or after since time.
+// If since is nil, returns up to limit most recent jobs.
+func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) ([]Job, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if since == nil {
+		const query = `
+		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body
+		FROM jobs j
+		JOIN ads a ON j.ads_id = a.id
+		ORDER BY a.published_at DESC
+		LIMIT ?;
+		`
+		rows, err := s.db.QueryContext(ctx, query, limit)
+		if err != nil {
+			return nil, fmt.Errorf("query jobs: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+
+		var jobs []Job
+		for rows.Next() {
+			var j Job
+			if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+				return nil, fmt.Errorf("scan job: %w", err)
+			}
+			jobs = append(jobs, j)
+		}
+		return jobs, nil
+	}
+
+	const query = `
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE (a.processed_at >= ? OR a.published_at >= ?)
+	ORDER BY a.published_at DESC
+	LIMIT ?;
+	`
+	timeStr := since.UTC().Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, query, timeStr, timeStr, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query jobs since: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var jobs []Job
+	for rows.Next() {
+		var j Job
+		if err := rows.Scan(&j.AdsID, &j.Title, &j.Employer, &j.Location, &j.WorkMode, &j.Salary, &j.Body); err != nil {
+			return nil, fmt.Errorf("scan job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+

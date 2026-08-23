@@ -253,3 +253,69 @@ func TestScheduleTasks(t *testing.T) {
 		t.Errorf("expected LastRunAt %v, got %v", now, updated.LastRunAt)
 	}
 }
+
+func TestGetJobsSince(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Save raw ads with different published/processed times
+	ads := []db.RawAd{
+		{
+			ID:          "hh:100",
+			Fingerprint: "fp100",
+			Source:      "headhunter",
+			Payload:     "raw",
+			PublishedAt: now.Add(-3 * time.Hour),
+		},
+		{
+			ID:          "hh:200",
+			Fingerprint: "fp200",
+			Source:      "headhunter",
+			Payload:     "raw",
+			PublishedAt: now.Add(-1 * time.Hour),
+		},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	jobs := []db.Job{
+		{
+			AdsID:    "hh:100",
+			Title:    "Old Job",
+			Employer: "Old Co",
+			Body:     "Old desc",
+		},
+		{
+			AdsID:    "hh:200",
+			Title:    "Recent Job",
+			Employer: "New Co",
+			Body:     "Recent desc",
+		},
+	}
+	if _, err := st.SaveJobs(ctx, jobs); err != nil {
+		t.Fatalf("SaveJobs failed: %v", err)
+	}
+
+	// 1. Query since 2 hours ago -> should only return hh:200
+	since := now.Add(-2 * time.Hour)
+	recentJobs, err := st.GetJobsSince(ctx, &since, 10)
+	if err != nil {
+		t.Fatalf("GetJobsSince failed: %v", err)
+	}
+	if len(recentJobs) != 1 || recentJobs[0].AdsID != "hh:200" {
+		t.Fatalf("expected 1 recent job hh:200, got %+v", recentJobs)
+	}
+
+	// 2. Query with nil since -> returns all ordered by published_at
+	allJobs, err := st.GetJobsSince(ctx, nil, 10)
+	if err != nil {
+		t.Fatalf("GetJobsSince with nil since failed: %v", err)
+	}
+	if len(allJobs) != 2 {
+		t.Fatalf("expected 2 jobs, got %d", len(allJobs))
+	}
+}
+

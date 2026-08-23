@@ -32,9 +32,13 @@ func main() {
 
 	appID, _ := strconv.Atoi(os.Getenv("TG_API_ID"))
 	appHash := os.Getenv("TG_API_HASH")
-	if appID == 0 || appHash == "" {
-		fatal("TG_API_ID and TG_API_HASH must be set in environment")
+	if appID == 0 {
+		appID = tgfetch.DefaultAppID
 	}
+	if appHash == "" {
+		appHash = tgfetch.DefaultAppHash
+	}
+
 
 	path := *sessionPath
 	if path == "" {
