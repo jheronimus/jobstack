@@ -29,7 +29,7 @@ live in a unified local SQLite store.
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
-| `internal/server` | HTMX WebUI (conversational narrative dashboard + inline settings accordions) |
+| `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
 | `internal/cron` | 1-minute ticker background scheduler coordinating ingestion, raises, and digest delivery |
 
 ## Skills & Agent Workflows

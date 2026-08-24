@@ -7,6 +7,7 @@ import (
 	"strings"
 	"text/template"
 
+	"jobstack/internal/db"
 	"jobstack/internal/rank"
 )
 
@@ -89,7 +90,57 @@ const DefaultDigestTemplate = `<b>Рекомендую</b>
 {{- end }}
 `
 
-// Format renders scored jobs using Go's built-in template engine.
+// BuildViewModel separates scored jobs into tier categories for rendering.
+func BuildViewModel(jobs []rank.ScoredJob) DigestViewModel {
+	var (
+		recommended []DigestItem
+		consider    []DigestItem
+		fallback    []DigestItem
+	)
+
+	for _, j := range jobs {
+		item := ToDigestItem(j)
+		switch j.Tier {
+		case rank.TierRecommended:
+			recommended = append(recommended, item)
+		case rank.TierConsider:
+			consider = append(consider, item)
+		case rank.TierFallback:
+			fallback = append(fallback, item)
+		}
+	}
+
+	return DigestViewModel{
+		Recommended: recommended,
+		Consider:    consider,
+		Fallback:    fallback,
+		Omitted:     0,
+	}
+}
+
+// FormatFull renders all scored jobs using Go's built-in template engine without character limits.
+func FormatFull(jobs []rank.ScoredJob, customTemplate string) string {
+	tmplStr := strings.TrimSpace(customTemplate)
+	if tmplStr == "" {
+		tmplStr = DefaultDigestTemplate
+	}
+
+	tmpl, err := template.New("digest").Parse(tmplStr)
+	if err != nil {
+		slog.Warn("custom digest template syntax error, falling back to default", "error", err)
+		tmpl = template.Must(template.New("digest").Parse(DefaultDigestTemplate))
+	}
+
+	vm := BuildViewModel(jobs)
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, vm); err != nil {
+		slog.Error("template execution failed", "error", err)
+		return buf.String()
+	}
+	return strings.TrimSpace(buf.String())
+}
+
+// Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.
 func Format(jobs []rank.ScoredJob, customTemplate string) string {
 	tmplStr := strings.TrimSpace(customTemplate)
 	if tmplStr == "" {
@@ -102,29 +153,16 @@ func Format(jobs []rank.ScoredJob, customTemplate string) string {
 		tmpl = template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 	}
 
-	var (
-		recommended []DigestItem
-		consider    []DigestItem
-		fallback    []DigestItem
-	)
-
-	for _, j := range jobs {
-		item := toDigestItem(j)
-		switch j.Tier {
-		case rank.TierRecommended:
-			recommended = append(recommended, item)
-		case rank.TierConsider:
-			consider = append(consider, item)
-		case rank.TierFallback:
-			fallback = append(fallback, item)
-		}
-	}
+	vm := BuildViewModel(jobs)
+	recommended := vm.Recommended
+	consider := vm.Consider
+	fallback := vm.Fallback
 
 	totalJobs := len(jobs)
 	omittedCount := 0
 
 	for {
-		vm := DigestViewModel{
+		curVM := DigestViewModel{
 			Recommended: recommended,
 			Consider:    consider,
 			Fallback:    fallback,
@@ -132,7 +170,7 @@ func Format(jobs []rank.ScoredJob, customTemplate string) string {
 		}
 
 		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, vm); err != nil {
+		if err := tmpl.Execute(&buf, curVM); err != nil {
 			slog.Error("template execution failed", "error", err)
 			return buf.String()
 		}
@@ -154,7 +192,8 @@ func Format(jobs []rank.ScoredJob, customTemplate string) string {
 	}
 }
 
-func toDigestItem(j rank.ScoredJob) DigestItem {
+// ToDigestItem converts a single scored job into a template-friendly DigestItem.
+func ToDigestItem(j rank.ScoredJob) DigestItem {
 	title := html.EscapeString(j.Job.Title)
 	if title == "" {
 		title = "Вакансия"
@@ -187,4 +226,27 @@ func toDigestItem(j rank.ScoredJob) DigestItem {
 		OriginURL:        j.OriginURL,
 		Score:            j.Score,
 	}
+}
+
+// JobsToScoredJobs converts normalized database jobs into ScoredJobs for digest rendering.
+func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
+	var scored []rank.ScoredJob
+	for _, j := range jobs {
+		scoreVal := 0
+		if j.Score != nil {
+			scoreVal = *j.Score
+		}
+		tierVal := j.Tier
+		if tierVal == "" {
+			tierVal = rank.TierConsider
+		}
+		scored = append(scored, rank.ScoredJob{
+			Job:       j,
+			Score:     scoreVal,
+			Tier:      tierVal,
+			FitReason: j.FitReason,
+			OriginURL: rank.BuildOriginURL(j.AdsID),
+		})
+	}
+	return scored
 }

@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-
 	"strings"
 	"time"
 
@@ -47,45 +46,74 @@ type Server struct {
 	authMgr *tgfetch.AuthManager
 }
 
-// ReportViewData holds view models for the conversational narrative status report and settings forms.
+// ReportViewData holds view models for the tabbed WebUI and settings forms.
 type ReportViewData struct {
+	ActiveTab              string
 	CurrentDate            string
-	LastDigestTime         string
-	LastDigestAgo          string
-	LastDigestReviewed     int
-	LastDigestSelected     int
-	TelegramChannelsCount  int
-	TelegramFoldersCount   int
-	TelegramLastFetchAgo   string
-	TelegramSessionActive  bool
-	TelegramSessionPath    string
-	TelegramPostsCount     int
-	HHQueriesCount         int
-	HHLastFetchAgo         string
-	HHCookiesSet           bool
-	HHPostsCount           int
-	NormalizedJobsCount    int
-	NextDigestInHours      int
-	ScheduleTime           string
+
+	// Dashboard Component Status
+	AIActive               bool
 	AIModel                string
 	AIProvider             string
 	AIEndpoint             string
 	AIAPIKey               string
-	LastSortTime           string
-	NextSortTime           string
-	TgAppID                string
-	TgAppHash              string
-	TgBotToken             string
-	TgChatID               string
-	HHCookies              string
+	TelegramSessionActive  bool
+	TelegramSessionPath    string
+	TelegramChannelsCount  int
+	TelegramFoldersCount   int
+	HHCookiesSet           bool
 	HHRaiseEnabled         bool
 	HHRefreshEnabled       bool
 	HHRefreshTargetPercent int
+	PendingAdsCount        int
+	TotalJobsCount         int
+	UnrankedJobsCount      int
+	ScheduleTime           string
+	NextDigestInHours      int
+
+	// Digest Tab
+	HasDigest              bool
+	LastDigestTime         string
+	LastDigestAgo          string
+	LastDigestStatus       string
+	TotalDigestJobs        int
+	RecommendedJobs        []digest.DigestItem
+	ConsiderJobs           []digest.DigestItem
+	FallbackJobs           []digest.DigestItem
+	RawDigestText          string
+
+	// Telegram Tab
+	TgChannelsRaw          string
+	TgBotToken             string
+	TgChatID               string
+	TgAppID                string
+	TgAppHash              string
+
+	// HeadHunter Tab
+	HHCookies              string
 	HHQueries              string
+
+	// AI Settings Tab
 	TargetRoles            string
 	TargetDomains          string
 	MinSalary              string
 	WorkMode               string
+	ScoringRubric          string
+	FilterPrompt           string
+	RankPrompt             string
+	DigestTemplate         string
+
+	// Legacy fields for backward compatibility
+	LastDigestReviewed     int
+	LastDigestSelected     int
+	TelegramLastFetchAgo   string
+	TelegramPostsCount     int
+	HHQueriesCount         int
+	HHLastFetchAgo         string
+	HHPostsCount           int
+	NormalizedJobsCount    int
+	LastSortTime           string
+	NextSortTime           string
 }
 
 // New creates and initializes a new WebUI Server.
@@ -124,7 +152,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)
 	s.mux.HandleFunc("POST /api/filter", s.handleFilter)
 	s.mux.HandleFunc("POST /api/normalize", s.handleFilter)
-	s.mux.HandleFunc("POST /api/rank", s.handleTriggerDigest)
+	s.mux.HandleFunc("POST /api/rank", s.handleRank)
 	s.mux.HandleFunc("POST /api/trigger-digest", s.handleTriggerDigest)
 	s.mux.HandleFunc("POST /api/hh/raise", s.handleHHRaise)
 	s.mux.HandleFunc("POST /api/hh/refresh", s.handleHHRefresh)
@@ -178,7 +206,12 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	data := s.buildReportData(ctx)
+	activeTab := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tab")))
+	if activeTab == "" {
+		activeTab = "dashboard"
+	}
+
+	data := s.buildReportData(ctx, activeTab)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
@@ -209,8 +242,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				<label><strong>Каналы Telegram (JSON или список юзернеймов)</strong></label>
 				<textarea name="telegram_channels" rows="5" placeholder='["channel1", "channel2"]'>%s</textarea>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -226,14 +259,14 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				%s
 			</div>
 			<div class="btn-group">
-				<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 			</div>
 		</div>
 		`, func() string {
 			if status.IsAuthorized {
-				return fmt.Sprintf(`<span class="badge badge-ok">Авторизован</span> Сессия активна (<code>%s</code>).`, template.HTMLEscapeString(status.SessionPath))
+				return fmt.Sprintf(`<span class="status-badge ok">Авторизован</span> Сессия активна (<code>%s</code>).`, template.HTMLEscapeString(status.SessionPath))
 			}
-			return `<span class="badge badge-warn">Не авторизован</span> Нажмите кнопку ниже для входа.`
+			return `<span class="status-badge warn">Не авторизован</span> Нажмите кнопку ниже для входа.`
 		}())
 
 	case "tg-bot":
@@ -263,8 +296,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 					<input type="password" name="tg_api_hash" value="%s" placeholder="0123456789abcdef0123456789abcdef">
 				</div>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -278,8 +311,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				<label><strong>Поисковые фразы HeadHunter (через запятую или JSON)</strong></label>
 				<textarea name="hh_queries" rows="4" placeholder="product manager, маркетолог, CPO">%s</textarea>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -293,8 +326,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				<label><strong>Куки авторизации HeadHunter (JSON массив или строка hhtoken=...; hhuid=...)</strong></label>
 				<textarea name="hh_cookies" rows="6" placeholder="hhtoken=...; hhuid=...">%s</textarea>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -337,8 +370,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 					<input type="number" name="hh_refresh_target_percent" value="%s" min="50" max="100">
 				</div>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -378,9 +411,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 					<input type="password" name="api_key" value="%s" placeholder="sk-...">
 				</div>
 				<div class="btn-group">
-
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -399,8 +431,8 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 					<input type="text" name="schedule" value="%s" placeholder="11:00" style="max-width: 150px;">
 				</div>
 				<div class="btn-group">
-					<button type="submit">Сохранить</button>
-					<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+					<button type="submit" class="btn">Сохранить</button>
+					<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 				</div>
 			</form>
 		</div>
@@ -415,7 +447,7 @@ func (s *Server) handleGetPrompt(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	key := r.URL.Query().Get("key")
 	if key == "" {
-		key = "normalization_prompt"
+		key = "filter_prompt"
 	}
 
 	val, _ := s.st.GetSetting(ctx, key)
@@ -428,8 +460,8 @@ func (s *Server) handleGetPrompt(w http.ResponseWriter, r *http.Request) {
 			<label><strong>Редактирование: %s</strong></label>
 			<textarea name="value" rows="6">%s</textarea>
 			<div class="btn-group">
-				<button type="submit">Сохранить</button>
-				<button type="button" onclick="this.closest('.editor-box').remove()">Закрыть</button>
+				<button type="submit" class="btn">Сохранить</button>
+				<button type="button" class="btn btn-secondary" onclick="this.closest('.editor-box').remove()">Закрыть</button>
 			</div>
 		</form>
 	</div>
@@ -480,7 +512,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<div class="status-banner success-banner">Сохранено настроек: %d. Изменения применены.</div>`, updatedCount)
+	fmt.Fprintf(w, `<div class="status-banner success-banner">Сохранено настроек: %d. Изменения успешно применены.</div>`, updatedCount)
 }
 
 func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
@@ -497,7 +529,7 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 
 	if name == "" || endpoint == "" || model == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<div class="status-banner" style="border-color: #f44336;">Имя, Endpoint и Модель обязательны!</div>`)
+		fmt.Fprint(w, `<div class="status-banner error-banner">Имя, Endpoint и Модель обязательны!</div>`)
 		return
 	}
 
@@ -513,7 +545,7 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	err := s.st.SaveProvider(ctx, p)
 	if err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка сохранения провайдера: %s</div>`, template.HTMLEscapeString(err.Error()))
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка сохранения провайдера: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
@@ -527,7 +559,7 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
 	if cookies == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<div class="status-banner" style="border-color: #f44336;">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
+		fmt.Fprint(w, `<div class="status-banner error-banner">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
 		return
 	}
 
@@ -538,7 +570,7 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 	res, err := session.RaiseResumes(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка поднятия резюме: %s</div>`, template.HTMLEscapeString(err.Error()))
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка поднятия резюме: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
@@ -550,7 +582,7 @@ func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
 	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
 	if cookies == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<div class="status-banner" style="border-color: #f44336;">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
+		fmt.Fprint(w, `<div class="status-banner error-banner">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
 		return
 	}
 
@@ -573,7 +605,7 @@ func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
 	res, err := session.RefreshActivity(ctx, s.st, targetPercent, 1, queries)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка прокачки активности: %s</div>`, template.HTMLEscapeString(err.Error()))
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка прокачки активности: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
@@ -586,22 +618,21 @@ func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if status.IsAuthorized {
 		fmt.Fprintf(w, `
-		<p><span class="badge badge-ok">Авторизован</span> Сессия Telegram активна (файл: <code>%s</code>).</p>
-		<button type="button" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status">Переавторизоваться через QR</button>
+		<p><span class="status-badge ok">Авторизован</span> Сессия Telegram активна (файл: <code>%s</code>).</p>
+		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status" style="margin-top: 0.5rem;">Переавторизоваться через QR</button>
 		`, template.HTMLEscapeString(status.SessionPath))
 		return
 	}
 
 	fmt.Fprint(w, `
-	<p><span class="badge badge-warn">Не авторизован</span> Сессия Telegram отсутствует.</p>
-	<div class="btn-group">
-		<button type="button" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status">Войти через QR-код</button>
+	<p><span class="status-badge warn">Не авторизован</span> Сессия Telegram отсутствует.</p>
+	<div class="btn-group" style="margin: 0.5rem 0;">
+		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status">Войти через QR-код</button>
 	</div>
-	<div style="margin-top: 1rem;">
-		<form hx-post="/api/telegram/auth/phone" hx-target="#tg-auth-status">
-			<label>Или вход по номеру телефона:</label>
-			<input type="text" name="phone" placeholder="+79991234567" style="margin-right: 0.5rem;">
-			<button type="submit">Отправить код</button>
+	<div style="margin-top: 0.75rem;">
+		<form hx-post="/api/telegram/auth/phone" hx-target="#tg-auth-status" style="display: flex; gap: 0.5rem; align-items: center;">
+			<input type="text" name="phone" placeholder="+79991234567" style="max-width: 200px;">
+			<button type="submit" class="btn btn-sm">Отправить код</button>
 		</form>
 	</div>
 	`)
@@ -634,7 +665,7 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	qrSession, err := s.authMgr.GetQRAuth(ctx, cfg)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
@@ -648,10 +679,10 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `
 	<div style="text-align: center; margin: 1rem 0;">
 		<p>Отсканируйте QR-код в мобильном приложении Telegram:<br><em>Настройки → Устройства → Подключить устройство</em></p>
-		<img src="%s" alt="Telegram Login QR Code" style="border: 1px solid #ccc; padding: 0.5rem; border-radius: 8px;">
-		<p><a href="%s" class="inline-action">Открыть ссылку tg://login напрямую</a></p>
+		<img src="%s" alt="Telegram Login QR Code" style="border: 1px solid #333; padding: 0.5rem; border-radius: 8px; margin: 0.5rem 0;">
+		<p><a href="%s" style="color: var(--accent-purple);">Открыть ссылку tg://login напрямую</a></p>
 		<div hx-get="/api/telegram/auth/qr" hx-trigger="every 3s" hx-target="#tg-auth-status">
-			<small>Ожидание сканирования QR-кода...</small>
+			<small style="color: var(--text-secondary);">Ожидание сканирования QR-кода...</small>
 		</div>
 	</div>
 	`, qrImageURL, qrSession.URL)
@@ -685,7 +716,7 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 	_, err := s.authMgr.StartPhoneAuth(ctx, cfg, phone)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка отправки кода на %s: %s</div>`,
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка отправки кода на %s: %s</div>`,
 			template.HTMLEscapeString(phone), template.HTMLEscapeString(err.Error()))
 		return
 	}
@@ -697,13 +728,13 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 			<input type="hidden" name="phone" value="%s">
 			<div class="form-row">
 				<label>Код из Telegram / SMS</label>
-				<input type="text" name="code" placeholder="12345" required>
+				<input type="text" name="code" placeholder="12345" required style="max-width: 150px;">
 			</div>
 			<div class="form-row">
 				<label>2FA Пароль (если включен)</label>
-				<input type="password" name="password" placeholder="Облачный пароль">
+				<input type="password" name="password" placeholder="Облачный пароль" style="max-width: 250px;">
 			</div>
-			<button type="submit">Подтвердить вход</button>
+			<button type="submit" class="btn btn-sm">Подтвердить вход</button>
 		</form>
 	</div>
 	`, template.HTMLEscapeString(phone), template.HTMLEscapeString(phone))
@@ -739,7 +770,7 @@ func (s *Server) handleTelegramAuthCode(w http.ResponseWriter, r *http.Request) 
 	err := s.authMgr.SubmitPhoneCode(ctx, cfg, phone, code, password)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner" style="border-color: #f44336;">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
@@ -747,8 +778,6 @@ func (s *Server) handleTelegramAuthCode(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
 	go func() {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -785,18 +814,11 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-
-
-	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
-		slog.Error("failed to re-render template", "error", err)
-	}
+	fmt.Fprint(w, `<div class="status-banner success-banner">Сбор постов из Telegram запущен в фоне!</div>`)
 }
 
 func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
 	go func() {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -823,16 +845,11 @@ func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
 		_, _ = fetcher.FetchAllQueries(fetchCtx, s.st, queries, 20)
 	}()
 
-	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
-		slog.Error("failed to re-render template", "error", err)
-	}
+	fmt.Fprint(w, `<div class="status-banner success-banner">Сбор вакансий с HeadHunter запущен в фоне!</div>`)
 }
 
 func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
 	go func() {
 		filt := filter.New(s.st)
 		normCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
@@ -840,11 +857,26 @@ func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
 		_, _, _ = filt.ProcessAllPending(normCtx, 100)
 	}()
 
-	data := s.buildReportData(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
-		slog.Error("failed to re-render template", "error", err)
-	}
+	fmt.Fprint(w, `<div class="status-banner success-banner">Фильтрация и нормализация объявлений запущены в фоне!</div>`)
+}
+
+func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+
+		cls := rank.New(s.st)
+		proc, scored, err := cls.BackfillUnrankedJobs(bgCtx, 50)
+		if err != nil {
+			slog.Error("ranking backfill failed", "error", err)
+		} else {
+			slog.Info("ranking backfill completed", "processed", proc, "scored", scored)
+		}
+	}()
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<div class="status-banner success-banner">Ранжирование вакансий запущено в фоне!</div>`)
 }
 
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
@@ -865,7 +897,8 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 		}
 
 		tmpl, _ := s.st.GetSetting(bgCtx, "digest_template")
-		digestText := digest.Format(scoredJobs, tmpl)
+		fullDigestText := digest.FormatFull(scoredJobs, tmpl)
+		tgDigestText := digest.Format(scoredJobs, tmpl)
 
 		token, _ := s.st.GetSetting(bgCtx, "telegram_token")
 		if token == "" {
@@ -879,30 +912,37 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 
 		if token != "" && chatID != 0 {
 			bot := tgbot.NewBot(tgbot.BotConfig{Token: token})
-			_ = bot.DeliverDigest(bgCtx, s.st, chatID, digestText)
-		} else {
-			_, _ = s.st.SaveDigest(bgCtx, digestText, "delivered")
+			_ = bot.SendMessage(bgCtx, chatID, tgDigestText, "HTML")
 		}
+		_, _ = s.st.SaveDigest(bgCtx, fullDigestText, "delivered")
 	}()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, `<div class="status-banner success-banner">Формирование и отправка дайджеста запущены в фоне!</div>`)
 }
 
-func (s *Server) buildReportData(ctx context.Context) ReportViewData {
+func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportViewData {
 	now := time.Now().In(AppLocation)
 	russianDate := formatRussianDate(now)
 
-	// Query last digest
+	// Ingestion counts
+	pendingAds, _ := s.st.GetPendingRawAds(ctx, 10000)
+	pendingCount := len(pendingAds)
+	totalJobs, _ := s.st.CountJobs(ctx)
+	unrankedJobs, _ := s.st.CountUnrankedJobs(ctx)
+
+	// Last digest
 	var (
 		lastDigestCreated *time.Time
 		lastDigestTime    = "еще не отправлялся"
 		lastDigestAgo     = "еще не отправлялся"
-		lastReviewed      = 0
-		lastSelected      = 0
+		lastDigestStatus  = "delivered"
+		hasDigest         = false
+		rawDigestText     = ""
 	)
 
 	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
+		hasDigest = true
 		lastDigestCreated = &lastDigest.CreatedAt
 		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
 		diff := now.Sub(lastDigest.CreatedAt.In(AppLocation))
@@ -913,80 +953,38 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 		} else {
 			lastDigestAgo = "только что"
 		}
-
-		lastSelected = strings.Count(lastDigest.DigestText, "<b>")
-		if lastSelected <= 0 {
-			lastSelected = strings.Count(lastDigest.DigestText, "🔗")
-		}
+		lastDigestStatus = lastDigest.Status
+		rawDigestText = lastDigest.DigestText
 	}
 
-	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
-	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
-	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
+	// Ranked jobs for Digest view
+	rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
+	scored := digest.JobsToScoredJobs(rankedJobs)
+	digestVM := digest.BuildViewModel(scored)
 
-	totalJobsInDB, _ := s.st.CountJobs(ctx)
-	if lastDigestCreated == nil {
-		lastReviewed = tgCount + hhCount
-	} else {
-		lastReviewed = totalJobsInDB
-	}
+	totalDigestJobs := len(digestVM.Recommended) + len(digestVM.Consider) + len(digestVM.Fallback)
 
-	// Telegram channels and folders count
+	// Telegram status
 	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
 	dbTGFolders, _ := s.st.CountDistinctTelegramFolders(ctx)
 	tgChannelsCount := dbTGChannels
 	tgFoldersCount := dbTGFolders
-	if tgChannelsCount == 0 {
-		if chRaw, _ := s.st.GetSetting(ctx, "telegram_channels"); chRaw != "" {
-			var chList []any
-			if err := json.Unmarshal([]byte(chRaw), &chList); err == nil && len(chList) > 0 {
-				tgChannelsCount = len(chList)
-			}
+	tgChannelsRaw, _ := s.st.GetSetting(ctx, "telegram_channels")
+	if tgChannelsCount == 0 && tgChannelsRaw != "" {
+		var chList []any
+		if err := json.Unmarshal([]byte(tgChannelsRaw), &chList); err == nil && len(chList) > 0 {
+			tgChannelsCount = len(chList)
 		}
 	}
 	if tgChannelsCount == 0 {
 		tgChannelsCount = 14
 	}
 
-	// Telegram session status
 	tgStatus := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
 
-	// HH queries count
-	hhQueriesCount := 5
-	if qRaw, _ := s.st.GetSetting(ctx, "hh_queries"); qRaw != "" {
-		if strings.HasPrefix(qRaw, "[") {
-			var qList []string
-			if err := json.Unmarshal([]byte(qRaw), &qList); err == nil && len(qList) > 0 {
-				hhQueriesCount = len(qList)
-			}
-		} else {
-			lines := strings.Split(qRaw, ",")
-			if len(lines) > 0 {
-				hhQueriesCount = len(lines)
-			}
-		}
-	}
-
-	// Query active AI provider
-	providers, _ := s.st.GetActiveProviders(ctx)
-	providerName := "OpenCode Go"
-	modelName := "ox-alpha-free"
-	endpoint := "https://opencode.ai/zen/go/v1"
-	apiKey := ""
-	if len(providers) > 0 {
-		providerName = providers[0].Name
-		modelName = providers[0].Model
-		endpoint = providers[0].Endpoint
-		apiKey = providers[0].APIKey
-	}
-
-
-	// Query settings
-	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
-	tgAppHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
-	tgBotToken, _ := s.st.GetSetting(ctx, "telegram_token")
-	tgChatID, _ := s.st.GetSetting(ctx, "telegram_chat_id")
+	// HeadHunter status
 	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
 	hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
 	hhRefreshTargetPercentStr, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
@@ -994,7 +992,27 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	if hhRefreshTargetPercent <= 0 {
 		hhRefreshTargetPercent = 97
 	}
-	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
+
+	// AI Provider
+	providers, _ := s.st.GetActiveProviders(ctx)
+	providerName := "OpenCode Go"
+	modelName := "ox-alpha-free"
+	endpoint := "https://opencode.ai/zen/go/v1"
+	apiKey := ""
+	aiActive := false
+	if len(providers) > 0 {
+		providerName = providers[0].Name
+		modelName = providers[0].Model
+		endpoint = providers[0].Endpoint
+		apiKey = providers[0].APIKey
+		aiActive = providers[0].IsActive
+	}
+
+	// Settings
+	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
+	tgAppHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
+	tgBotToken, _ := s.st.GetSetting(ctx, "telegram_token")
+	tgChatID, _ := s.st.GetSetting(ctx, "telegram_chat_id")
 	schedule, _ := s.st.GetSetting(ctx, "schedule")
 	if schedule == "" {
 		schedule = "11:00"
@@ -1003,47 +1021,78 @@ func (s *Server) buildReportData(ctx context.Context) ReportViewData {
 	targetDomains, _ := s.st.GetSetting(ctx, "target_domains")
 	minSalary, _ := s.st.GetSetting(ctx, "min_salary")
 	workMode, _ := s.st.GetSetting(ctx, "work_mode")
+	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
+	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
+	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
+	digestTmpl, _ := s.st.GetSetting(ctx, "digest_template")
 
 	nextHours := calculateHoursUntil(now, schedule)
 
+	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
+	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
+	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
+
 	return ReportViewData{
+		ActiveTab:              activeTab,
 		CurrentDate:            russianDate,
-		LastDigestTime:         lastDigestTime,
-		LastDigestAgo:          lastDigestAgo,
-		LastDigestReviewed:     lastReviewed,
-		LastDigestSelected:     lastSelected,
-		TelegramChannelsCount:  tgChannelsCount,
-		TelegramFoldersCount:   tgFoldersCount,
-		TelegramLastFetchAgo:   "недавно",
-		TelegramSessionActive:  tgStatus.IsAuthorized,
-		TelegramSessionPath:    tgStatus.SessionPath,
-		TelegramPostsCount:     tgCount,
-		HHQueriesCount:         hhQueriesCount,
-		HHLastFetchAgo:         "недавно",
-		HHCookiesSet:           len(strings.TrimSpace(hhCookies)) > 0,
-		HHPostsCount:           hhCount,
-		NormalizedJobsCount:    jobsCount,
-		NextDigestInHours:      nextHours,
-		ScheduleTime:           schedule,
+		AIActive:               aiActive,
 		AIModel:                modelName,
 		AIProvider:             providerName,
 		AIEndpoint:             endpoint,
 		AIAPIKey:               apiKey,
-		LastSortTime:           "еще не проводилась",
-		NextSortTime:           "30 минут",
-		TgAppID:                tgAppID,
-		TgAppHash:              tgAppHash,
-		TgBotToken:             tgBotToken,
-		TgChatID:               tgChatID,
-		HHCookies:              hhCookies,
+		TelegramSessionActive:  tgStatus.IsAuthorized,
+		TelegramSessionPath:    tgStatus.SessionPath,
+		TelegramChannelsCount:  tgChannelsCount,
+		TelegramFoldersCount:   tgFoldersCount,
+		HHCookiesSet:           len(strings.TrimSpace(hhCookies)) > 0,
 		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		HHRefreshEnabled:       hhRefreshEnabled == "true" || hhRefreshEnabled == "1",
 		HHRefreshTargetPercent: hhRefreshTargetPercent,
+		PendingAdsCount:        pendingCount,
+		TotalJobsCount:         totalJobs,
+		UnrankedJobsCount:      unrankedJobs,
+		ScheduleTime:           schedule,
+		NextDigestInHours:      nextHours,
+
+		HasDigest:              hasDigest || totalDigestJobs > 0,
+		LastDigestTime:         lastDigestTime,
+		LastDigestAgo:          lastDigestAgo,
+		LastDigestStatus:       lastDigestStatus,
+		TotalDigestJobs:        totalDigestJobs,
+		RecommendedJobs:        digestVM.Recommended,
+		ConsiderJobs:           digestVM.Consider,
+		FallbackJobs:           digestVM.Fallback,
+		RawDigestText:          rawDigestText,
+
+		TgChannelsRaw:          tgChannelsRaw,
+		TgBotToken:             tgBotToken,
+		TgChatID:               tgChatID,
+		TgAppID:                tgAppID,
+		TgAppHash:              tgAppHash,
+
+		HHCookies:              hhCookies,
 		HHQueries:              hhQueries,
+
 		TargetRoles:            targetRoles,
 		TargetDomains:          targetDomains,
 		MinSalary:              minSalary,
 		WorkMode:               workMode,
+		ScoringRubric:          scoringRubric,
+		FilterPrompt:           filterPrompt,
+		RankPrompt:             rankPrompt,
+		DigestTemplate:         digestTmpl,
+
+		// Legacy compat
+		LastDigestReviewed:     totalJobs,
+		LastDigestSelected:     totalDigestJobs,
+		TelegramLastFetchAgo:   "недавно",
+		TelegramPostsCount:     tgCount,
+		HHQueriesCount:         5,
+		HHLastFetchAgo:         "недавно",
+		HHPostsCount:           hhCount,
+		NormalizedJobsCount:    jobsCount,
+		LastSortTime:           "недавно",
+		NextSortTime:           "30 минут",
 	}
 }
 
@@ -1115,7 +1164,6 @@ func findSessionFile(configDir string) string {
 	}
 	return ""
 }
-
 
 func getEnv(key, defaultVal string) string {
 	if val := os.Getenv(key); val != "" {

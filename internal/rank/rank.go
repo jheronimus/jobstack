@@ -167,7 +167,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 						continue
 					}
 
-					originURL := buildOriginURL(origJob.AdsID)
+					originURL := BuildOriginURL(origJob.AdsID)
 					chunkScored = append(chunkScored, ScoredJob{
 						Job:       origJob,
 						Score:     item.Score,
@@ -238,7 +238,6 @@ func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]ScoredJ
 	return c.RankJobs(ctx, jobs)
 }
 
-
 func (c *Classifier) loadUserCriteria(ctx context.Context) UserCriteria {
 	targetRoles, _ := c.st.GetSetting(ctx, "target_roles")
 	targetDomains, _ := c.st.GetSetting(ctx, "target_domains")
@@ -257,7 +256,8 @@ func (c *Classifier) loadUserCriteria(ctx context.Context) UserCriteria {
 	}
 }
 
-func buildOriginURL(adsID string) string {
+// BuildOriginURL constructs the external web URL to the source posting on HH.ru or Telegram.
+func BuildOriginURL(adsID string) string {
 	if strings.HasPrefix(adsID, "hh:") {
 		vid := strings.TrimPrefix(adsID, "hh:")
 		return fmt.Sprintf("https://hh.ru/vacancy/%s", vid)

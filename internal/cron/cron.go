@@ -241,20 +241,23 @@ func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	slog.Info("ranking phase completed", "scored_count", len(scoredJobs))
 
 	// 3. Digest formatting & Telegram Bot delivery
+	customTmpl, _ := s.st.GetSetting(ctx, "digest_template")
+	fullDigestText := digest.FormatFull(scoredJobs, customTmpl)
+	tgDigestText := digest.Format(scoredJobs, customTmpl)
+
 	botToken, _ := s.st.GetSetting(ctx, "telegram_token")
 	chatIDStr, _ := s.st.GetSetting(ctx, "telegram_chat_id")
 	if botToken == "" || chatIDStr == "" {
-		slog.Warn("skipping digest telegram delivery: telegram bot credentials not configured in settings")
+		slog.Warn("skipping digest telegram delivery: telegram bot credentials not configured in settings, saving to store")
+		_, _ = s.st.SaveDigest(ctx, fullDigestText, "delivered")
 		return nil
 	}
 
 	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
 	if err != nil {
+		_, _ = s.st.SaveDigest(ctx, fullDigestText, "failed")
 		return fmt.Errorf("parse telegram chat id %q: %w", chatIDStr, err)
 	}
-
-	customTmpl, _ := s.st.GetSetting(ctx, "digest_template")
-	digestText := digest.Format(scoredJobs, customTmpl)
 
 	tgBot := tgbot.NewBot(tgbot.BotConfig{
 		Token:   botToken,
@@ -264,10 +267,12 @@ func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	digestCtx, cancelDigest := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelDigest()
 
-	if err := tgBot.DeliverDigest(digestCtx, s.st, chatID, digestText); err != nil {
+	if err := tgBot.SendMessage(digestCtx, chatID, tgDigestText, "HTML"); err != nil {
+		_, _ = s.st.SaveDigest(ctx, fullDigestText, "failed")
 		return fmt.Errorf("send daily digest: %w", err)
 	}
 
+	_, _ = s.st.SaveDigest(ctx, fullDigestText, "delivered")
 	slog.Info("daily digest pipeline successfully finished and delivered")
 	return nil
 }

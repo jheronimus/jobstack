@@ -3,111 +3,497 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Jobstack Status</title>
-  <link rel="stylesheet" href="static/simple.min.css">
+  <title>Jobstack Control Panel</title>
+  <link rel="stylesheet" href="static/style.css">
   <script src="static/htmx.min.js"></script>
-  <style>
-    body { max-width: 800px; margin: 2.5rem auto; padding: 0 1.25rem; line-height: 1.7; font-size: 1.05rem; }
-    header { margin-bottom: 2rem; }
-    h1 { font-size: 1.85rem; font-weight: 700; margin: 0; }
-    p { margin-bottom: 1.35rem; }
-    .inline-action { cursor: pointer; text-decoration: underline; color: var(--accent); font-weight: 600; }
-    .inline-action:hover { opacity: 0.8; }
-    .editor-box { margin: 1rem 0 1.5rem 0; padding: 1.25rem; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
-    .editor-box h4 { margin-top: 0; margin-bottom: 0.75rem; }
-    .status-banner { padding: 0.75rem 1rem; margin: 1rem 0; border-radius: 6px; border: 1px solid var(--accent); background: rgba(0,0,0,0.04); }
-    .success-banner { border-color: #4caf50; background: rgba(76, 175, 80, 0.1); }
-    .btn-group { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
-    .form-row { margin-bottom: 0.75rem; }
-    .form-row label { display: block; font-weight: 600; margin-bottom: 0.25rem; font-size: 0.9rem; }
-    .form-row input[type="text"], .form-row input[type="password"], .form-row input[type="number"], textarea { width: 100%; padding: 0.45rem 0.55rem; border: 1px solid var(--border); border-radius: 4px; box-sizing: border-box; }
-    textarea { min-height: 120px; font-family: monospace; font-size: 0.9rem; }
-    .badge { display: inline-block; padding: 0.15rem 0.45rem; font-size: 0.8rem; border-radius: 4px; font-weight: bold; }
-    .badge-ok { background: #4caf50; color: #fff; }
-    .badge-warn { background: #ff9800; color: #fff; }
-  </style>
 </head>
 <body>
-  <main>
+  <div class="container">
     <header>
-      <h1>Сегодня <strong>{{ .CurrentDate }}</strong>.</h1>
+      <div>
+        <h1>Jobstack</h1>
+        <div class="date-badge">Сегодня <strong>{{ .CurrentDate }}</strong> (GMT+3)</div>
+      </div>
+      <div class="header-meta">
+        <span class="version-badge">v1.0 (Go)</span>
+      </div>
     </header>
 
     <div id="action-banner"></div>
 
-    <article id="status-narrative">
-      <!-- 1. Последний дайджест -->
-      <p>
-        Последний дайджест был отправлен <strong>{{ .LastDigestAgo }}</strong> ({{ .LastDigestTime }}).
-        Из <strong>{{ .LastDigestReviewed }}</strong> записей было отобрано <strong>{{ .LastDigestSelected }}</strong> вакансий.
-      </p>
+    <nav class="tabs" aria-label="Primary">
+      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Dashboard</a>
+      <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Digest</a>
+      <a href="?tab=telegram" class="tab-btn {{ if eq .ActiveTab "telegram" }}active{{ end }}">Telegram</a>
+      <a href="?tab=headhunter" class="tab-btn {{ if eq .ActiveTab "headhunter" }}active{{ end }}">HeadHunter</a>
+      <a href="?tab=settings" class="tab-btn {{ if eq .ActiveTab "settings" }}active{{ end }}">AI Settings</a>
+    </nav>
 
-      <!-- 2. Telegram -->
-      <p>
-        В Telegram я отслеживаю <a href="#" class="inline-action" hx-get="settings/editor?section=tg-channels" hx-target="#tg-channels-box"><strong>{{ .TelegramChannelsCount }} каналов{{ if .TelegramFoldersCount }} в {{ .TelegramFoldersCount }} папках{{ end }}</strong></a>
-        (последний сбор был <strong>{{ .TelegramLastFetchAgo }}</strong>, повторяется <strong>каждый час</strong>).
-        Сессия пользователя
-        {{ if .TelegramSessionActive }}
-          <a href="#" class="inline-action" hx-get="settings/editor?section=tg-auth" hx-target="#tg-auth-box"><strong>авторизована</strong></a>,
-        {{ else }}
-          <a href="#" class="inline-action" hx-get="settings/editor?section=tg-auth" hx-target="#tg-auth-box"><strong><span class="badge badge-warn">требует входа по QR</span></strong></a>,
+    <!-- TAB 1: DASHBOARD -->
+    <div id="dashboard-tab" class="tab-content {{ if eq .ActiveTab "dashboard" }}active{{ end }}">
+      <h2 class="section-title">Состояние компонентов</h2>
+
+      <div class="status-grid">
+        <!-- AI Card -->
+        <div class="status-card">
+          <div class="status-header">
+            <span class="status-title">AI Gateway</span>
+            <span class="status-badge {{ if .AIActive }}ok{{ else }}warn{{ end }}">
+              {{ if .AIActive }}Подключен{{ else }}Не настроен{{ end }}
+            </span>
+          </div>
+          <div class="status-message">
+            Модель: <strong>{{ .AIModel }}</strong><br>
+            Провайдер: <strong>{{ .AIProvider }}</strong>
+          </div>
+        </div>
+
+        <!-- Telegram Card -->
+        <div class="status-card">
+          <div class="status-header">
+            <span class="status-title">Telegram MTProto</span>
+            <span class="status-badge {{ if .TelegramSessionActive }}ok{{ else }}warn{{ end }}">
+              {{ if .TelegramSessionActive }}Авторизован{{ else }}Требует вход{{ end }}
+            </span>
+          </div>
+          <div class="status-message">
+            Каналов: <strong>{{ .TelegramChannelsCount }}</strong>{{ if .TelegramFoldersCount }} ({{ .TelegramFoldersCount }} папок){{ end }}<br>
+            Бот: <strong>{{ if .TgChatID }}Чат #{{ .TgChatID }}{{ else }}Не настроен{{ end }}</strong>
+          </div>
+        </div>
+
+        <!-- HeadHunter Card -->
+        <div class="status-card">
+          <div class="status-header">
+            <span class="status-title">HeadHunter</span>
+            <span class="status-badge {{ if .HHCookiesSet }}ok{{ else }}warn{{ end }}">
+              {{ if .HHCookiesSet }}Подключен{{ else }}Без куки{{ end }}
+            </span>
+          </div>
+          <div class="status-message">
+            Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong><br>
+            Прокачка: <strong>{{ if .HHRefreshEnabled }}Цель {{ .HHRefreshTargetPercent }}%{{ else }}Выкл{{ end }}</strong>
+          </div>
+        </div>
+
+        <!-- Ingestion & Pipeline Card -->
+        <div class="status-card">
+          <div class="status-header">
+            <span class="status-title">Данные и Очереди</span>
+            <span class="status-badge ok">OK</span>
+          </div>
+          <div class="status-message">
+            В очереди (raw ads): <strong>{{ .PendingAdsCount }}</strong><br>
+            В базе (jobs): <strong>{{ .TotalJobsCount }}</strong>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="section-title">Планировщик задач (Scheduler)</h2>
+      <div class="table-responsive">
+        <table class="run-log-table">
+          <thead>
+            <tr>
+              <th>Задача</th>
+              <th>Интервал / Расписание</th>
+              <th>Действие</th>
+              <th>Статус</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                <strong>Telegram Ingestion</strong>
+                <div class="status-message">Сбор постов из Telegram каналов и папок</div>
+              </td>
+              <td>Каждый час</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td><span class="status-badge ok">Активен</span></td>
+            </tr>
+            <tr>
+              <td>
+                <strong>HeadHunter Ingestion</strong>
+                <div class="status-message">Поиск вакансий по поисковым фразам</div>
+              </td>
+              <td>Каждый час</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td><span class="status-badge ok">Активен</span></td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Filter & Normalization</strong>
+                <div class="status-message">Фильтрация сырых объявлений и извлечение полей через LLM</div>
+              </td>
+              <td>Каждые 2 мин (Очередь: {{ .PendingAdsCount }})</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td><span class="status-badge ok">Готов</span></td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Rank & Scoring</strong>
+                <div class="status-message">Оценка релевантности и классификация по тирам</div>
+              </td>
+              <td>По требованию (Неоцененных: {{ .UnrankedJobsCount }})</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td><span class="status-badge ok">Готов</span></td>
+            </tr>
+            <tr>
+              <td>
+                <strong>Daily Digest Delivery</strong>
+                <div class="status-message">Сборка и отправка дайджеста в Telegram</div>
+              </td>
+              <td>Ежедневно в {{ .ScheduleTime }} (через {{ .NextDigestInHours }} ч.)</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/trigger-digest" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td>
+                <span class="status-badge ok">Последний: {{ .LastDigestAgo }}</span>
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>HeadHunter Auto-Raise</strong>
+                <div class="status-message">Фоновое поднятие резюме с рандомизацией</div>
+              </td>
+              <td>~Раз в 4 часа</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/raise" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td>
+                {{ if .HHRaiseEnabled }}<span class="status-badge ok">Включено</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <strong>HeadHunter Activity Refresh</strong>
+                <div class="status-message">Симуляция активности кандидата</div>
+              </td>
+              <td>~Раз в 6 часов</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶ Run now</button>
+              </td>
+              <td>
+                {{ if .HHRefreshEnabled }}<span class="status-badge ok">Цель {{ .HHRefreshTargetPercent }}%</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 2: DIGEST -->
+    <div id="digest-tab" class="tab-content {{ if eq .ActiveTab "digest" }}active{{ end }}">
+      <div class="section-title">
+        <span>Последний сформированный дайджест</span>
+        {{ if .HasDigest }}
+          <span class="status-badge ok">{{ .LastDigestStatus }}</span>
         {{ end }}
-        а дайджест бот шлет в <a href="#" class="inline-action" hx-get="settings/editor?section=tg-bot" hx-target="#tg-bot-box"><strong>чат {{ if .TgChatID }}#{{ .TgChatID }}{{ else }}[настроить]{{ end }}</strong></a>.
-        Можно <a href="#" class="inline-action" hx-post="api/fetch-telegram" hx-target="#action-banner">собрать новые посты сейчас</a>.
-      </p>
-      <div id="tg-channels-box"></div>
-      <div id="tg-auth-box"></div>
-      <div id="tg-bot-box"></div>
+      </div>
 
-      <!-- 3. HeadHunter -->
-      <p>
-        На HeadHunter я ищу по <a href="#" class="inline-action" hx-get="settings/editor?section=hh-queries" hx-target="#hh-queries-box"><strong>{{ .HHQueriesCount }} поисковым фразам</strong></a>
-        (последний сбор был <strong>{{ .HHLastFetchAgo }}</strong>).
-        Куки сессии
-        {{ if .HHCookiesSet }}
-          <a href="#" class="inline-action" hx-get="settings/editor?section=hh-cookies" hx-target="#hh-cookies-box"><strong>подключены</strong></a>,
-        {{ else }}
-          <a href="#" class="inline-action" hx-get="settings/editor?section=hh-cookies" hx-target="#hh-cookies-box"><strong><span class="badge badge-warn">не настроены</span></strong></a>,
+      {{ if .HasDigest }}
+        <p class="section-desc">
+          Сформирован: <strong>{{ .LastDigestAgo }}</strong> ({{ .LastDigestTime }}).
+          Всего отобрано вакансий: <strong>{{ .TotalDigestJobs }}</strong>
+          (⭐ Рекомендую: <strong>{{ len .RecommendedJobs }}</strong>,
+           👍 Можно рассмотреть: <strong>{{ len .ConsiderJobs }}</strong>,
+           📁 На всякий случай: <strong>{{ len .FallbackJobs }}</strong>).
+        </p>
+
+        <!-- Recommended Jobs -->
+        {{ if .RecommendedJobs }}
+          <h3 class="digest-tier-heading">⭐ Рекомендую ({{ len .RecommendedJobs }})</h3>
+          <div class="vacancy-list">
+            {{ range .RecommendedJobs }}
+              <div class="vacancy-card">
+                <div class="vacancy-header">
+                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
+                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                </div>
+                <div class="vacancy-meta">
+                  {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
+                  {{ if .WorkMode }}<span class="vacancy-meta-item">📍 {{ .WorkMode }}</span>{{ end }}
+                  {{ if .Salary }}<span class="vacancy-meta-item salary-tag">💰 {{ .Salary }}</span>{{ end }}
+                </div>
+                {{ if .FitReason }}
+                  <div class="vacancy-fit">💡 {{ .FitReason }}</div>
+                {{ end }}
+                {{ if .Responsibilities }}
+                  <ul class="vacancy-bullets">
+                    {{ range .Responsibilities }}
+                      <li>{{ . }}</li>
+                    {{ end }}
+                  </ul>
+                {{ end }}
+                {{ if .OriginURL }}
+                  <div class="vacancy-footer">
+                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
+                  </div>
+                {{ end }}
+              </div>
+            {{ end }}
+          </div>
         {{ end }}
-        резюме <a href="#" class="inline-action" hx-get="settings/editor?section=hh-automation" hx-target="#hh-automation-box"><strong>{{ if .HHRaiseEnabled }}поднимается раз в 4 ч.{{ else }}авто-поднятие выключено{{ end }}</strong></a>,
-        а активность <a href="#" class="inline-action" hx-get="settings/editor?section=hh-automation" hx-target="#hh-automation-box"><strong>{{ if .HHRefreshEnabled }}прокачивается до {{ .HHRefreshTargetPercent }}%{{ else }}прокачка выключена{{ end }}</strong></a>.
-        Можно <a href="#" class="inline-action" hx-post="api/fetch-hh" hx-target="#action-banner">собрать вакансии</a>,
-        <a href="#" class="inline-action" hx-post="api/hh/raise" hx-target="#action-banner">поднять резюме сейчас</a>
-        или <a href="#" class="inline-action" hx-post="api/hh/refresh" hx-target="#action-banner">прокачать активность</a>.
-      </p>
-      <div id="hh-queries-box"></div>
-      <div id="hh-cookies-box"></div>
-      <div id="hh-automation-box"></div>
 
-      <!-- 4. Фильтрация и нормализация -->
-      <p>
-        Для фильтрации и извлечения вакансий я использую модель <a href="#" class="inline-action" hx-get="settings/editor?section=ai" hx-target="#ai-box"><strong>{{ .AIModel }}</strong></a>
-        через провайдера <a href="#" class="inline-action" hx-get="settings/editor?section=ai" hx-target="#ai-box"><strong>{{ .AIProvider }}</strong></a>.
-        С тех пор было импортировано <strong>{{ .TelegramPostsCount }} постов</strong> из Telegram и <strong>{{ .HHPostsCount }} страниц</strong> из HH,
-        из них нормализовано <strong>{{ .NormalizedJobsCount }} вакансий</strong>.
-        Вот <a href="#" class="inline-action" hx-get="settings/prompt?key=filter_prompt" hx-target="#norm-prompt-box">правила фильтрации</a>, по которым я их обрабатываю.
-      </p>
-      <div id="norm-prompt-box"></div>
+        <!-- Consider Jobs -->
+        {{ if .ConsiderJobs }}
+          <h3 class="digest-tier-heading">👍 Можно рассмотреть ({{ len .ConsiderJobs }})</h3>
+          <div class="vacancy-list">
+            {{ range .ConsiderJobs }}
+              <div class="vacancy-card">
+                <div class="vacancy-header">
+                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
+                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                </div>
+                <div class="vacancy-meta">
+                  {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
+                  {{ if .WorkMode }}<span class="vacancy-meta-item">📍 {{ .WorkMode }}</span>{{ end }}
+                  {{ if .Salary }}<span class="vacancy-meta-item salary-tag">💰 {{ .Salary }}</span>{{ end }}
+                </div>
+                {{ if .FitReason }}
+                  <div class="vacancy-fit">💡 {{ .FitReason }}</div>
+                {{ end }}
+                {{ if .Responsibilities }}
+                  <ul class="vacancy-bullets">
+                    {{ range .Responsibilities }}
+                      <li>{{ . }}</li>
+                    {{ end }}
+                  </ul>
+                {{ end }}
+                {{ if .OriginURL }}
+                  <div class="vacancy-footer">
+                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
+                  </div>
+                {{ end }}
+              </div>
+            {{ end }}
+          </div>
+        {{ end }}
 
-      <!-- 5. Ранжирование -->
-      <p>
-        Для ранжирования вакансий я использую модель <a href="#" class="inline-action" hx-get="settings/editor?section=ai" hx-target="#ai-box"><strong>{{ .AIModel }}</strong></a>
-        через провайдера <a href="#" class="inline-action" hx-get="settings/editor?section=ai" hx-target="#ai-box"><strong>{{ .AIProvider }}</strong></a>.
-        Вот <a href="#" class="inline-action" hx-get="settings/prompt?key=rank_prompt" hx-target="#rank-prompt-box">правила и промпт ранжирования</a>, по которым я их отбираю.
-      </p>
-      <div id="rank-prompt-box"></div>
-      <div id="ai-box"></div>
+        <!-- Fallback Jobs -->
+        {{ if .FallbackJobs }}
+          <h3 class="digest-tier-heading">📁 На всякий случай ({{ len .FallbackJobs }})</h3>
+          <div class="vacancy-list">
+            {{ range .FallbackJobs }}
+              <div class="vacancy-card">
+                <div class="vacancy-header">
+                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
+                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                </div>
+                <div class="vacancy-meta">
+                  {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
+                  {{ if .WorkMode }}<span class="vacancy-meta-item">📍 {{ .WorkMode }}</span>{{ end }}
+                  {{ if .Salary }}<span class="vacancy-meta-item salary-tag">💰 {{ .Salary }}</span>{{ end }}
+                </div>
+                {{ if .FitReason }}
+                  <div class="vacancy-fit">💡 {{ .FitReason }}</div>
+                {{ end }}
+                {{ if .Responsibilities }}
+                  <ul class="vacancy-bullets">
+                    {{ range .Responsibilities }}
+                      <li>{{ . }}</li>
+                    {{ end }}
+                  </ul>
+                {{ end }}
+                {{ if .OriginURL }}
+                  <div class="vacancy-footer">
+                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
+                  </div>
+                {{ end }}
+              </div>
+            {{ end }}
+          </div>
+        {{ end }}
 
-      <!-- 6. Следующий дайджест -->
-      <p>
-        Следующий дайджест будет отправлен в <a href="#" class="inline-action" hx-get="settings/editor?section=schedule" hx-target="#schedule-box"><strong>{{ .ScheduleTime }}</strong></a>
-        (через {{ .NextDigestInHours }} ч.),
-        вот <a href="#" class="inline-action" hx-get="settings/prompt?key=digest_template" hx-target="#template-box">шаблон оформления</a>.
-        Можно <a href="#" class="inline-action" hx-post="api/trigger-digest" hx-target="#action-banner">отправить дайджест сейчас</a>.
+        <!-- Raw Text View -->
+        {{ if .RawDigestText }}
+          <details class="raw-digest-toggle">
+            <summary>Показать исходный Telegram HTML текст</summary>
+            <pre class="raw-digest-content">{{ .RawDigestText }}</pre>
+          </details>
+        {{ end }}
+
+      {{ else }}
+        <div class="empty-state">
+          <h3>Дайджест еще не сформирован</h3>
+          <p>Вы можете запустить сбор и формирование дайджеста на вкладке <a href="?tab=dashboard" style="color: var(--accent-purple);">Dashboard</a>.</p>
+        </div>
+      {{ end }}
+    </div>
+
+    <!-- TAB 3: TELEGRAM -->
+    <div id="telegram-tab" class="tab-content {{ if eq .ActiveTab "telegram" }}active{{ end }}">
+      <h2 class="section-title">Авторизация клиента (MTProto)</h2>
+      <div id="tg-auth-status" hx-get="api/telegram/auth/status" hx-trigger="load" style="margin-bottom: 1.5rem;">
+        Загрузка статуса сессии...
+      </div>
+
+      <h2 class="section-title">Источники Telegram (Каналы и папки)</h2>
+      <p class="section-desc">
+        В вашей сессии отслеживается: <strong>{{ .TelegramChannelsCount }} каналов</strong> в <strong>{{ .TelegramFoldersCount }} папках</strong>.
+        Здесь также можно переопределить список каналов вручную.
       </p>
-      <div id="template-box"></div>
-      <div id="schedule-box"></div>
-    </article>
-  </main>
+      <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
+        <div class="form-group">
+          <label>Каналы Telegram (JSON массив или список юзернеймов)</label>
+          <textarea name="telegram_channels" rows="4" placeholder='["channel1", "channel2"]'>{{ .TgChannelsRaw }}</textarea>
+        </div>
+        <button type="submit" class="btn">Сохранить список каналов</button>
+      </form>
+
+      <h2 class="section-title">Настройки Telegram Бота и API</h2>
+      <form hx-post="settings/save" hx-target="#action-banner">
+        <div class="form-row">
+          <label>Telegram Bot Token (от @BotFather)</label>
+          <input type="password" name="telegram_token" value="{{ .TgBotToken }}" placeholder="123456:ABC-DEF...">
+        </div>
+        <div class="form-row">
+          <label>Telegram Chat ID (куда слать дайджест)</label>
+          <input type="text" name="telegram_chat_id" value="{{ .TgChatID }}" placeholder="123456789">
+        </div>
+        <div class="form-row">
+          <label>Telegram App API ID (my.telegram.org)</label>
+          <input type="text" name="tg_api_id" value="{{ .TgAppID }}" placeholder="1234567">
+        </div>
+        <div class="form-row">
+          <label>Telegram App API Hash</label>
+          <input type="password" name="tg_api_hash" value="{{ .TgAppHash }}" placeholder="0123456789abcdef...">
+        </div>
+        <button type="submit" class="btn">Сохранить настройки Telegram</button>
+      </form>
+    </div>
+
+    <!-- TAB 4: HEADHUNTER -->
+    <div id="headhunter-tab" class="tab-content {{ if eq .ActiveTab "headhunter" }}active{{ end }}">
+      <h2 class="section-title">Настройки HeadHunter</h2>
+      <form hx-post="settings/save" hx-target="#action-banner">
+        <div class="form-group">
+          <label>Куки сессии HeadHunter (JSON массив или строка hhtoken=...; hhuid=...)</label>
+          <span class="form-hint">Необходимы для работы авто-поднятия резюме и прокачки активности</span>
+          <textarea name="hh_cookies" rows="4" placeholder="hhtoken=...; hhuid=...">{{ .HHCookies }}</textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Поисковые фразы HeadHunter</label>
+          <span class="form-hint">По одной фразе на строку или через запятую</span>
+          <textarea name="hh_queries" rows="4" placeholder="product manager&#10;маркетолог&#10;CPO">{{ .HHQueries }}</textarea>
+        </div>
+
+        <div class="form-row">
+          <label class="checkbox-row">
+            <input type="checkbox" name="hh_raise_enabled" value="true" {{ if .HHRaiseEnabled }}checked{{ end }}>
+            Включить фоновое авто-поднятие резюме (~раз в 4 часа с рандомизацией)
+          </label>
+        </div>
+
+        <div class="form-row">
+          <label class="checkbox-row">
+            <input type="checkbox" name="hh_refresh_enabled" value="true" {{ if .HHRefreshEnabled }}checked{{ end }}>
+            Включить фоновую прокачку активности (~раз в 6 часов)
+          </label>
+        </div>
+
+        <div class="form-row">
+          <label>Целевой процент активности (%)</label>
+          <input type="number" name="hh_refresh_target_percent" value="{{ .HHRefreshTargetPercent }}" min="50" max="100" style="max-width: 150px;">
+        </div>
+
+        <div class="btn-group" style="margin-top: 1.5rem;">
+          <button type="submit" class="btn">Сохранить настройки HH</button>
+          <button type="button" class="btn btn-secondary" hx-post="api/hh/raise" hx-target="#action-banner">Поднять резюме сейчас</button>
+          <button type="button" class="btn btn-secondary" hx-post="api/hh/refresh" hx-target="#action-banner">Прокачать активность сейчас</button>
+          <button type="button" class="btn btn-secondary" hx-post="api/fetch-hh" hx-target="#action-banner">Собрать вакансии</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- TAB 5: AI SETTINGS -->
+    <div id="settings-tab" class="tab-content {{ if eq .ActiveTab "settings" }}active{{ end }}">
+      <h2 class="section-title">AI Провайдер</h2>
+      <form hx-post="api/providers/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
+        <div class="form-row">
+          <label>Имя провайдера</label>
+          <input type="text" name="name" value="{{ .AIProvider }}" placeholder="OpenCode Go">
+        </div>
+        <div class="form-row">
+          <label>API Endpoint</label>
+          <input type="text" name="endpoint" value="{{ .AIEndpoint }}" placeholder="https://opencode.ai/zen/go/v1">
+        </div>
+        <div class="form-row">
+          <label>Модель</label>
+          <input type="text" name="model" value="{{ .AIModel }}" placeholder="ox-alpha-free">
+        </div>
+        <div class="form-row">
+          <label>API Ключ</label>
+          <input type="password" name="api_key" value="{{ .AIAPIKey }}" placeholder="sk-...">
+        </div>
+        <button type="submit" class="btn">Сохранить провайдера</button>
+      </form>
+
+      <h2 class="section-title">Критерии поиска и Расписание</h2>
+      <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
+        <div class="form-row">
+          <label>Время ежедневной отправки дайджеста (HH:MM по GMT+3)</label>
+          <input type="text" name="schedule" value="{{ .ScheduleTime }}" placeholder="11:00" style="max-width: 150px;">
+        </div>
+        <div class="form-row">
+          <label>Целевые роли (через запятую)</label>
+          <input type="text" name="target_roles" value="{{ .TargetRoles }}" placeholder="Head of Product, Product Manager, CPO">
+        </div>
+        <div class="form-row">
+          <label>Целевые домены</label>
+          <input type="text" name="target_domains" value="{{ .TargetDomains }}" placeholder="Fintech, Media, B2C Mobile">
+        </div>
+        <div class="form-row">
+          <label>Минимальная зарплата</label>
+          <input type="text" name="min_salary" value="{{ .MinSalary }}" placeholder="200000 ₽ / 3000 $">
+        </div>
+        <div class="form-row">
+          <label>Формат работы</label>
+          <input type="text" name="work_mode" value="{{ .WorkMode }}" placeholder="remote, hybrid">
+        </div>
+        <div class="form-group">
+          <label>Рубрика оценки (Scoring Rubric)</label>
+          <textarea name="scoring_rubric" rows="3" placeholder="Критерии и веса для оценки">{{ .ScoringRubric }}</textarea>
+        </div>
+        <button type="submit" class="btn">Сохранить критерии</button>
+      </form>
+
+      <h2 class="section-title">Промпты и шаблоны</h2>
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+        <input type="hidden" name="key" value="filter_prompt">
+        <div class="form-group">
+          <label>Промпт фильтрации и извлечения (Filter Prompt)</label>
+          <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить промпт фильтрации</button>
+      </form>
+
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+        <input type="hidden" name="key" value="rank_prompt">
+        <div class="form-group">
+          <label>Промпт ранжирования и классификации (Rank Prompt)</label>
+          <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
+      </form>
+
+      <form hx-post="settings/prompt" hx-target="#action-banner">
+        <input type="hidden" name="key" value="digest_template">
+        <div class="form-group">
+          <label>Шаблон оформления Telegram дайджеста (Go template)</label>
+          <textarea name="value" rows="6">{{ .DigestTemplate }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить шаблон дайджеста</button>
+      </form>
+    </div>
+  </div>
 </body>
 </html>

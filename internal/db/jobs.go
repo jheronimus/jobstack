@@ -230,6 +230,35 @@ func (s *Store) GetAllJobs(ctx context.Context) ([]Job, error) {
 	return s.GetJobs(ctx, 100000)
 }
 
+// GetRankedJobs retrieves normalized vacancies that have been scored, ordered by score descending.
+func (s *Store) GetRankedJobs(ctx context.Context, limit int) ([]Job, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	const query = `
+	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at
+	FROM jobs
+	WHERE score IS NOT NULL AND tier IS NOT NULL AND tier != 'reject'
+	ORDER BY ranked_at DESC, score DESC
+	LIMIT ?;
+	`
+	rows, err := s.db.QueryContext(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query ranked jobs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var jobs []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan ranked job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
 // CountJobsSince counts normalized jobs belonging to ads processed or published at or after since time.
 // If since is nil, returns total count of jobs.
 func (s *Store) CountJobsSince(ctx context.Context, since *time.Time) (int, error) {

@@ -26,12 +26,14 @@ func setupTestStore(t *testing.T) *db.Store {
 	_ = st.SetSetting(ctx, "rank_prompt", "Score job relevance 1-100")
 	_ = st.SetSetting(ctx, "digest_template", "Daily Jobstack Digest")
 	_ = st.SetSetting(ctx, "schedule", "09:00")
+	_ = st.SetSetting(ctx, "telegram_channels", `["chan1", "chan2"]`)
+	_ = st.SetSetting(ctx, "hh_queries", "product manager\nмаркетолог")
 
 	// 2. Configure active provider
 	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "primary",
-		Endpoint: "https://api.openai.com/v1",
-		Model:    "gpt-4o-mini",
+		Name:     "OpenCode Go",
+		Endpoint: "https://opencode.ai/zen/go/v1",
+		Model:    "ox-alpha-free",
 		APIKey:   "sk-test",
 		Priority: 1,
 		IsActive: true,
@@ -48,11 +50,11 @@ func setupTestStore(t *testing.T) *db.Store {
 			PublishedAt: time.Now().UTC(),
 		},
 		{
-			ID:          "tg:1001:2",
+			ID:          "hh:2002",
 			Fingerprint: "fp2",
-			Source:      "telegram",
+			Source:      "headhunter",
 			Category:    "product",
-			Payload:     `{"text":"Senior PM"}`,
+			Payload:     `{"name":"Senior PM"}`,
 			PublishedAt: time.Now().UTC(),
 		},
 	}
@@ -60,10 +62,57 @@ func setupTestStore(t *testing.T) *db.Store {
 		t.Fatalf("failed to save raw ads: %v", err)
 	}
 
+	// 4. Save normalized jobs
+	jobs := []db.Job{
+		{
+			AdsID:    "tg:1001:1",
+			Title:    "Head of Product",
+			Employer: "Acme Corp",
+			Location: "Remote",
+			WorkMode: "remote",
+			Salary:   "350 000 ₽",
+			Body:     "- Lead product strategy\n- Manage team of 5",
+		},
+		{
+			AdsID:    "hh:2002",
+			Title:    "Product Marketing Lead",
+			Employer: "Tech Solutions",
+			Location: "Moscow",
+			WorkMode: "hybrid",
+			Salary:   "250 000 ₽",
+			Body:     "- Growth loops\n- GTM strategy",
+		},
+	}
+	if _, err := st.SaveJobs(ctx, jobs); err != nil {
+		t.Fatalf("failed to save jobs: %v", err)
+	}
+
+	// 5. Save rankings
+	now := time.Now().UTC()
+	_ = st.SaveJobRankings(ctx, []db.JobRanking{
+		{
+			AdsID:     "tg:1001:1",
+			Score:     92,
+			Tier:      "recommended",
+			FitReason: "Great leadership match in product",
+			RankedAt:  now,
+		},
+		{
+			AdsID:     "hh:2002",
+			Score:     78,
+			Tier:      "consider",
+			FitReason: "Solid marketing alignment",
+			RankedAt:  now,
+		},
+	})
+
+	// 6. Save a sample digest
+	_, _ = st.SaveDigest(ctx, "Sample Daily Digest Content", "delivered")
+
 	return st
 }
 
-func TestRenderStatusReportNarrative(t *testing.T) {
+func TestRenderTabbedDashboard(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
 
@@ -86,17 +135,26 @@ func TestRenderStatusReportNarrative(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	t.Logf("received body:\n%s", body)
 
-	// Verify narrative sections
+	// Verify header, tabs, and dashboard content
 	expectedFragments := []string{
+		"Jobstack",
 		"Сегодня",
-		"Telegram",
-		"gpt-4o-mini",
-		"правила фильтрации",
-		"правила и промпт ранжирования",
-		"шаблон оформления",
-		"2 постов", // from 2 raw ads in store
+		"?tab=dashboard",
+		"?tab=digest",
+		"?tab=telegram",
+		"?tab=headhunter",
+		"?tab=settings",
+		"Состояние компонентов",
+		"AI Gateway",
+		"Telegram MTProto",
+		"HeadHunter",
+		"Планировщик задач",
+		"Telegram Ingestion",
+		"HeadHunter Ingestion",
+		"Filter & Normalization",
+		"Rank & Scoring",
+		"Daily Digest Delivery",
 	}
 
 	for _, fragment := range expectedFragments {
@@ -106,7 +164,7 @@ func TestRenderStatusReportNarrative(t *testing.T) {
 	}
 }
 
-func TestGetEditorEndpoints(t *testing.T) {
+func TestRenderDigestTab(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
 
@@ -114,27 +172,100 @@ func TestGetEditorEndpoints(t *testing.T) {
 		ConfigDir: t.TempDir(),
 	})
 
-	sections := []string{
-		"tg-channels",
-		"tg-auth",
-		"tg-bot",
-		"hh-queries",
-		"hh-cookies",
-		"hh-automation",
-		"ai",
-		"schedule",
+	req := httptest.NewRequest(http.MethodGet, "/?tab=digest", nil)
+	rec := httptest.NewRecorder()
+
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on /?tab=digest, got %d", rec.Code)
 	}
 
-	for _, sec := range sections {
-		req := httptest.NewRequest(http.MethodGet, "/settings/editor?section="+sec, nil)
+	body := rec.Body.String()
+
+	// Verify digest content and rendered vacancy cards
+	expectedFragments := []string{
+		"Последний сформированный дайджест",
+		"⭐ Рекомендую",
+		"Head of Product",
+		"Acme Corp",
+		"350 000 ₽",
+		"Great leadership match in product",
+		"👍 Можно рассмотреть",
+		"Product Marketing Lead",
+		"Tech Solutions",
+		"Показать исходный Telegram HTML текст",
+	}
+
+	for _, fragment := range expectedFragments {
+		if !strings.Contains(body, fragment) {
+			t.Errorf("expected HTML body to contain %q, but it was missing", fragment)
+		}
+	}
+}
+
+func TestRenderSettingsTabs(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	tabs := []struct {
+		tab      string
+		expected []string
+	}{
+		{
+			tab: "telegram",
+			expected: []string{
+				"Авторизация клиента (MTProto)",
+				"Источники Telegram",
+				"Настройки Telegram Бота",
+				"telegram_token",
+				"telegram_chat_id",
+			},
+		},
+		{
+			tab: "headhunter",
+			expected: []string{
+				"Настройки HeadHunter",
+				"hh_cookies",
+				"hh_queries",
+				"hh_raise_enabled",
+				"hh_refresh_enabled",
+				"Поднять резюме сейчас",
+			},
+		},
+		{
+			tab: "settings",
+			expected: []string{
+				"AI Провайдер",
+				"OpenCode Go",
+				"ox-alpha-free",
+				"Критерии поиска и Расписание",
+				"Промпты и шаблоны",
+				"filter_prompt",
+				"rank_prompt",
+				"digest_template",
+			},
+		},
+	}
+
+	for _, tc := range tabs {
+		req := httptest.NewRequest(http.MethodGet, "/?tab="+tc.tab, nil)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
-			t.Errorf("expected HTTP 200 on /settings/editor?section=%s, got %d", sec, rec.Code)
+			t.Errorf("expected HTTP 200 on /?tab=%s, got %d", tc.tab, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "editor-") {
-			t.Errorf("expected editor container in response for %s, got: %s", sec, rec.Body.String())
+
+		body := rec.Body.String()
+		for _, fragment := range tc.expected {
+			if !strings.Contains(body, fragment) {
+				t.Errorf("tab %q missing expected fragment %q", tc.tab, fragment)
+			}
 		}
 	}
 }
@@ -181,6 +312,65 @@ func TestPromptInlineEditor(t *testing.T) {
 	}
 	if updatedVal != "Updated prompt text for testing" {
 		t.Errorf("expected updated setting value, got %q", updatedVal)
+	}
+}
+
+func TestProviderSave(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	form := url.Values{}
+	form.Set("name", "Custom AI")
+	form.Set("endpoint", "https://api.custom.com/v1")
+	form.Set("model", "custom-model")
+	form.Set("api_key", "sk-custom")
+
+	postReq := httptest.NewRequest(http.MethodPost, "/api/providers/save", strings.NewReader(form.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postRec := httptest.NewRecorder()
+
+	srv.ServeHTTP(postRec, postReq)
+
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on POST /api/providers/save, got %d", postRec.Code)
+	}
+
+	if !strings.Contains(postRec.Body.String(), "Custom AI") {
+		t.Errorf("expected success banner with provider name, got: %s", postRec.Body.String())
+	}
+}
+
+func TestTriggerEndpoints(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	endpoints := []string{
+		"/api/fetch-telegram",
+		"/api/fetch-hh",
+		"/api/filter",
+		"/api/rank",
+		"/api/trigger-digest",
+	}
+
+	for _, ep := range endpoints {
+		req := httptest.NewRequest(http.MethodPost, ep, nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected HTTP 200 on POST %s, got %d", ep, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "status-banner") {
+			t.Errorf("expected status-banner in response for %s, got %s", ep, rec.Body.String())
+		}
 	}
 }
 
@@ -235,16 +425,16 @@ func TestSubpathRouting(t *testing.T) {
 	if recDash.Code != http.StatusOK {
 		t.Fatalf("expected HTTP 200 on /jobstack/, got %d", recDash.Code)
 	}
-	if !strings.Contains(recDash.Body.String(), "Jobstack Status") {
+	if !strings.Contains(recDash.Body.String(), "Jobstack") {
 		t.Errorf("expected dashboard html on /jobstack/")
 	}
 
-	// 3. /jobstack/static/simple.min.css -> 200 OK
-	reqStatic := httptest.NewRequest(http.MethodGet, "/jobstack/static/simple.min.css", nil)
+	// 3. /jobstack/static/style.css -> 200 OK
+	reqStatic := httptest.NewRequest(http.MethodGet, "/jobstack/static/style.css", nil)
 	recStatic := httptest.NewRecorder()
 	srv.ServeHTTP(recStatic, reqStatic)
 	if recStatic.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200 on /jobstack/static/simple.min.css, got %d", recStatic.Code)
+		t.Fatalf("expected HTTP 200 on /jobstack/static/style.css, got %d", recStatic.Code)
 	}
 
 	// 4. /jobstack/status -> 200 OK status json

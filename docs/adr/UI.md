@@ -2,52 +2,30 @@
 
 ## Problem
 
-Traditional administration panels use disconnected tabs, complex configuration tables,
-and heavy JavaScript bundles. These interfaces require high maintenance and do not provide
-an immediate, coherent overview of operational health.
+Single-page conversational narrative views blend configuration, task execution, and status reporting into prose, creating cognitive overload and obscuring accurate operational metrics. Furthermore, Telegram message character limits (4096 chars) truncate digest delivery with "... и еще N вакансий в веб-интерфейсе", requiring a dedicated place to view complete compiled digests.
 
 ## Solution
 
-The WebUI is a single-page status report rendered with Go `html/template` and powered
-by HTMX for dynamic interactions.
+The WebUI uses a clean 5-tab navigation model rendered with Go `html/template` and styled with a lightweight modern dark theme.
 
-1. **Single Narrative Page**: Reads like a conversational status letter from the daemon.
-   All operational settings integrate directly into the narrative text.
-2. **Strict Payload Limit (<14 KB)**: Delivers all initial HTML and assets within a single
-   TCP packet for instant responsiveness without build pipelines or complex frameworks.
-3. **Contextual In-Place Expansion**:
-   - Clicking on links (e.g. `[правила]`, `[шаблон]`) expands inline HTMX text areas to edit prompts and templates directly.
-   - Clicking on timing/schedule links allows editing task frequency.
-   - Includes a manual `[сейчас]` trigger to run immediate digest delivery.
-4. **Visual Health Indicators**: Highlights stale operations in red if intervals exceed schedule thresholds (e.g. normalization older than one hour).
+1. **Tab Structure**:
+   - **Dashboard**: Component health status grid (AI Gateway, Telegram MTProto session, HeadHunter session/automation, Queue and database counts) + Scheduler execution table with on-demand `[▶ Run now]` actions for each pipeline stage.
+   - **Digest**: Full untruncated latest digest reader displaying candidate vacancies grouped by tier (`⭐ Рекомендую`, `👍 Можно рассмотреть`, `📁 На всякий случай`) with role, company, salary, work format, fit reasons, and direct links to source postings. Includes expandable raw Telegram HTML view.
+   - **Telegram**: MTProto client QR code and phone code authentication, monitored channel sources and folders count, Bot token and recipient chat ID settings.
+   - **HeadHunter**: Session cookies, search queries list, resume auto-raise and activity refresh automation controls, and manual execution triggers.
+   - **AI Settings**: Active AI provider config (endpoint, model, API key), search criteria, scoring rubric, and prompt/template editors (`filter_prompt`, `rank_prompt`, `digest_template`).
 
-## Examples
+2. **URL-Based Persistent Navigation**:
+   - Tabs are query-param addressable (`/?tab=dashboard`, `/?tab=digest`, `/?tab=telegram`, `/?tab=headhunter`, `/?tab=settings`), defaulting to `dashboard`.
+   - Browser refresh preserves active tab state.
 
-### Report Narrative Template (Russian)
-
-```text
-Привет!
-
-Сегодня <день недели, число, месяц>
-
-Последний дайджест был отправлен <х> часов <y> минут назад.
-Из <x> записей было отобрано <y> вакансий.
-
-С тех пор я спарсил <x> новых постов из Telegram и <y> страниц из HH.
-Из них получилось <z> вакансий. Я отсортирую их для дайджеста,
-который будет выслан через <х> часов. Но можно отправить его [сейчас]
-
-Для сортировки записей я использую модель <х> через провайдера <y>.
-Последний раз сортировка прошла <x> минут назад, следующий раз буду
-сортировать данные через <y> минут. Можно проверить [правила], по которым я их сортирую.
-
-Для классификации вакансий я использую модель <x> через провайдера <y>.
-Можно проверить [правила], по которым я их отбираю.
-
-Для формирования дайджеста я использую шаблон, его можно [отредактировать]
-```
+3. **Decoupled Digest Pipeline**:
+   - Background tasks (cron/triggers) format the complete untruncated HTML digest and save it to SQLite `digests` store.
+   - Telegram delivery pathway formats a character-bounded version with omitted counters.
+   - WebUI Digest tab displays 100% of the ranked opportunities.
 
 ## See Also
 
 - `internal/server`
 - `internal/server/templates`
+- `internal/server/static`
