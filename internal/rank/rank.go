@@ -46,6 +46,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 	if systemPrompt == "" {
 		systemPrompt = defaultRankPrompt
 	}
+	effectivePrompt := strings.TrimSpace(systemPrompt) + "\n\n" + rankJSONSchema
 
 	jobsMap := make(map[string]db.Job)
 	for _, j := range jobs {
@@ -129,7 +130,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 					continue
 				}
 
-				evalResp, err := CallRankLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
+				evalResp, err := CallRankLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
 				if err != nil {
 					if ctx.Err() != nil {
 						return
@@ -277,9 +278,9 @@ const defaultRankPrompt = `Ты персональный ассистент по
 Присвой:
 - score: оценка 1-100
 - tier: "recommended" (сильный матч), "consider" (хороший матч с нюансами), "fallback" (на всякий случай), "reject" (не подходит)
-- fit_reason: 1-2 предложения, почему вакансия подходит
+- fit_reason: 1-2 предложения, почему вакансия подходит`
 
-Верни JSON формата:
+const rankJSONSchema = `Верни результат строго в виде JSON формата:
 {
   "items": [
     {
@@ -289,5 +290,4 @@ const defaultRankPrompt = `Ты персональный ассистент по
       "fit_reason": "..."
     }
   ]
-}
-`
+}`

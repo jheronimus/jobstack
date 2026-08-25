@@ -57,7 +57,7 @@ func sampleJobs() []rank.ScoredJob {
 
 func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	jobs := sampleJobs()
-	text := digest.Format(jobs, "")
+	text := digest.Format(jobs)
 
 	if !strings.Contains(text, "<b>Рекомендую</b>") {
 		t.Error("expected '<b>Рекомендую</b>' section header")
@@ -79,28 +79,15 @@ func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	}
 }
 
-func TestFormat_CustomGoTemplate(t *testing.T) {
+func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 	jobs := sampleJobs()
-	customTmpl := `🌟 Top: {{ range .Recommended }}{{ .Title }} at {{ .Employer }} -> {{ .OriginURL }}{{ end }}`
+	text := digest.FormatFull(jobs)
 
-	text := digest.Format(jobs, customTmpl)
-
-	if !strings.Contains(text, "🌟 Top:") {
-		t.Errorf("expected rendered custom template prefix, got: %s", text)
+	if !strings.Contains(text, "Lead Product Manager") {
+		t.Errorf("expected Lead Product Manager in full digest, got: %s", text)
 	}
-	if !strings.Contains(text, "Lead Product Manager at Fintech Startup -> https://t.me/c/101/1") {
-		t.Errorf("expected rendered custom template content, got: %s", text)
-	}
-}
-
-func TestFormat_InvalidCustomTemplateFallback(t *testing.T) {
-	jobs := sampleJobs()
-	invalidTmpl := `{{ .BrokenSyntax`
-
-	text := digest.Format(jobs, invalidTmpl)
-
-	if !strings.Contains(text, "<b>Рекомендую</b>") {
-		t.Error("expected fallback to default template on syntax error")
+	if !strings.Contains(text, "Fintech Startup") {
+		t.Errorf("expected Fintech Startup in full digest, got: %s", text)
 	}
 }
 
@@ -119,7 +106,7 @@ func TestFormat_EmptyTierPlaceholder(t *testing.T) {
 		},
 	}
 
-	text := digest.Format(jobs, "")
+	text := digest.Format(jobs)
 
 	if !strings.Contains(text, "<b>Рекомендую</b>") {
 		t.Error("expected '<b>Рекомендую</b>' section")
@@ -148,7 +135,7 @@ func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
 		})
 	}
 
-	text := digest.Format(manyJobs, "")
+	text := digest.Format(manyJobs)
 
 	if len([]rune(text)) > 4096 {
 		t.Fatalf("digest length exceeds Telegram 4096 character limit: %d chars", len([]rune(text)))

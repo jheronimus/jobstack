@@ -101,6 +101,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 	if systemPrompt == "" {
 		systemPrompt = defaultFilterPrompt
 	}
+	effectivePrompt := strings.TrimSpace(systemPrompt) + "\n\n" + filterJSONSchema
 
 	providers, err := e.st.GetActiveProviders(ctx)
 	if err != nil || len(providers) == 0 {
@@ -139,7 +140,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			continue
 		}
 
-		llmResp, err := CallLLMWithFailover(ctx, providers, systemPrompt, string(userPromptBytes))
+		llmResp, err := CallLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
 		if err != nil {
 			slog.Error("chunk filter LLM call failed", "error", err)
 			continue
@@ -222,9 +223,9 @@ const defaultFilterPrompt = `Ты фильтруешь и нормализуеш
 - company: компания работодателя
 - responsibilities: список обязанностей и требований
 - work_mode: remote, hybrid, office
-- salary: from_amount, to_amount, currency
+- salary: from_amount, to_amount, currency`
 
-Верни JSON формата:
+const filterJSONSchema = `Верни результат строго в виде JSON формата:
 {
   "items": [
     {
@@ -240,5 +241,4 @@ const defaultFilterPrompt = `Ты фильтруешь и нормализуеш
       }
     }
   ]
-}
-`
+}`

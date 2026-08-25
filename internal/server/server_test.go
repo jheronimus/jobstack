@@ -24,7 +24,6 @@ func setupTestStore(t *testing.T) *db.Store {
 	// 1. Configure settings
 	_ = st.SetSetting(ctx, "filter_prompt", "Extract job fields into JSON")
 	_ = st.SetSetting(ctx, "rank_prompt", "Score job relevance 1-100")
-	_ = st.SetSetting(ctx, "digest_template", "Daily Jobstack Digest")
 	_ = st.SetSetting(ctx, "schedule", "09:00")
 	_ = st.SetSetting(ctx, "telegram_channels", `["chan1", "chan2"]`)
 	_ = st.SetSetting(ctx, "hh_queries", "product manager\nмаркетолог")
@@ -244,10 +243,9 @@ func TestRenderSettingsTabs(t *testing.T) {
 				"OpenCode Go",
 				"ox-alpha-free",
 				"Критерии поиска и Расписание",
-				"Промпты и шаблоны",
+				"Промпты AI",
 				"filter_prompt",
 				"rank_prompt",
-				"digest_template",
 			},
 		},
 	}

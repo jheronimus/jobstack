@@ -109,11 +109,11 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("init default settings: %w", err)
 	}
 
-	// Migrate legacy setting keys (normalization_prompt -> filter_prompt, classification_prompt -> rank_prompt)
+	// Migrate legacy setting keys (normalization_prompt -> filter_prompt, classification_prompt -> rank_prompt) and drop digest_template
 	const migrateSettings = `
 	UPDATE settings SET key = 'filter_prompt' WHERE key = 'normalization_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'filter_prompt');
 	UPDATE settings SET key = 'rank_prompt' WHERE key = 'classification_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'rank_prompt');
-	DELETE FROM settings WHERE key IN ('normalization_prompt', 'classification_prompt');
+	DELETE FROM settings WHERE key IN ('normalization_prompt', 'classification_prompt', 'digest_template');
 	`
 	_, _ = db.ExecContext(ctx, migrateSettings)
 

@@ -98,9 +98,8 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	slog.Info("ranking phase completed", "scored_count", len(scoredJobs))
 
 	// 3. Digest formatting & delivery
-	customTmpl, _ := p.st.GetSetting(ctx, "digest_template")
-	fullDigestText := digest.FormatFull(scoredJobs, customTmpl)
-	tgDigestText := digest.Format(scoredJobs, customTmpl)
+	fullDigestText := digest.FormatFull(scoredJobs)
+	tgDigestText := digest.Format(scoredJobs)
 
 	botToken, _ := p.st.GetSetting(ctx, "telegram_token")
 	chatIDStr, _ := p.st.GetSetting(ctx, "telegram_chat_id")

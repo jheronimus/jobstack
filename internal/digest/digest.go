@@ -119,17 +119,8 @@ func BuildViewModel(jobs []rank.ScoredJob) DigestViewModel {
 }
 
 // FormatFull renders all scored jobs using Go's built-in template engine without character limits.
-func FormatFull(jobs []rank.ScoredJob, customTemplate string) string {
-	tmplStr := strings.TrimSpace(customTemplate)
-	if tmplStr == "" {
-		tmplStr = DefaultDigestTemplate
-	}
-
-	tmpl, err := template.New("digest").Parse(tmplStr)
-	if err != nil {
-		slog.Warn("custom digest template syntax error, falling back to default", "error", err)
-		tmpl = template.Must(template.New("digest").Parse(DefaultDigestTemplate))
-	}
+func FormatFull(jobs []rank.ScoredJob) string {
+	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
 	vm := BuildViewModel(jobs)
 	var buf bytes.Buffer
@@ -141,17 +132,8 @@ func FormatFull(jobs []rank.ScoredJob, customTemplate string) string {
 }
 
 // Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.
-func Format(jobs []rank.ScoredJob, customTemplate string) string {
-	tmplStr := strings.TrimSpace(customTemplate)
-	if tmplStr == "" {
-		tmplStr = DefaultDigestTemplate
-	}
-
-	tmpl, err := template.New("digest").Parse(tmplStr)
-	if err != nil {
-		slog.Warn("custom digest template syntax error, falling back to default", "error", err)
-		tmpl = template.Must(template.New("digest").Parse(DefaultDigestTemplate))
-	}
+func Format(jobs []rank.ScoredJob) string {
+	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
 	vm := BuildViewModel(jobs)
 	recommended := vm.Recommended

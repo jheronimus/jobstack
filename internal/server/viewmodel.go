@@ -67,7 +67,6 @@ type ReportViewData struct {
 	ScoringRubric  string
 	FilterPrompt   string
 	RankPrompt     string
-	DigestTemplate string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -185,7 +184,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
 	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
 	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
-	digestTmpl, _ := s.st.GetSetting(ctx, "digest_template")
 
 	nextHours := calculateHoursUntil(now, schedule)
 
@@ -234,14 +232,13 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHCookies: hhCookies,
 		HHQueries: hhQueries,
 
-		TargetRoles:    targetRoles,
-		TargetDomains:  targetDomains,
-		MinSalary:      minSalary,
-		WorkMode:       workMode,
-		ScoringRubric:  scoringRubric,
-		FilterPrompt:   filterPrompt,
-		RankPrompt:     rankPrompt,
-		DigestTemplate: digestTmpl,
+		TargetRoles:   targetRoles,
+		TargetDomains: targetDomains,
+		MinSalary:     minSalary,
+		WorkMode:      workMode,
+		ScoringRubric: scoringRubric,
+		FilterPrompt:  filterPrompt,
+		RankPrompt:    rankPrompt,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,

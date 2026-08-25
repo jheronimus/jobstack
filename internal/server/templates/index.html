@@ -466,32 +466,25 @@
         <button type="submit" class="btn">Сохранить критерии</button>
       </form>
 
-      <h2 class="section-title">Промпты и шаблоны</h2>
+      <h2 class="section-title">Промпты AI</h2>
       <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
         <input type="hidden" name="key" value="filter_prompt">
         <div class="form-group">
           <label>Промпт фильтрации и извлечения (Filter Prompt)</label>
+          <span class="form-hint">Инструкции по извлечению полей. JSON-схема ответа фиксирована и добавляется автоматически.</span>
           <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
         </div>
         <button type="submit" class="btn btn-secondary">Сохранить промпт фильтрации</button>
       </form>
 
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+      <form hx-post="settings/prompt" hx-target="#action-banner">
         <input type="hidden" name="key" value="rank_prompt">
         <div class="form-group">
           <label>Промпт ранжирования и классификации (Rank Prompt)</label>
+          <span class="form-hint">Инструкции по скорингу и тирам. JSON-схема ответа фиксирована и добавляется автоматически.</span>
           <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
         </div>
         <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
-      </form>
-
-      <form hx-post="settings/prompt" hx-target="#action-banner">
-        <input type="hidden" name="key" value="digest_template">
-        <div class="form-group">
-          <label>Шаблон оформления Telegram дайджеста (Go template)</label>
-          <textarea name="value" rows="6">{{ .DigestTemplate }}</textarea>
-        </div>
-        <button type="submit" class="btn btn-secondary">Сохранить шаблон дайджеста</button>
       </form>
     </div>
   </div>
