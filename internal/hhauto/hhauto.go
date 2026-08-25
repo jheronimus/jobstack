@@ -3,7 +3,9 @@ package hhauto
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"time"
 
 	"jobstack/internal/browse"
 	"jobstack/internal/db"
@@ -30,7 +32,24 @@ func (a *Automator) Raise(ctx context.Context) (*browse.RaiseResult, error) {
 	}
 
 	session := browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
-	return session.RaiseResumes(ctx)
+	res, err := session.RaiseResumes(ctx)
+	now := time.Now().UTC()
+	if err != nil {
+		_ = a.st.RecordTaskRun(ctx, "hh_raise", now, "error", err.Error(), 0)
+		return nil, err
+	}
+	if res != nil {
+		status := "success"
+		if res.Raised == 0 {
+			status = "warning"
+		}
+		msg := fmt.Sprintf("поднято %d резюме", res.Raised)
+		if res.Raised == 0 && res.Actionable == 0 {
+			msg = "все резюме подняты"
+		}
+		_ = a.st.RecordTaskRun(ctx, "hh_raise", now, status, msg, res.Raised)
+	}
+	return res, nil
 }
 
 // Refresh performs the HeadHunter candidate activity refresh simulation.
@@ -60,5 +79,20 @@ func (a *Automator) Refresh(ctx context.Context, spreadMinutes int) (*browse.Ref
 	}
 
 	session := browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
-	return session.RefreshActivity(ctx, a.st, targetPercent, spreadMinutes, queryList)
+	res, err := session.RefreshActivity(ctx, a.st, targetPercent, spreadMinutes, queryList)
+	now := time.Now().UTC()
+	if err != nil {
+		_ = a.st.RecordTaskRun(ctx, "hh_refresh", now, "error", err.Error(), 0)
+		return nil, err
+	}
+	if res != nil {
+		_ = a.st.SetSetting(ctx, "hh_last_activity_percent", strconv.Itoa(res.FinalPercent))
+		status := "success"
+		if res.FinalPercent == 0 {
+			status = "warning"
+		}
+		msg := fmt.Sprintf("активность %d%% (было %d%%)", res.FinalPercent, res.InitialPercent)
+		_ = a.st.RecordTaskRun(ctx, "hh_refresh", now, status, msg, res.FinalPercent)
+	}
+	return res, nil
 }

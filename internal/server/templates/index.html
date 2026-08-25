@@ -22,24 +22,22 @@
     <div id="action-banner"></div>
 
     <nav class="tabs" aria-label="Primary">
-      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Панель</a>
+      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Статус</a>
       <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Дайджест</a>
       <a href="?tab=telegram" class="tab-btn {{ if eq .ActiveTab "telegram" }}active{{ end }}">Telegram</a>
       <a href="?tab=headhunter" class="tab-btn {{ if eq .ActiveTab "headhunter" }}active{{ end }}">HeadHunter</a>
       <a href="?tab=settings" class="tab-btn {{ if eq .ActiveTab "settings" }}active{{ end }}">Настройки AI</a>
     </nav>
 
-    <!-- TAB 1: DASHBOARD -->
+    <!-- TAB 1: DASHBOARD / STATUS -->
     <div id="dashboard-tab" class="tab-content {{ if eq .ActiveTab "dashboard" }}active{{ end }}">
-      <h2 class="section-title">Состояние компонентов</h2>
-
       <div class="status-grid">
         <!-- AI Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">AI-шлюз</span>
+            <span class="status-title">LLM</span>
             <span class="status-badge {{ if .AIActive }}ok{{ else }}warn{{ end }}">
-              {{ if .AIActive }}Подключен{{ else }}Не настроен{{ end }}
+              {{ if .AIActive }}ОК{{ else }}Не настроен{{ end }}
             </span>
           </div>
           <div class="status-message">
@@ -51,9 +49,9 @@
         <!-- Telegram Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Telegram (MTProto)</span>
+            <span class="status-title">Telegram</span>
             <span class="status-badge {{ if .TelegramSessionActive }}ok{{ else }}warn{{ end }}">
-              {{ if .TelegramSessionActive }}Авторизован{{ else }}Требует вход{{ end }}
+              {{ if .TelegramSessionActive }}ОК{{ else }}Требует вход{{ end }}
             </span>
           </div>
           <div class="status-message">
@@ -67,121 +65,150 @@
           <div class="status-header">
             <span class="status-title">HeadHunter</span>
             <span class="status-badge {{ if .HHCookiesSet }}ok{{ else }}warn{{ end }}">
-              {{ if .HHCookiesSet }}Подключен{{ else }}Без куки{{ end }}
+              {{ if .HHCookiesSet }}ОК{{ else }}Без куки{{ end }}
             </span>
           </div>
           <div class="status-message">
-            Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong><br>
-            Прокачка: <strong>{{ if .HHRefreshEnabled }}Цель {{ .HHRefreshTargetPercent }}%{{ else }}Выкл{{ end }}</strong>
+            {{ if .HHCurrentActivity }}Активность: <strong>{{ .HHCurrentActivity }}%</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>{{ else }}Цель активности: <strong>{{ .HHRefreshTargetPercent }}%</strong><br>{{ end }}
+            Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
           </div>
         </div>
 
         <!-- Ingestion & Pipeline Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Очереди и база данных</span>
-            <span class="status-badge ok">В норме</span>
+            <span class="status-title">Новые вакансии</span>
+            <span class="status-badge ok">ОК</span>
           </div>
           <div class="status-message">
-            В очереди (сырые посты): <strong>{{ .PendingAdsCount }}</strong><br>
-            В базе (вакансии): <strong>{{ .TotalJobsCount }}</strong>
+            В очереди: <strong>{{ .PendingAdsCount }}</strong><br>
+            В базе: <strong>{{ .TotalJobsCount }}</strong>
           </div>
         </div>
       </div>
 
-      <h2 class="section-title">Планировщик задач</h2>
+      <h2 class="section-title">Расписание</h2>
       <div class="table-responsive">
         <table class="run-log-table">
           <thead>
             <tr>
               <th>Задача</th>
-              <th>Интервал / Расписание</th>
-              <th>Действие</th>
-              <th>Статус</th>
+              <th>Интервал</th>
+              <th></th>
+              <th>Последний статус</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>
-                <strong>Сбор из Telegram</strong>
-                <div class="status-message">Сбор постов из Telegram каналов и папок</div>
-              </td>
+              <td><strong>Сбор из Telegram</strong></td>
               <td>Каждый час</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶ Запустить</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶</button>
               </td>
-              <td><span class="status-badge ok">Активен</span></td>
+              <td>
+                {{ if .TaskTelegram.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskTelegram.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
+                {{ end }}
+              </td>
             </tr>
             <tr>
-              <td>
-                <strong>Сбор из HeadHunter</strong>
-                <div class="status-message">Поиск вакансий по поисковым фразам</div>
-              </td>
+              <td><strong>Сбор из Headhunter</strong></td>
               <td>Каждый час</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶ Запустить</button>
-              </td>
-              <td><span class="status-badge ok">Активен</span></td>
-            </tr>
-            <tr>
-              <td>
-                <strong>Фильтрация и нормализация</strong>
-                <div class="status-message">Фильтрация сырых объявлений и извлечение полей через LLM</div>
-              </td>
-              <td>Каждые 2 мин (Очередь: {{ .PendingAdsCount }})</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶ Запустить</button>
-              </td>
-              <td><span class="status-badge ok">Готов</span></td>
-            </tr>
-            <tr>
-              <td>
-                <strong>Ранжирование и оценка</strong>
-                <div class="status-message">Оценка релевантности и классификация по тирам</div>
-              </td>
-              <td>По требованию (Неоцененных: {{ .UnrankedJobsCount }})</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶ Запустить</button>
-              </td>
-              <td><span class="status-badge ok">Готов</span></td>
-            </tr>
-            <tr>
-              <td>
-                <strong>Отправка ежедневного дайджеста</strong>
-                <div class="status-message">Сборка и отправка дайджеста в Telegram</div>
-              </td>
-              <td>Ежедневно в {{ .ScheduleTime }} (через {{ .NextDigestInHours }} ч.)</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/trigger-digest" hx-target="#action-banner">▶ Запустить</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶</button>
               </td>
               <td>
-                <span class="status-badge ok">Последний: {{ .LastDigestAgo }}</span>
+                {{ if .TaskHeadhunter.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskHeadhunter.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
+                {{ end }}
               </td>
             </tr>
             <tr>
+              <td><strong>Фильтр</strong></td>
+              <td>Каждые 2 мин</td>
               <td>
-                <strong>Авто-поднятие на HeadHunter</strong>
-                <div class="status-message">Фоновое поднятие резюме с рандомизацией</div>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶</button>
               </td>
+              <td>
+                {{ if .TaskFilter.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskFilter.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
+                {{ end }}
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Ранжирование</strong></td>
+              <td>По требованию</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶</button>
+              </td>
+              <td>
+                {{ if .TaskRank.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskRank.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
+                {{ end }}
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Сбор и отправка дайджеста</strong></td>
+              <td>Ежедневно в {{ .ScheduleTime }}</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/trigger-digest" hx-target="#action-banner">▶</button>
+              </td>
+              <td>
+                {{ if .TaskDigest.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskDigest.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskDigest.LastRunAgo }}: {{ .TaskDigest.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskDigest.LastRunAgo }}: {{ .TaskDigest.LastResult }}</span>
+                {{ end }}
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Авто-поднятие резюме на HH</strong></td>
               <td>~Раз в 4 часа</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/raise" hx-target="#action-banner">▶ Запустить</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/raise" hx-target="#action-banner">▶</button>
               </td>
               <td>
-                {{ if .HHRaiseEnabled }}<span class="status-badge ok">Включено</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
+                {{ if .TaskHHRaise.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskHHRaise.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
+                {{ end }}
               </td>
             </tr>
             <tr>
-              <td>
-                <strong>Прокачка активности HeadHunter</strong>
-                <div class="status-message">Симуляция активности кандидата</div>
-              </td>
+              <td><strong>Симуляция активности на HH</strong></td>
               <td>~Раз в 6 часов</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶ Запустить</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶</button>
               </td>
               <td>
-                {{ if .HHRefreshEnabled }}<span class="status-badge ok">Цель {{ .HHRefreshTargetPercent }}%</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
+                {{ if .TaskHHRefresh.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskHHRefresh.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskHHRefresh.LastRunAgo }}: {{ .TaskHHRefresh.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskHHRefresh.LastRunAgo }}: {{ .TaskHHRefresh.LastResult }}</span>
+                {{ end }}
               </td>
             </tr>
           </tbody>
@@ -323,7 +350,7 @@
       {{ else }}
         <div class="empty-state">
           <h3>Дайджест еще не сформирован</h3>
-          <p>Вы можете запустить сбор и формирование дайджеста на вкладке <a href="?tab=dashboard" style="color: var(--accent-purple);">Панель</a>.</p>
+          <p>Вы можете запустить сбор и формирование дайджеста на вкладке <a href="?tab=dashboard" style="color: var(--accent-purple);">Статус</a>.</p>
         </div>
       {{ end }}
     </div>

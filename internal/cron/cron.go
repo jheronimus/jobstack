@@ -86,10 +86,19 @@ func (s *Scheduler) Start(ctx context.Context) {
 					filtCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 					defer cancel()
 					proc, saved, err := filt.ProcessAllPending(filtCtx, 100)
+					runAt := time.Now().UTC()
 					if err != nil {
 						slog.Warn("background filter warning", "error", err)
-					} else if proc > 0 {
-						slog.Info("background filter processed pending ads", "processed", proc, "saved_jobs", saved)
+						_ = s.st.RecordTaskRun(context.Background(), "filter", runAt, "error", err.Error(), 0)
+					} else {
+						status := "success"
+						if saved == 0 {
+							status = "warning"
+						}
+						_ = s.st.RecordTaskRun(context.Background(), "filter", runAt, status, fmt.Sprintf("сохранено %d из %d", saved, proc), saved)
+						if proc > 0 {
+							slog.Info("background filter processed pending ads", "processed", proc, "saved_jobs", saved)
+						}
 					}
 				}()
 				lastFilterTime = now
@@ -186,21 +195,38 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 // RunPipelineOnce executes the complete sequential pipeline: Filtering -> Ranking -> Digest -> Delivery.
 func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	slog.Info("running full sequential pipeline")
-	_, err := s.pipeline.Run(ctx)
-	return err
+	res, err := s.pipeline.Run(ctx)
+	now := time.Now().UTC()
+	if err != nil {
+		_ = s.st.RecordTaskRun(ctx, "digest", now, "error", err.Error(), 0)
+		return err
+	}
+	status := "success"
+	if !res.Delivered || res.ScoredJobs == 0 {
+		status = "warning"
+	}
+	_ = s.st.RecordTaskRun(ctx, "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
+	return nil
 }
 
 // RunFetchOnce triggers an on-demand feed fetch across Telegram channels and HeadHunter searches.
 func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	slog.Info("starting on-demand feed ingestion")
 	ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
+	now := time.Now().UTC()
 
 	tgCtx, cancelTG := context.WithTimeout(ctx, 3*time.Minute)
 	tgCount, tgErr := ing.FetchTelegram(tgCtx, 50)
 	cancelTG()
 	if tgErr != nil {
 		slog.Warn("telegram fetch error", "error", tgErr)
+		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, "error", tgErr.Error(), 0)
 	} else {
+		status := "success"
+		if tgCount == 0 {
+			status = "warning"
+		}
+		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, status, fmt.Sprintf("+%d постов", tgCount), tgCount)
 		slog.Info("telegram feed ingestion completed", "new_messages", tgCount)
 	}
 
@@ -209,7 +235,13 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	cancelHH()
 	if hhErr != nil {
 		slog.Warn("headhunter fetch error", "error", hhErr)
+		_ = s.st.RecordTaskRun(ctx, "fetch_headhunter", now, "error", hhErr.Error(), 0)
 	} else {
+		status := "success"
+		if hhCount == 0 {
+			status = "warning"
+		}
+		_ = s.st.RecordTaskRun(ctx, "fetch_headhunter", now, status, fmt.Sprintf("+%d вакансий", hhCount), hhCount)
 		slog.Info("headhunter feed ingestion completed", "new_vacancies", hhCount)
 	}
 

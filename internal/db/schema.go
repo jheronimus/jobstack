@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS schedule (
     interval_hours INTEGER NOT NULL DEFAULT 1,
     first_run_time TEXT NOT NULL,
     last_run_at TEXT,
+    last_status TEXT,
+    last_result TEXT,
+    last_count INTEGER DEFAULT 0,
     is_enabled INTEGER NOT NULL DEFAULT 1
 );
 `
@@ -82,6 +85,9 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN tier TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN fit_reason TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN ranked_at TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_status TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_result TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_count INTEGER DEFAULT 0;")
 
 	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
 		return fmt.Errorf("init schema: %w", err)

@@ -8,9 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
 )
+
+// TaskStatusItem represents execution state for a scheduled task row.
+type TaskStatusItem struct {
+	NeverRan        bool
+	IsOverdueOrZero bool
+	LastRunAgo      string
+	LastResult      string
+}
 
 // ReportViewData holds view models for the tabbed WebUI and settings forms.
 type ReportViewData struct {
@@ -31,11 +40,21 @@ type ReportViewData struct {
 	HHRaiseEnabled         bool
 	HHRefreshEnabled       bool
 	HHRefreshTargetPercent int
+	HHCurrentActivity      int
 	PendingAdsCount        int
 	TotalJobsCount         int
 	UnrankedJobsCount      int
 	ScheduleTime           string
 	NextDigestInHours      int
+
+	// Task Statuses for Расписание
+	TaskTelegram   TaskStatusItem
+	TaskHeadhunter TaskStatusItem
+	TaskFilter     TaskStatusItem
+	TaskRank       TaskStatusItem
+	TaskDigest     TaskStatusItem
+	TaskHHRaise    TaskStatusItem
+	TaskHHRefresh  TaskStatusItem
 
 	// Digest Tab
 	HasDigest        bool
@@ -197,6 +216,36 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
 	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
+	// Fetch all schedule task records
+	tasksMap, _ := s.st.GetAllScheduleTasks(ctx)
+
+	schedTG := tasksMap["fetch_telegram"]
+	schedHH := tasksMap["fetch_headhunter"]
+	schedFilter := tasksMap["filter"]
+	schedRank := tasksMap["rank"]
+	schedDigest := tasksMap["digest"]
+	schedHHRaise := tasksMap["hh_raise"]
+	schedHHRefresh := tasksMap["hh_refresh"]
+
+	// HH Current Activity
+	hhLastActivityStr, _ := s.st.GetSetting(ctx, "hh_last_activity_percent")
+	hhCurrentActivity, _ := strconv.Atoi(hhLastActivityStr)
+	if hhCurrentActivity == 0 && schedHHRefresh.LastCount > 0 {
+		hhCurrentActivity = schedHHRefresh.LastCount
+	}
+
+	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), tgCount, 1*time.Hour+10*time.Minute, now)
+	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), hhCount, 1*time.Hour+10*time.Minute, now)
+	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), jobsCount, 5*time.Minute, now)
+	taskRank := buildTaskStatus(schedRank, nil, fmt.Sprintf("оценено %d вакансий", totalJobs-unrankedJobs), totalJobs-unrankedJobs, 24*time.Hour, now)
+	var lastDigestCreatedPtr *time.Time
+	if lastDigestCreated != nil {
+		lastDigestCreatedPtr = lastDigestCreated
+	}
+	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, fmt.Sprintf("отправлено %d вакансий", totalDigestJobs), totalDigestJobs, 26*time.Hour, now)
+	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято 1 резюме", 0, 5*time.Hour, now)
+	taskHHRefresh := buildTaskStatus(schedHHRefresh, nil, fmt.Sprintf("активность %d%%", hhCurrentActivity), hhCurrentActivity, 7*time.Hour, now)
+
 	return ReportViewData{
 		ActiveTab:              activeTab,
 		CurrentDate:            russianDate,
@@ -213,11 +262,20 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		HHRefreshEnabled:       hhRefreshEnabled == "true" || hhRefreshEnabled == "1",
 		HHRefreshTargetPercent: hhRefreshTargetPercent,
+		HHCurrentActivity:      hhCurrentActivity,
 		PendingAdsCount:        pendingCount,
 		TotalJobsCount:         totalJobs,
 		UnrankedJobsCount:      unrankedJobs,
 		ScheduleTime:           schedule,
 		NextDigestInHours:      nextHours,
+
+		TaskTelegram:   taskTG,
+		TaskHeadhunter: taskHH,
+		TaskFilter:     taskFilter,
+		TaskRank:       taskRank,
+		TaskDigest:     taskDigest,
+		TaskHHRaise:    taskHHRaise,
+		TaskHHRefresh:  taskHHRefresh,
 
 		HasDigest:        hasDigest || totalDigestJobs > 0,
 		LastDigestTime:   lastDigestTime,
@@ -311,4 +369,69 @@ func formatRussianDate(t time.Time) string {
 		time.December:  "декабря",
 	}
 	return fmt.Sprintf("%s, %d %s", weekdays[tLocal.Weekday()], tLocal.Day(), months[tLocal.Month()])
+}
+
+func buildTaskStatus(
+	sched db.ScheduleItem,
+	fallbackTime *time.Time,
+	fallbackResult string,
+	fallbackCount int,
+	maxInterval time.Duration,
+	now time.Time,
+) TaskStatusItem {
+	var (
+		lastRun *time.Time
+		result  string
+		count   int
+		status  string
+	)
+
+	if sched.LastRunAt != nil {
+		lastRun = sched.LastRunAt
+		result = sched.LastResult
+		count = sched.LastCount
+		status = sched.LastStatus
+	} else if fallbackTime != nil {
+		lastRun = fallbackTime
+		result = fallbackResult
+		count = fallbackCount
+		status = "success"
+	}
+
+	if lastRun == nil {
+		return TaskStatusItem{
+			NeverRan:        true,
+			IsOverdueOrZero: true,
+			LastRunAgo:      "еще не запускался",
+			LastResult:      "",
+		}
+	}
+
+	diff := now.Sub(lastRun.In(AppLocation))
+	var ago string
+	if hours := int(diff.Hours()); hours > 0 {
+		if days := hours / 24; days > 0 {
+			ago = fmt.Sprintf("%d дн. назад", days)
+		} else {
+			ago = fmt.Sprintf("%d ч. назад", hours)
+		}
+	} else if mins := int(diff.Minutes()); mins > 0 {
+		ago = fmt.Sprintf("%d мин. назад", mins)
+	} else {
+		ago = "только что"
+	}
+
+	if result == "" {
+		result = fallbackResult
+	}
+
+	isOverdue := maxInterval > 0 && diff > maxInterval
+	isZero := count == 0 || status == "warning" || status == "error"
+
+	return TaskStatusItem{
+		NeverRan:        false,
+		IsOverdueOrZero: isOverdue || isZero,
+		LastRunAgo:      ago,
+		LastResult:      result,
+	}
 }

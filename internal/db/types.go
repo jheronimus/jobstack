@@ -87,5 +87,8 @@ type ScheduleItem struct {
 	IntervalHours int        `json:"interval_hours"`
 	FirstRunTime  string     `json:"first_run_time"`
 	LastRunAt     *time.Time `json:"last_run_at,omitempty"`
+	LastStatus    string     `json:"last_status,omitempty"`
+	LastResult    string     `json:"last_result,omitempty"`
+	LastCount     int        `json:"last_count,omitempty"`
 	IsEnabled     bool       `json:"is_enabled"`
 }

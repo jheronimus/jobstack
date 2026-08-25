@@ -57,8 +57,17 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 
 		ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
-		if _, err := ing.FetchTelegram(fetchCtx, 50); err != nil {
+		count, err := ing.FetchTelegram(fetchCtx, 50)
+		now := time.Now().UTC()
+		if err != nil {
 			slog.Warn("telegram on-demand fetch error", "error", err)
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, "error", err.Error(), 0)
+		} else {
+			status := "success"
+			if count == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, status, fmt.Sprintf("+%d постов", count), count)
 		}
 	}()
 
@@ -72,8 +81,17 @@ func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 
 		ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
-		if _, err := ing.FetchHeadhunter(fetchCtx, 20); err != nil {
+		count, err := ing.FetchHeadhunter(fetchCtx, 20)
+		now := time.Now().UTC()
+		if err != nil {
 			slog.Warn("headhunter on-demand fetch error", "error", err)
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_headhunter", now, "error", err.Error(), 0)
+		} else {
+			status := "success"
+			if count == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_headhunter", now, status, fmt.Sprintf("+%d вакансий", count), count)
 		}
 	}()
 
@@ -86,7 +104,17 @@ func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
 		filt := filter.New(s.st)
 		normCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 		defer cancel()
-		_, _, _ = filt.ProcessAllPending(normCtx, 100)
+		proc, saved, err := filt.ProcessAllPending(normCtx, 100)
+		now := time.Now().UTC()
+		if err != nil {
+			_ = s.st.RecordTaskRun(context.Background(), "filter", now, "error", err.Error(), 0)
+		} else {
+			status := "success"
+			if saved == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "filter", now, status, fmt.Sprintf("сохранено %d из %d", saved, proc), saved)
+		}
 	}()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -100,10 +128,17 @@ func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
 
 		cls := rank.New(s.st)
 		proc, scored, err := cls.BackfillUnrankedJobs(bgCtx, 50)
+		now := time.Now().UTC()
 		if err != nil {
 			slog.Error("ranking backfill failed", "error", err)
+			_ = s.st.RecordTaskRun(context.Background(), "rank", now, "error", err.Error(), 0)
 		} else {
 			slog.Info("ranking backfill completed", "processed", proc, "scored", scored)
+			status := "success"
+			if scored == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "rank", now, status, fmt.Sprintf("оценено %d из %d", scored, proc), scored)
 		}
 	}()
 
@@ -117,8 +152,17 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 
 		p := pipeline.New(s.st, pipeline.Config{})
-		if _, err := p.Run(bgCtx); err != nil {
+		res, err := p.Run(bgCtx)
+		now := time.Now().UTC()
+		if err != nil {
 			slog.Error("background digest pipeline failed", "error", err)
+			_ = s.st.RecordTaskRun(context.Background(), "digest", now, "error", err.Error(), 0)
+		} else {
+			status := "success"
+			if !res.Delivered || res.ScoredJobs == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
 		}
 	}()
 
