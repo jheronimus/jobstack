@@ -219,8 +219,8 @@ func (f *Fetcher) AddChannelToFolder(ctx context.Context, folderID int, rawInput
 		}
 
 		channel, ok := resolved.Chats[0].(*tg.Channel)
-		if !ok {
-			return fmt.Errorf("%q is not a channel/supergroup", cleanName)
+		if !ok || !channel.Broadcast {
+			return fmt.Errorf("%q не является каналом (чаты и группы не поддерживаются)", cleanName)
 		}
 
 		inputPeer := &tg.InputPeerChannel{
@@ -428,7 +428,7 @@ func fetchDialogChannelsWithMeta(ctx context.Context, api *tg.Client) (map[int64
 		}
 
 		for _, c := range chats {
-			if ch, ok := c.(*tg.Channel); ok {
+			if ch, ok := c.(*tg.Channel); ok && ch.Broadcast {
 				channels[ch.ID] = ch
 			}
 		}
