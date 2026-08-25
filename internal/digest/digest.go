@@ -201,14 +201,9 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 		if j.Score != nil {
 			scoreVal = *j.Score
 		}
-		tierVal := j.Tier
-		if tierVal == "" {
-			tierVal = rank.TierConsider
-		}
 		scored = append(scored, rank.ScoredJob{
 			Job:         j,
 			Score:       scoreVal,
-			Tier:        tierVal,
 			FitReason:   j.FitReason,
 			OriginURL:   j.PrimaryURL(),
 			SourceTGURL: j.SecondaryTGURL(),

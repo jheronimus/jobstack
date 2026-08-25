@@ -51,19 +51,16 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 								{
 									"ads_id": "tg:101:1",
 									"score": 90,
-									"tier": "recommended",
 									"fit_reason": "Сильное совпадение по роли Lead PM в финтех, удаленка."
 								},
 								{
 									"ads_id": "tg:101:2",
 									"score": 70,
-									"tier": "consider",
 									"fit_reason": "Подходящий стек, но требуется частичный офис."
 								},
 								{
 									"ads_id": "tg:101:3",
 									"score": 30,
-									"tier": "reject",
 									"fit_reason": "Не профильная позиция (Junior QA)."
 								}
 							]
@@ -112,19 +109,15 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 		t.Fatalf("ClassifyJobs failed: %v", err)
 	}
 
-	if len(scoredJobs) != 2 { // reject should be filtered out from digest candidates
-		t.Fatalf("expected 2 scored matching jobs (excluding reject), got %d", len(scoredJobs))
+	if len(scoredJobs) != 2 { // score < 70 should be filtered out from digest candidates
+		t.Fatalf("expected 2 scored matching jobs (score >= 70), got %d", len(scoredJobs))
 	}
 
-	if scoredJobs[0].Tier != rank.TierRecommended {
-		t.Errorf("expected job 1 tier %s, got %s", rank.TierRecommended, scoredJobs[0].Tier)
-	}
 	if scoredJobs[0].Score != 90 {
 		t.Errorf("expected score 90, got %d", scoredJobs[0].Score)
 	}
-
-	if scoredJobs[1].Tier != rank.TierConsider {
-		t.Errorf("expected job 2 tier %s, got %s", rank.TierConsider, scoredJobs[1].Tier)
+	if scoredJobs[1].Score != 70 {
+		t.Errorf("expected score 70, got %d", scoredJobs[1].Score)
 	}
 }
 
@@ -154,7 +147,6 @@ func TestClassifyJobs_ProviderFailover(t *testing.T) {
 								{
 									"ads_id": "tg:201:1",
 									"score": 85,
-									"tier": "recommended",
 									"fit_reason": "Хороший матч"
 								}
 							]

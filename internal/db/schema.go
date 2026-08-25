@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS jobs (
     salary TEXT,
     body TEXT NOT NULL,
     score INTEGER,
-    tier TEXT,
     fit_reason TEXT,
     ranked_at TEXT
 );
@@ -89,7 +88,6 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	_, _ = db.ExecContext(ctx, "ALTER TABLE ads ADD COLUMN hh_id TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE ads ADD COLUMN tg_id TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN score INTEGER;")
-	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN tier TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN fit_reason TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN ranked_at TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_status TEXT;")

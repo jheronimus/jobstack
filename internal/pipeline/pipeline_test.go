@@ -34,7 +34,6 @@ func TestPipelineRunDeliversDigest(t *testing.T) {
 							"responsibilities": "- Lead product",
 							"work_mode": "remote",
 							"score": 95,
-							"tier": "recommended",
 							"fit_reason": "Great match"
 						}
 					]

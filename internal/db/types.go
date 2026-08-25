@@ -84,7 +84,6 @@ type Job struct {
 	Salary    string     `json:"salary,omitempty"`
 	Body      string     `json:"body"`
 	Score     *int       `json:"score,omitempty"`
-	Tier      string     `json:"tier,omitempty"`
 	FitReason string     `json:"fit_reason,omitempty"`
 	RankedAt  *time.Time `json:"ranked_at,omitempty"`
 	HHID      string     `json:"hh_id,omitempty"`
@@ -121,7 +120,6 @@ func (j *Job) SecondaryTGURL() string {
 type JobRanking struct {
 	AdsID     string    `json:"ads_id"`
 	Score     int       `json:"score"`
-	Tier      string    `json:"tier"`
 	FitReason string    `json:"fit_reason"`
 	RankedAt  time.Time `json:"ranked_at"`
 }

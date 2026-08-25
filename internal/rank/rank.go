@@ -147,7 +147,6 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 				)
 
 				for _, item := range evalResp.AllItems() {
-					tier := item.NormalizedTier()
 					id := item.ID()
 					origJob, exists := jobsMap[id]
 					if !exists && len(chunk) == 1 {
@@ -160,12 +159,11 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 					chunkRankings = append(chunkRankings, db.JobRanking{
 						AdsID:     origJob.AdsID,
 						Score:     item.Score,
-						Tier:      string(tier),
 						FitReason: strings.TrimSpace(item.Rationale()),
 						RankedAt:  now,
 					})
 
-					if tier == TierReject || item.Score < 70 {
+					if item.Score < 70 {
 						continue
 					}
 
@@ -173,7 +171,6 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 					chunkScored = append(chunkScored, ScoredJob{
 						Job:         origJob,
 						Score:       item.Score,
-						Tier:        tier,
 						FitReason:   strings.TrimSpace(item.Rationale()),
 						Concerns:    strings.TrimSpace(item.RiskSummary()),
 						OriginURL:   originURL,
@@ -298,7 +295,6 @@ const rankJSONSchema = `Верни результат строго в виде J
     {
       "fingerprint": "...",
       "score": 85,
-      "tier": "recommended",
       "fit_reason": "..."
     }
   ]

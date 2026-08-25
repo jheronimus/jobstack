@@ -385,7 +385,6 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 		{
 			AdsID:     "hh:501",
 			Score:     95,
-			Tier:      "recommended",
 			FitReason: "Great product leadership match",
 			RankedAt:  now,
 		},
@@ -400,7 +399,7 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 		t.Errorf("expected 1 unranked job after saving, got %d", unrankedCountAfter)
 	}
 
-	// Verify loaded job has score and tier
+	// Verify loaded job has score
 	savedJob, err := st.GetJobByAdsID(ctx, "hh:501")
 	if err != nil || savedJob == nil {
 		t.Fatalf("GetJobByAdsID failed: %v", err)
@@ -408,8 +407,8 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 	if savedJob.Score == nil || *savedJob.Score != 95 {
 		t.Errorf("expected score 95, got %v", savedJob.Score)
 	}
-	if savedJob.Tier != "recommended" {
-		t.Errorf("expected tier 'recommended', got %q", savedJob.Tier)
+	if savedJob.FitReason != "Great product leadership match" {
+		t.Errorf("expected fit_reason 'Great product leadership match', got %q", savedJob.FitReason)
 	}
 }
 

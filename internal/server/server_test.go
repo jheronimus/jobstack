@@ -92,14 +92,12 @@ func setupTestStore(t *testing.T) *db.Store {
 		{
 			AdsID:     "tg:1001:1",
 			Score:     92,
-			Tier:      "recommended",
 			FitReason: "Great leadership match in product",
 			RankedAt:  now,
 		},
 		{
 			AdsID:     "hh:2002",
 			Score:     78,
-			Tier:      "consider",
 			FitReason: "Solid marketing alignment",
 			RankedAt:  now,
 		},

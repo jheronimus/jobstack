@@ -7,18 +7,10 @@ import (
 	"jobstack/internal/db"
 )
 
-const (
-	TierRecommended = "recommended" // "Рекомендую"
-	TierConsider    = "consider"    // "Можно рассмотреть"
-	TierFallback    = "fallback"    // "На всякий случай"
-	TierReject      = "reject"
-)
-
 // ScoredJob represents a job vacancy evaluated and scored by the LLM ranking prompt.
 type ScoredJob struct {
 	Job         db.Job `json:"job"`
 	Score       int    `json:"score"`
-	Tier        string `json:"tier"`
 	FitReason   string `json:"fit_reason"`
 	Concerns    string `json:"concerns,omitempty"`
 	OriginURL   string `json:"origin_url"`
@@ -30,7 +22,6 @@ type EvaluationItem struct {
 	AdsID       string   `json:"ads_id"`
 	Fingerprint string   `json:"fingerprint"`
 	Score       int      `json:"score"`
-	Tier        string   `json:"tier"`
 	Fit         string   `json:"fit"`
 	Track       string   `json:"track,omitempty"`
 	FitReason   string   `json:"fit_reason"`
@@ -45,32 +36,6 @@ func (item *EvaluationItem) ID() string {
 		return item.AdsID
 	}
 	return item.Fingerprint
-}
-
-// NormalizedTier resolves "strong"/"moderate"/"weak" or "recommended"/"consider"/"fallback".
-func (item *EvaluationItem) NormalizedTier() string {
-	fit := strings.ToLower(strings.TrimSpace(item.Fit))
-	tier := strings.ToLower(strings.TrimSpace(item.Tier))
-
-	switch {
-	case fit == "strong" || tier == "recommended":
-		return TierRecommended
-	case fit == "moderate" || tier == "consider":
-		return TierConsider
-	case fit == "weak" || tier == "fallback":
-		return TierFallback
-	case fit == "reject" || tier == "reject":
-		return TierReject
-	default:
-		if item.Score >= 85 {
-			return TierRecommended
-		} else if item.Score >= 65 {
-			return TierConsider
-		} else if item.Score >= 40 {
-			return TierFallback
-		}
-		return TierReject
-	}
 }
 
 // Rationale returns formatted reason strings.
