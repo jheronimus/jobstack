@@ -469,3 +469,21 @@ func TestTelegramBrowser_Unauthorized(t *testing.T) {
 	}
 }
 
+func TestTelegramExport_Unauthorized(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(), // empty dir -> not authorized
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/telegram/channels/export", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected HTTP 401, got %d", rec.Code)
+	}
+}
+
+

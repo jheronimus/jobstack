@@ -5,14 +5,19 @@
 {{ end }}
 
 <div class="tg-browser-container">
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.5rem;">
     <div style="font-size: 0.9rem; color: var(--text-secondary);">
       Всего папок: <strong>{{ len .Folders }}</strong>
     </div>
-    <button type="button" class="btn btn-secondary btn-sm" hx-get="api/telegram/browser" hx-target="#tg-channels-browser" hx-indicator="#browser-spinner">
-      <span id="browser-spinner" class="htmx-indicator spinner" style="display:none; width:12px; height:12px; margin-right:4px;"></span>
-      🔄 Обновить список каналов
-    </button>
+    <div style="display: flex; gap: 0.5rem; align-items: center;">
+      <a href="api/telegram/channels/export" download="telegram_channels.md" class="btn btn-secondary btn-sm" style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.35rem;">
+        📥 Скачать список (.md)
+      </a>
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="api/telegram/browser" hx-target="#tg-channels-browser" hx-indicator="#browser-spinner">
+        <span id="browser-spinner" class="htmx-indicator spinner" style="display:none; width:12px; height:12px; margin-right:4px;"></span>
+        🔄 Обновить список каналов
+      </button>
+    </div>
   </div>
 
   {{ range .Folders }}

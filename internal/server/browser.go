@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	tgfetch "jobstack/internal/fetch/telegram"
 )
@@ -119,3 +121,66 @@ func (s *Server) handleTelegramLeaveChannel(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`<!-- left channel -->`))
 }
+
+func (s *Server) handleTelegramExportChannels(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+	if !status.IsAuthorized {
+		http.Error(w, "сессия Telegram не активна", http.StatusUnauthorized)
+		return
+	}
+
+	cfg := s.tgClientConfig(ctx)
+	fetcher := tgfetch.NewFetcher(cfg)
+
+	data, err := fetcher.GetBrowserData(ctx)
+	if err != nil {
+		http.Error(w, "ошибка загрузки каналов: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	var sb strings.Builder
+	nowStr := time.Now().In(AppLocation).Format("02.01.2006, 15:04")
+	sb.WriteString(fmt.Sprintf("# Telegram-каналы (Jobstack)\n\n*Экспортировано: %s*\n\n", nowStr))
+
+	totalChannels := 0
+	for _, folder := range data.Folders {
+		sb.WriteString(fmt.Sprintf("## 📁 %s (%d)\n\n", folder.Title, len(folder.Channels)))
+		for _, ch := range folder.Channels {
+			totalChannels++
+			link := ch.Link
+			if link == "" {
+				link = fmt.Sprintf("https://t.me/c/%d/1", ch.ID)
+			}
+			if ch.Username != "" {
+				sb.WriteString(fmt.Sprintf("- [%s](%s) (`@%s`)\n", ch.Title, link, ch.Username))
+			} else {
+				sb.WriteString(fmt.Sprintf("- [%s](%s)\n", ch.Title, link))
+			}
+		}
+		sb.WriteString("\n")
+	}
+
+	if len(data.Unassigned) > 0 {
+		sb.WriteString(fmt.Sprintf("## 📂 Без папки / Не распределённые (%d)\n\n", len(data.Unassigned)))
+		for _, ch := range data.Unassigned {
+			totalChannels++
+			link := ch.Link
+			if link == "" {
+				link = fmt.Sprintf("https://t.me/c/%d/1", ch.ID)
+			}
+			if ch.Username != "" {
+				sb.WriteString(fmt.Sprintf("- [%s](%s) (`@%s`)\n", ch.Title, link, ch.Username))
+			} else {
+				sb.WriteString(fmt.Sprintf("- [%s](%s)\n", ch.Title, link))
+			}
+		}
+		sb.WriteString("\n")
+	}
+
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", "attachment; filename=\"telegram_channels.md\"")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(sb.String()))
+}
+
