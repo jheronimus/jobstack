@@ -435,8 +435,43 @@
 
     <!-- TAB 5: AI SETTINGS -->
     <div id="settings-tab" class="tab-content {{ if eq .ActiveTab "settings" }}active{{ end }}">
-      <h2 class="section-title">AI-провайдер</h2>
-      <form hx-post="api/providers/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
+      <h2 class="section-title">Промпты AI</h2>
+
+      <!-- 1. Фильтры -->
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+        <input type="hidden" name="key" value="filter_prompt">
+        <div class="form-group">
+          <label>Фильтры</label>
+          <span class="form-hint">Инструкции по фильтрации сырых объявлений и извлечению полей. JSON-схема ответа фиксирована и добавляется автоматически.</span>
+          <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить промпт фильтрации</button>
+      </form>
+
+      <!-- 2. Ранжирование -->
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+        <input type="hidden" name="key" value="rank_prompt">
+        <div class="form-group">
+          <label>Ранжирование</label>
+          <span class="form-hint">Инструкции по оценке релевантности и классификации вакансий по тирам. JSON-схема ответа фиксирована и добавляется автоматически.</span>
+          <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
+      </form>
+
+      <!-- 3. Составление дайджеста -->
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 2rem;">
+        <input type="hidden" name="key" value="digest_prompt">
+        <div class="form-group">
+          <label>Составление дайджеста</label>
+          <span class="form-hint">Инструкции по формированию и структуре итогового дайджеста для кандидата.</span>
+          <textarea name="value" rows="6">{{ .DigestPrompt }}</textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary">Сохранить промпт дайджеста</button>
+      </form>
+
+      <h2 class="section-title">Настройки модели</h2>
+      <form hx-post="api/providers/save" hx-target="#action-banner">
         <div class="form-row">
           <label>Имя провайдера</label>
           <input type="text" name="name" value="{{ .AIProvider }}" placeholder="OpenCode Go">
@@ -453,57 +488,7 @@
           <label>API-ключ</label>
           <input type="password" name="api_key" value="{{ .AIAPIKey }}" placeholder="sk-...">
         </div>
-        <button type="submit" class="btn">Сохранить провайдера</button>
-      </form>
-
-      <h2 class="section-title">Критерии поиска и расписание</h2>
-      <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
-        <div class="form-row">
-          <label>Время ежедневной отправки дайджеста (HH:MM по GMT+3)</label>
-          <input type="text" name="schedule" value="{{ .ScheduleTime }}" placeholder="11:00" style="max-width: 150px;">
-        </div>
-        <div class="form-row">
-          <label>Целевые роли (через запятую)</label>
-          <input type="text" name="target_roles" value="{{ .TargetRoles }}" placeholder="Head of Product, Product Manager, CPO">
-        </div>
-        <div class="form-row">
-          <label>Целевые домены</label>
-          <input type="text" name="target_domains" value="{{ .TargetDomains }}" placeholder="Fintech, Media, B2C Mobile">
-        </div>
-        <div class="form-row">
-          <label>Минимальная зарплата</label>
-          <input type="text" name="min_salary" value="{{ .MinSalary }}" placeholder="200000 ₽ / 3000 $">
-        </div>
-        <div class="form-row">
-          <label>Формат работы</label>
-          <input type="text" name="work_mode" value="{{ .WorkMode }}" placeholder="remote, hybrid">
-        </div>
-        <div class="form-group">
-          <label>Рубрика оценки</label>
-          <textarea name="scoring_rubric" rows="3" placeholder="Критерии и веса для оценки">{{ .ScoringRubric }}</textarea>
-        </div>
-        <button type="submit" class="btn">Сохранить критерии</button>
-      </form>
-
-      <h2 class="section-title">Промпты AI</h2>
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
-        <input type="hidden" name="key" value="filter_prompt">
-        <div class="form-group">
-          <label>Промпт фильтрации и нормализации</label>
-          <span class="form-hint">Инструкции по извлечению полей. JSON-схема ответа фиксирована и добавляется автоматически.</span>
-          <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
-        </div>
-        <button type="submit" class="btn btn-secondary">Сохранить промпт фильтрации</button>
-      </form>
-
-      <form hx-post="settings/prompt" hx-target="#action-banner">
-        <input type="hidden" name="key" value="rank_prompt">
-        <div class="form-group">
-          <label>Промпт ранжирования и оценки</label>
-          <span class="form-hint">Инструкции по скорингу и тирам. JSON-схема ответа фиксирована и добавляется автоматически.</span>
-          <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
-        </div>
-        <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
+        <button type="submit" class="btn">Сохранить настройки модели</button>
       </form>
     </div>
   </div>

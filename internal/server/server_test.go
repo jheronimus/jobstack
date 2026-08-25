@@ -245,13 +245,16 @@ func TestRenderSettingsTabs(t *testing.T) {
 		{
 			tab: "settings",
 			expected: []string{
-				"AI-провайдер",
+				"Промпты AI",
+				"Фильтры",
+				"filter_prompt",
+				"Ранжирование",
+				"rank_prompt",
+				"Составление дайджеста",
+				"digest_prompt",
+				"Настройки модели",
 				"OpenCode Go",
 				"ox-alpha-free",
-				"Критерии поиска и расписание",
-				"Промпты AI",
-				"filter_prompt",
-				"rank_prompt",
 			},
 		},
 	}

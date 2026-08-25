@@ -86,6 +86,7 @@ type ReportViewData struct {
 	ScoringRubric  string
 	FilterPrompt   string
 	RankPrompt     string
+	DigestPrompt   string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -209,6 +210,12 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
 	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
 	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
+	digestPrompt, _ := s.st.GetSetting(ctx, "digest_prompt")
+	if digestPrompt == "" {
+		digestPrompt = `Ты составляешь итоговый дайджест вакансий для отправки кандидату в Telegram.
+Сгруппируй вакансии по разделам: Рекомендую, Можно рассмотреть, На всякий случай.
+Для каждой вакансии выдели ключевую суть: должность, компания, формат работы, зарплата (если указана), ключевые задачи и краткое обоснование, почему вакансия подходит кандидату.`
+	}
 
 	nextHours := calculateHoursUntil(now, schedule)
 
@@ -305,6 +312,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		ScoringRubric: scoringRubric,
 		FilterPrompt:  filterPrompt,
 		RankPrompt:    rankPrompt,
+		DigestPrompt:  digestPrompt,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,
