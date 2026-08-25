@@ -191,12 +191,10 @@ func TestRenderDigestTab(t *testing.T) {
 	// Verify digest content and rendered vacancy cards
 	expectedFragments := []string{
 		"Последний сформированный дайджест",
-		"⭐ Рекомендую",
 		"Head of Product",
 		"Acme Corp",
 		"350 000 ₽",
 		"Great leadership match in product",
-		"👍 Можно рассмотреть",
 		"Product Marketing Lead",
 		"Tech Solutions",
 		"Показать исходный Telegram HTML текст",
@@ -250,8 +248,6 @@ func TestRenderSettingsTabs(t *testing.T) {
 				"filter_prompt",
 				"Ранжирование",
 				"rank_prompt",
-				"Составление дайджеста",
-				"digest_prompt",
 				"Настройки модели",
 				"OpenCode Go",
 				"ox-alpha-free",

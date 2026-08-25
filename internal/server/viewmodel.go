@@ -62,9 +62,7 @@ type ReportViewData struct {
 	LastDigestAgo    string
 	LastDigestStatus string
 	TotalDigestJobs  int
-	RecommendedJobs  []digest.DigestItem
-	ConsiderJobs     []digest.DigestItem
-	FallbackJobs     []digest.DigestItem
+	DigestJobs       []digest.DigestItem
 	RawDigestText    string
 
 	// Telegram Tab
@@ -79,14 +77,13 @@ type ReportViewData struct {
 	HHQueries string
 
 	// AI Settings Tab
-	TargetRoles    string
-	TargetDomains  string
-	MinSalary      string
-	WorkMode       string
-	ScoringRubric  string
-	FilterPrompt   string
-	RankPrompt     string
-	DigestPrompt   string
+	TargetRoles   string
+	TargetDomains string
+	MinSalary     string
+	WorkMode      string
+	ScoringRubric string
+	FilterPrompt  string
+	RankPrompt    string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -148,7 +145,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	scored := digest.JobsToScoredJobs(rankedJobs)
 	digestVM := digest.BuildViewModel(scored)
 
-	totalDigestJobs := len(digestVM.Recommended) + len(digestVM.Consider) + len(digestVM.Fallback)
+	totalDigestJobs := len(digestVM.Items)
 
 	// Telegram status
 	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
@@ -210,12 +207,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
 	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
 	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
-	digestPrompt, _ := s.st.GetSetting(ctx, "digest_prompt")
-	if digestPrompt == "" {
-		digestPrompt = `Ты составляешь итоговый дайджест вакансий для отправки кандидату в Telegram.
-Сгруппируй вакансии по разделам: Рекомендую, Можно рассмотреть, На всякий случай.
-Для каждой вакансии выдели ключевую суть: должность, компания, формат работы, зарплата (если указана), ключевые задачи и краткое обоснование, почему вакансия подходит кандидату.`
-	}
 
 	nextHours := calculateHoursUntil(now, schedule)
 
@@ -291,9 +282,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		LastDigestAgo:    lastDigestAgo,
 		LastDigestStatus: lastDigestStatus,
 		TotalDigestJobs:  totalDigestJobs,
-		RecommendedJobs:  digestVM.Recommended,
-		ConsiderJobs:     digestVM.Consider,
-		FallbackJobs:     digestVM.Fallback,
+		DigestJobs:       digestVM.Items,
 		RawDigestText:    rawDigestText,
 
 		TgChannelsRaw: tgChannelsRaw,
@@ -312,7 +301,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		ScoringRubric: scoringRubric,
 		FilterPrompt:  filterPrompt,
 		RankPrompt:    rankPrompt,
-		DigestPrompt:  digestPrompt,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,

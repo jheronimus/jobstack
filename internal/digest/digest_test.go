@@ -59,14 +59,14 @@ func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	jobs := sampleJobs()
 	text := digest.Format(jobs)
 
-	if !strings.Contains(text, "<b>Рекомендую</b>") {
-		t.Error("expected '<b>Рекомендую</b>' section header")
+	if !strings.Contains(text, "<b>Lead Product Manager (95%)</b>") {
+		t.Errorf("expected '<b>Lead Product Manager (95%%)</b>' in header, got: %s", text)
 	}
-	if !strings.Contains(text, "<b>Можно рассмотреть</b>") {
-		t.Error("expected '<b>Можно рассмотреть</b>' section header")
+	if !strings.Contains(text, "<b>Product Manager (75%)</b>") {
+		t.Errorf("expected '<b>Product Manager (75%%)</b>' in header, got: %s", text)
 	}
-	if !strings.Contains(text, "<b>На всякий случай</b>") {
-		t.Error("expected '<b>На всякий случай</b>' section header")
+	if !strings.Contains(text, "<b>Маркетинговый аналитик (55%)</b>") {
+		t.Errorf("expected '<b>Маркетинговый аналитик (55%%)</b>' in header, got: %s", text)
 	}
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Error("expected Fintech Startup job details")
@@ -83,36 +83,20 @@ func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 	jobs := sampleJobs()
 	text := digest.FormatFull(jobs)
 
-	if !strings.Contains(text, "Lead Product Manager") {
-		t.Errorf("expected Lead Product Manager in full digest, got: %s", text)
+	if !strings.Contains(text, "<b>Lead Product Manager (95%)</b>") {
+		t.Errorf("expected Lead Product Manager (95%%) in full digest, got: %s", text)
 	}
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Errorf("expected Fintech Startup in full digest, got: %s", text)
 	}
 }
 
-func TestFormat_EmptyTierPlaceholder(t *testing.T) {
-	jobs := []rank.ScoredJob{
-		{
-			Job: db.Job{
-				AdsID:    "tg:101:1",
-				Title:    "Head of Product",
-				Employer: "ScaleUp",
-				WorkMode: "remote",
-			},
-			Score:     92,
-			Tier:      rank.TierRecommended,
-			FitReason: "Сильный управленческий матч.",
-		},
-	}
-
+func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
+	jobs := []rank.ScoredJob{}
 	text := digest.Format(jobs)
 
-	if !strings.Contains(text, "<b>Рекомендую</b>") {
-		t.Error("expected '<b>Рекомендую</b>' section")
-	}
 	if !strings.Contains(text, "Нет подходящих вакансий.") {
-		t.Error("expected empty placeholder for unpopulated tiers")
+		t.Error("expected empty placeholder when no jobs available")
 	}
 }
 

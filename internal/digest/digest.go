@@ -13,10 +13,8 @@ import (
 
 // DigestViewModel represents the top-level data context passed to the Go template.
 type DigestViewModel struct {
-	Recommended []DigestItem
-	Consider    []DigestItem
-	Fallback    []DigestItem
-	Omitted     int
+	Items   []DigestItem
+	Omitted int
 }
 
 // DigestItem represents a single formatted job entry in the template.
@@ -34,46 +32,10 @@ type DigestItem struct {
 }
 
 // DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
-const DefaultDigestTemplate = `<b>Рекомендую</b>
+const DefaultDigestTemplate = `{{- if .Items }}
+{{- range .Items }}
 
-{{- if .Recommended }}
-{{- range .Recommended }}
-
-<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
-
-{{ range .Responsibilities }}• {{ . }}
-{{ end }}
-<i>{{ .FitReason }}</i>
-
-🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
-{{- end }}
-{{- else }}
-Нет подходящих вакансий.
-{{- end }}
-
-<b>Можно рассмотреть</b>
-
-{{- if .Consider }}
-{{- range .Consider }}
-
-<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
-
-{{ range .Responsibilities }}• {{ . }}
-{{ end }}
-<i>{{ .FitReason }}</i>
-
-🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
-{{- end }}
-{{- else }}
-Нет подходящих вакансий.
-{{- end }}
-
-<b>На всякий случай</b>
-
-{{- if .Fallback }}
-{{- range .Fallback }}
-
-<b>{{ .Title }}</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
+<b>{{ .Title }} ({{ .Score }}%)</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
 
 {{ range .Responsibilities }}• {{ . }}
 {{ end }}
@@ -90,31 +52,16 @@ const DefaultDigestTemplate = `<b>Рекомендую</b>
 {{- end }}
 `
 
-// BuildViewModel separates scored jobs into tier categories for rendering.
+// BuildViewModel converts scored jobs into DigestItems for template rendering.
 func BuildViewModel(jobs []rank.ScoredJob) DigestViewModel {
-	var (
-		recommended []DigestItem
-		consider    []DigestItem
-		fallback    []DigestItem
-	)
-
+	var items []DigestItem
 	for _, j := range jobs {
-		item := ToDigestItem(j)
-		switch j.Tier {
-		case rank.TierRecommended:
-			recommended = append(recommended, item)
-		case rank.TierConsider:
-			consider = append(consider, item)
-		case rank.TierFallback:
-			fallback = append(fallback, item)
-		}
+		items = append(items, ToDigestItem(j))
 	}
 
 	return DigestViewModel{
-		Recommended: recommended,
-		Consider:    consider,
-		Fallback:    fallback,
-		Omitted:     0,
+		Items:   items,
+		Omitted: 0,
 	}
 }
 
@@ -135,20 +82,18 @@ func FormatFull(jobs []rank.ScoredJob) string {
 func Format(jobs []rank.ScoredJob) string {
 	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
-	vm := BuildViewModel(jobs)
-	recommended := vm.Recommended
-	consider := vm.Consider
-	fallback := vm.Fallback
+	items := make([]DigestItem, len(jobs))
+	for i, j := range jobs {
+		items[i] = ToDigestItem(j)
+	}
 
 	totalJobs := len(jobs)
 	omittedCount := 0
 
 	for {
 		curVM := DigestViewModel{
-			Recommended: recommended,
-			Consider:    consider,
-			Fallback:    fallback,
-			Omitted:     omittedCount,
+			Items:   items,
+			Omitted: omittedCount,
 		}
 
 		var buf bytes.Buffer
@@ -158,19 +103,13 @@ func Format(jobs []rank.ScoredJob) string {
 		}
 
 		rendered := strings.TrimSpace(buf.String())
-		if len([]rune(rendered)) <= 4000 || (len(recommended) == 0 && len(consider) == 0 && len(fallback) == 0) {
+		if len([]rune(rendered)) <= 4000 || len(items) == 0 {
 			return rendered
 		}
 
-		// Trim lowest priority job to respect character limits
-		if len(fallback) > 0 {
-			fallback = fallback[:len(fallback)-1]
-		} else if len(consider) > 0 {
-			consider = consider[:len(consider)-1]
-		} else if len(recommended) > 0 {
-			recommended = recommended[:len(recommended)-1]
-		}
-		omittedCount = totalJobs - (len(recommended) + len(consider) + len(fallback))
+		// Trim lowest priority job (last in sorted slice) to respect character limits
+		items = items[:len(items)-1]
+		omittedCount = totalJobs - len(items)
 	}
 }
 

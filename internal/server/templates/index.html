@@ -220,87 +220,12 @@
       {{ if .HasDigest }}
         <p class="section-desc">
           Сформирован: <strong>{{ .LastDigestAgo }}</strong> ({{ .LastDigestTime }}).
-          Всего отобрано вакансий: <strong>{{ .TotalDigestJobs }}</strong>
-          (⭐ Рекомендую: <strong>{{ len .RecommendedJobs }}</strong>,
-           👍 Можно рассмотреть: <strong>{{ len .ConsiderJobs }}</strong>,
-           📁 На всякий случай: <strong>{{ len .FallbackJobs }}</strong>).
+          Всего отобрано вакансий: <strong>{{ .TotalDigestJobs }}</strong>.
         </p>
 
-        <!-- Recommended Jobs -->
-        {{ if .RecommendedJobs }}
-          <h3 class="digest-tier-heading">⭐ Рекомендую ({{ len .RecommendedJobs }})</h3>
+        {{ if .DigestJobs }}
           <div class="vacancy-list">
-            {{ range .RecommendedJobs }}
-              <div class="vacancy-card">
-                <div class="vacancy-header">
-                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
-                </div>
-                <div class="vacancy-meta">
-                  {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
-                  {{ if .WorkMode }}<span class="vacancy-meta-item">📍 {{ .WorkMode }}</span>{{ end }}
-                  {{ if .Salary }}<span class="vacancy-meta-item salary-tag">💰 {{ .Salary }}</span>{{ end }}
-                </div>
-                {{ if .FitReason }}
-                  <div class="vacancy-fit">💡 {{ .FitReason }}</div>
-                {{ end }}
-                {{ if .Responsibilities }}
-                  <ul class="vacancy-bullets">
-                    {{ range .Responsibilities }}
-                      <li>{{ . }}</li>
-                    {{ end }}
-                  </ul>
-                {{ end }}
-                {{ if .OriginURL }}
-                  <div class="vacancy-footer">
-                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
-                  </div>
-                {{ end }}
-              </div>
-            {{ end }}
-          </div>
-        {{ end }}
-
-        <!-- Consider Jobs -->
-        {{ if .ConsiderJobs }}
-          <h3 class="digest-tier-heading">👍 Можно рассмотреть ({{ len .ConsiderJobs }})</h3>
-          <div class="vacancy-list">
-            {{ range .ConsiderJobs }}
-              <div class="vacancy-card">
-                <div class="vacancy-header">
-                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
-                </div>
-                <div class="vacancy-meta">
-                  {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
-                  {{ if .WorkMode }}<span class="vacancy-meta-item">📍 {{ .WorkMode }}</span>{{ end }}
-                  {{ if .Salary }}<span class="vacancy-meta-item salary-tag">💰 {{ .Salary }}</span>{{ end }}
-                </div>
-                {{ if .FitReason }}
-                  <div class="vacancy-fit">💡 {{ .FitReason }}</div>
-                {{ end }}
-                {{ if .Responsibilities }}
-                  <ul class="vacancy-bullets">
-                    {{ range .Responsibilities }}
-                      <li>{{ . }}</li>
-                    {{ end }}
-                  </ul>
-                {{ end }}
-                {{ if .OriginURL }}
-                  <div class="vacancy-footer">
-                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
-                  </div>
-                {{ end }}
-              </div>
-            {{ end }}
-          </div>
-        {{ end }}
-
-        <!-- Fallback Jobs -->
-        {{ if .FallbackJobs }}
-          <h3 class="digest-tier-heading">📁 На всякий случай ({{ len .FallbackJobs }})</h3>
-          <div class="vacancy-list">
-            {{ range .FallbackJobs }}
+            {{ range .DigestJobs }}
               <div class="vacancy-card">
                 <div class="vacancy-header">
                   <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
@@ -449,25 +374,14 @@
       </form>
 
       <!-- 2. Ранжирование -->
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
+      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 2rem;">
         <input type="hidden" name="key" value="rank_prompt">
         <div class="form-group">
           <label>Ранжирование</label>
-          <span class="form-hint">Инструкции по оценке релевантности и классификации вакансий по тирам. JSON-схема ответа фиксирована и добавляется автоматически.</span>
+          <span class="form-hint">Инструкции по оценке релевантности и скорингу вакансий. JSON-схема ответа фиксирована и добавляется автоматически.</span>
           <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
         </div>
         <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
-      </form>
-
-      <!-- 3. Составление дайджеста -->
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 2rem;">
-        <input type="hidden" name="key" value="digest_prompt">
-        <div class="form-group">
-          <label>Составление дайджеста</label>
-          <span class="form-hint">Инструкции по формированию и структуре итогового дайджеста для кандидата.</span>
-          <textarea name="value" rows="6">{{ .DigestPrompt }}</textarea>
-        </div>
-        <button type="submit" class="btn btn-secondary">Сохранить промпт дайджеста</button>
       </form>
 
       <h2 class="section-title">Настройки модели</h2>
