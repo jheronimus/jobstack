@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Jobstack Control Panel</title>
+  <title>Панель управления Jobstack</title>
   <link rel="stylesheet" href="static/style.css">
   <script src="static/htmx.min.js"></script>
 </head>
@@ -22,11 +22,11 @@
     <div id="action-banner"></div>
 
     <nav class="tabs" aria-label="Primary">
-      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Dashboard</a>
-      <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Digest</a>
+      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Панель</a>
+      <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Дайджест</a>
       <a href="?tab=telegram" class="tab-btn {{ if eq .ActiveTab "telegram" }}active{{ end }}">Telegram</a>
       <a href="?tab=headhunter" class="tab-btn {{ if eq .ActiveTab "headhunter" }}active{{ end }}">HeadHunter</a>
-      <a href="?tab=settings" class="tab-btn {{ if eq .ActiveTab "settings" }}active{{ end }}">AI Settings</a>
+      <a href="?tab=settings" class="tab-btn {{ if eq .ActiveTab "settings" }}active{{ end }}">Настройки AI</a>
     </nav>
 
     <!-- TAB 1: DASHBOARD -->
@@ -37,7 +37,7 @@
         <!-- AI Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">AI Gateway</span>
+            <span class="status-title">AI-шлюз</span>
             <span class="status-badge {{ if .AIActive }}ok{{ else }}warn{{ end }}">
               {{ if .AIActive }}Подключен{{ else }}Не настроен{{ end }}
             </span>
@@ -51,7 +51,7 @@
         <!-- Telegram Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Telegram MTProto</span>
+            <span class="status-title">Telegram (MTProto)</span>
             <span class="status-badge {{ if .TelegramSessionActive }}ok{{ else }}warn{{ end }}">
               {{ if .TelegramSessionActive }}Авторизован{{ else }}Требует вход{{ end }}
             </span>
@@ -79,17 +79,17 @@
         <!-- Ingestion & Pipeline Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Данные и Очереди</span>
-            <span class="status-badge ok">OK</span>
+            <span class="status-title">Очереди и база данных</span>
+            <span class="status-badge ok">В норме</span>
           </div>
           <div class="status-message">
-            В очереди (raw ads): <strong>{{ .PendingAdsCount }}</strong><br>
-            В базе (jobs): <strong>{{ .TotalJobsCount }}</strong>
+            В очереди (сырые посты): <strong>{{ .PendingAdsCount }}</strong><br>
+            В базе (вакансии): <strong>{{ .TotalJobsCount }}</strong>
           </div>
         </div>
       </div>
 
-      <h2 class="section-title">Планировщик задач (Scheduler)</h2>
+      <h2 class="section-title">Планировщик задач</h2>
       <div class="table-responsive">
         <table class="run-log-table">
           <thead>
@@ -103,56 +103,56 @@
           <tbody>
             <tr>
               <td>
-                <strong>Telegram Ingestion</strong>
+                <strong>Сбор из Telegram</strong>
                 <div class="status-message">Сбор постов из Telegram каналов и папок</div>
               </td>
               <td>Каждый час</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td><span class="status-badge ok">Активен</span></td>
             </tr>
             <tr>
               <td>
-                <strong>HeadHunter Ingestion</strong>
+                <strong>Сбор из HeadHunter</strong>
                 <div class="status-message">Поиск вакансий по поисковым фразам</div>
               </td>
               <td>Каждый час</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td><span class="status-badge ok">Активен</span></td>
             </tr>
             <tr>
               <td>
-                <strong>Filter & Normalization</strong>
+                <strong>Фильтрация и нормализация</strong>
                 <div class="status-message">Фильтрация сырых объявлений и извлечение полей через LLM</div>
               </td>
               <td>Каждые 2 мин (Очередь: {{ .PendingAdsCount }})</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td><span class="status-badge ok">Готов</span></td>
             </tr>
             <tr>
               <td>
-                <strong>Rank & Scoring</strong>
+                <strong>Ранжирование и оценка</strong>
                 <div class="status-message">Оценка релевантности и классификация по тирам</div>
               </td>
               <td>По требованию (Неоцененных: {{ .UnrankedJobsCount }})</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td><span class="status-badge ok">Готов</span></td>
             </tr>
             <tr>
               <td>
-                <strong>Daily Digest Delivery</strong>
+                <strong>Отправка ежедневного дайджеста</strong>
                 <div class="status-message">Сборка и отправка дайджеста в Telegram</div>
               </td>
               <td>Ежедневно в {{ .ScheduleTime }} (через {{ .NextDigestInHours }} ч.)</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/trigger-digest" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/trigger-digest" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td>
                 <span class="status-badge ok">Последний: {{ .LastDigestAgo }}</span>
@@ -160,12 +160,12 @@
             </tr>
             <tr>
               <td>
-                <strong>HeadHunter Auto-Raise</strong>
+                <strong>Авто-поднятие на HeadHunter</strong>
                 <div class="status-message">Фоновое поднятие резюме с рандомизацией</div>
               </td>
               <td>~Раз в 4 часа</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/raise" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/raise" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td>
                 {{ if .HHRaiseEnabled }}<span class="status-badge ok">Включено</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
@@ -173,12 +173,12 @@
             </tr>
             <tr>
               <td>
-                <strong>HeadHunter Activity Refresh</strong>
+                <strong>Прокачка активности HeadHunter</strong>
                 <div class="status-message">Симуляция активности кандидата</div>
               </td>
               <td>~Раз в 6 часов</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶ Run now</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶ Запустить</button>
               </td>
               <td>
                 {{ if .HHRefreshEnabled }}<span class="status-badge ok">Цель {{ .HHRefreshTargetPercent }}%</span>{{ else }}<span class="status-badge checking">Выключено</span>{{ end }}
@@ -215,7 +215,7 @@
               <div class="vacancy-card">
                 <div class="vacancy-header">
                   <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
                 </div>
                 <div class="vacancy-meta">
                   {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
@@ -250,7 +250,7 @@
               <div class="vacancy-card">
                 <div class="vacancy-header">
                   <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
                 </div>
                 <div class="vacancy-meta">
                   {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
@@ -285,7 +285,7 @@
               <div class="vacancy-card">
                 <div class="vacancy-header">
                   <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Матч {{ .Score }}%</span>{{ end }}
+                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
                 </div>
                 <div class="vacancy-meta">
                   {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
@@ -323,7 +323,7 @@
       {{ else }}
         <div class="empty-state">
           <h3>Дайджест еще не сформирован</h3>
-          <p>Вы можете запустить сбор и формирование дайджеста на вкладке <a href="?tab=dashboard" style="color: var(--accent-purple);">Dashboard</a>.</p>
+          <p>Вы можете запустить сбор и формирование дайджеста на вкладке <a href="?tab=dashboard" style="color: var(--accent-purple);">Панель</a>.</p>
         </div>
       {{ end }}
     </div>
@@ -348,22 +348,22 @@
         <button type="submit" class="btn">Сохранить список каналов</button>
       </form>
 
-      <h2 class="section-title">Настройки Telegram Бота и API</h2>
+      <h2 class="section-title">Настройки Telegram-бота и API</h2>
       <form hx-post="settings/save" hx-target="#action-banner">
         <div class="form-row">
-          <label>Telegram Bot Token (от @BotFather)</label>
+          <label>Токен Telegram-бота (от @BotFather)</label>
           <input type="password" name="telegram_token" value="{{ .TgBotToken }}" placeholder="123456:ABC-DEF...">
         </div>
         <div class="form-row">
-          <label>Telegram Chat ID (куда слать дайджест)</label>
+          <label>ID Telegram-чата (куда слать дайджест)</label>
           <input type="text" name="telegram_chat_id" value="{{ .TgChatID }}" placeholder="123456789">
         </div>
         <div class="form-row">
-          <label>Telegram App API ID (my.telegram.org)</label>
+          <label>App API ID (от my.telegram.org)</label>
           <input type="text" name="tg_api_id" value="{{ .TgAppID }}" placeholder="1234567">
         </div>
         <div class="form-row">
-          <label>Telegram App API Hash</label>
+          <label>App API Hash</label>
           <input type="password" name="tg_api_hash" value="{{ .TgAppHash }}" placeholder="0123456789abcdef...">
         </div>
         <button type="submit" class="btn">Сохранить настройки Telegram</button>
@@ -406,7 +406,7 @@
         </div>
 
         <div class="btn-group" style="margin-top: 1.5rem;">
-          <button type="submit" class="btn">Сохранить настройки HH</button>
+          <button type="submit" class="btn">Сохранить настройки HeadHunter</button>
           <button type="button" class="btn btn-secondary" hx-post="api/hh/raise" hx-target="#action-banner">Поднять резюме сейчас</button>
           <button type="button" class="btn btn-secondary" hx-post="api/hh/refresh" hx-target="#action-banner">Прокачать активность сейчас</button>
           <button type="button" class="btn btn-secondary" hx-post="api/fetch-hh" hx-target="#action-banner">Собрать вакансии</button>
@@ -416,7 +416,7 @@
 
     <!-- TAB 5: AI SETTINGS -->
     <div id="settings-tab" class="tab-content {{ if eq .ActiveTab "settings" }}active{{ end }}">
-      <h2 class="section-title">AI Провайдер</h2>
+      <h2 class="section-title">AI-провайдер</h2>
       <form hx-post="api/providers/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
         <div class="form-row">
           <label>Имя провайдера</label>
@@ -431,13 +431,13 @@
           <input type="text" name="model" value="{{ .AIModel }}" placeholder="ox-alpha-free">
         </div>
         <div class="form-row">
-          <label>API Ключ</label>
+          <label>API-ключ</label>
           <input type="password" name="api_key" value="{{ .AIAPIKey }}" placeholder="sk-...">
         </div>
         <button type="submit" class="btn">Сохранить провайдера</button>
       </form>
 
-      <h2 class="section-title">Критерии поиска и Расписание</h2>
+      <h2 class="section-title">Критерии поиска и расписание</h2>
       <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
         <div class="form-row">
           <label>Время ежедневной отправки дайджеста (HH:MM по GMT+3)</label>
@@ -460,7 +460,7 @@
           <input type="text" name="work_mode" value="{{ .WorkMode }}" placeholder="remote, hybrid">
         </div>
         <div class="form-group">
-          <label>Рубрика оценки (Scoring Rubric)</label>
+          <label>Рубрика оценки</label>
           <textarea name="scoring_rubric" rows="3" placeholder="Критерии и веса для оценки">{{ .ScoringRubric }}</textarea>
         </div>
         <button type="submit" class="btn">Сохранить критерии</button>
@@ -470,7 +470,7 @@
       <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
         <input type="hidden" name="key" value="filter_prompt">
         <div class="form-group">
-          <label>Промпт фильтрации и извлечения (Filter Prompt)</label>
+          <label>Промпт фильтрации и нормализации</label>
           <span class="form-hint">Инструкции по извлечению полей. JSON-схема ответа фиксирована и добавляется автоматически.</span>
           <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
         </div>
@@ -480,7 +480,7 @@
       <form hx-post="settings/prompt" hx-target="#action-banner">
         <input type="hidden" name="key" value="rank_prompt">
         <div class="form-group">
-          <label>Промпт ранжирования и классификации (Rank Prompt)</label>
+          <label>Промпт ранжирования и оценки</label>
           <span class="form-hint">Инструкции по скорингу и тирам. JSON-схема ответа фиксирована и добавляется автоматически.</span>
           <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
         </div>

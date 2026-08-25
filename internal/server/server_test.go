@@ -144,16 +144,19 @@ func TestRenderTabbedDashboard(t *testing.T) {
 		"?tab=telegram",
 		"?tab=headhunter",
 		"?tab=settings",
+		"Панель",
+		"Дайджест",
+		"Настройки AI",
 		"Состояние компонентов",
-		"AI Gateway",
-		"Telegram MTProto",
+		"AI-шлюз",
+		"Telegram (MTProto)",
 		"HeadHunter",
 		"Планировщик задач",
-		"Telegram Ingestion",
-		"HeadHunter Ingestion",
-		"Filter & Normalization",
-		"Rank & Scoring",
-		"Daily Digest Delivery",
+		"Сбор из Telegram",
+		"Сбор из HeadHunter",
+		"Фильтрация и нормализация",
+		"Ранжирование и оценка",
+		"Отправка ежедневного дайджеста",
 	}
 
 	for _, fragment := range expectedFragments {
@@ -220,7 +223,7 @@ func TestRenderSettingsTabs(t *testing.T) {
 			expected: []string{
 				"Авторизация клиента (MTProto)",
 				"Источники Telegram",
-				"Настройки Telegram Бота",
+				"Настройки Telegram-бота",
 				"telegram_token",
 				"telegram_chat_id",
 			},
@@ -239,10 +242,10 @@ func TestRenderSettingsTabs(t *testing.T) {
 		{
 			tab: "settings",
 			expected: []string{
-				"AI Провайдер",
+				"AI-провайдер",
 				"OpenCode Go",
 				"ox-alpha-free",
-				"Критерии поиска и Расписание",
+				"Критерии поиска и расписание",
 				"Промпты AI",
 				"filter_prompt",
 				"rank_prompt",

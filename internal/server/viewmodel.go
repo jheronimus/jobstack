@@ -113,7 +113,13 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		} else {
 			lastDigestAgo = "только что"
 		}
-		lastDigestStatus = lastDigest.Status
+		if lastDigest.Status == "delivered" {
+			lastDigestStatus = "Доставлен"
+		} else if lastDigest.Status == "failed" {
+			lastDigestStatus = "Ошибка отправки"
+		} else {
+			lastDigestStatus = lastDigest.Status
+		}
 		rawDigestText = lastDigest.DigestText
 	}
 

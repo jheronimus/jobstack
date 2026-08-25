@@ -72,7 +72,7 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `
 	<div style="text-align: center; margin: 1rem 0;">
 		<p>Отсканируйте QR-код в мобильном приложении Telegram:<br><em>Настройки → Устройства → Подключить устройство</em></p>
-		<img src="%s" alt="Telegram Login QR Code" style="border: 1px solid #333; padding: 0.5rem; border-radius: 8px; margin: 0.5rem 0;">
+		<img src="%s" alt="QR-код для входа в Telegram" style="border: 1px solid #333; padding: 0.5rem; border-radius: 8px; margin: 0.5rem 0;">
 		<p><a href="%s" style="color: var(--accent-purple);">Открыть ссылку tg://login напрямую</a></p>
 		<div hx-get="/api/telegram/auth/qr" hx-trigger="every 3s" hx-target="#tg-auth-status">
 			<small style="color: var(--text-secondary);">Ожидание сканирования QR-кода...</small>
@@ -104,7 +104,7 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 				<input type="text" name="code" placeholder="12345" required style="max-width: 150px;">
 			</div>
 			<div class="form-row">
-				<label>2FA Пароль (если включен)</label>
+				<label>2FA-пароль (если включен)</label>
 				<input type="password" name="password" placeholder="Облачный пароль" style="max-width: 250px;">
 			</div>
 			<button type="submit" class="btn btn-sm">Подтвердить вход</button>

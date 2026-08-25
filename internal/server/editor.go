@@ -69,17 +69,17 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `
 		<div class="editor-box" id="editor-tg-bot">
 			<form hx-post="settings/save" hx-target="#action-banner">
-				<h4>Настройки Telegram бота и API</h4>
+				<h4>Настройки Telegram-бота и API</h4>
 				<div class="form-row">
-					<label>Telegram Bot Token (от @BotFather)</label>
+					<label>Токен Telegram-бота (от @BotFather)</label>
 					<input type="password" name="telegram_token" value="%s" placeholder="123456:ABC-DEF...">
 				</div>
 				<div class="form-row">
-					<label>Telegram Chat ID (куда слать дайджест)</label>
+					<label>ID Telegram-чата (куда слать дайджест)</label>
 					<input type="text" name="telegram_chat_id" value="%s" placeholder="123456789">
 				</div>
 				<div class="form-row">
-					<label>App API ID (my.telegram.org)</label>
+					<label>App API ID (от my.telegram.org)</label>
 					<input type="text" name="tg_api_id" value="%s" placeholder="1234567">
 				</div>
 				<div class="form-row">
@@ -184,7 +184,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `
 		<div class="editor-box" id="editor-ai">
 			<form hx-post="api/providers/save" hx-target="#action-banner">
-				<h4>Настройки AI Провайдера</h4>
+				<h4>Настройки AI-провайдера</h4>
 				<div class="form-row">
 					<label>Имя провайдера</label>
 					<input type="text" name="name" value="%s" placeholder="OpenCode Go">
@@ -198,7 +198,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 					<input type="text" name="model" value="%s" placeholder="ox-alpha-free">
 				</div>
 				<div class="form-row">
-					<label>API Ключ</label>
+					<label>API-ключ</label>
 					<input type="password" name="api_key" value="%s" placeholder="sk-...">
 				</div>
 				<div class="btn-group">
@@ -341,6 +341,6 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<div class="status-banner success-banner">AI Провайдер <strong>%s (%s)</strong> сохранен как активный!</div>`,
+	fmt.Fprintf(w, `<div class="status-banner success-banner">AI-провайдер <strong>%s (%s)</strong> сохранен как активный!</div>`,
 		template.HTMLEscapeString(name), template.HTMLEscapeString(model))
 }
