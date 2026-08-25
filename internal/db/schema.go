@@ -125,17 +125,21 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	_, _ = db.ExecContext(ctx, migrateSettings)
 
 	// Strip legacy embedded JSON schemas from stored filter_prompt and rank_prompt
-	promptRows, err := db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN ('filter_prompt', 'rank_prompt');")
-	if err == nil {
-		defer promptRows.Close()
+	type promptKV struct{ k, v string }
+	var toClean []promptKV
+	if promptRows, err := db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN ('filter_prompt', 'rank_prompt');"); err == nil {
 		for promptRows.Next() {
-			var k, v string
-			if err := promptRows.Scan(&k, &v); err == nil {
-				if idx := strings.Index(v, "Верни только JSON"); idx > 0 {
-					cleaned := strings.TrimSpace(v[:idx])
-					_, _ = db.ExecContext(ctx, "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = ?;", cleaned, k)
-				}
+			var item promptKV
+			if err := promptRows.Scan(&item.k, &item.v); err == nil {
+				toClean = append(toClean, item)
 			}
+		}
+		_ = promptRows.Close()
+	}
+	for _, item := range toClean {
+		if idx := strings.Index(item.v, "Верни только JSON"); idx > 0 {
+			cleaned := strings.TrimSpace(item.v[:idx])
+			_, _ = db.ExecContext(ctx, "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = ?;", cleaned, item.k)
 		}
 	}
 
