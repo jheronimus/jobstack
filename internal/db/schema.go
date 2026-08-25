@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 const schemaDDL = `
@@ -122,6 +123,21 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	DELETE FROM settings WHERE key IN ('normalization_prompt', 'classification_prompt', 'digest_template');
 	`
 	_, _ = db.ExecContext(ctx, migrateSettings)
+
+	// Strip legacy embedded JSON schemas from stored filter_prompt and rank_prompt
+	promptRows, err := db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN ('filter_prompt', 'rank_prompt');")
+	if err == nil {
+		defer promptRows.Close()
+		for promptRows.Next() {
+			var k, v string
+			if err := promptRows.Scan(&k, &v); err == nil {
+				if idx := strings.Index(v, "Верни только JSON"); idx > 0 {
+					cleaned := strings.TrimSpace(v[:idx])
+					_, _ = db.ExecContext(ctx, "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = ?;", cleaned, k)
+				}
+			}
+		}
+	}
 
 	const defaultSchedule = `
 	INSERT INTO schedule (task_name, period, interval_hours, first_run_time, is_enabled) VALUES
