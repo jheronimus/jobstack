@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -11,44 +12,109 @@ type RawAd struct {
 	ID          string     `json:"id"`
 	Fingerprint string     `json:"fingerprint"`
 	Source      string     `json:"source"`
+	HHID        string     `json:"hh_id,omitempty"`
+	TGID        string     `json:"tg_id,omitempty"`
 	Category    string     `json:"category"`
 	Payload     string     `json:"payload"`
 	PublishedAt time.Time  `json:"published_at"`
 	ProcessedAt *time.Time `json:"processed_at,omitempty"`
 }
 
+// FormatTGURL converts a tg_id (e.g. "-100123456789:451", "100123456:501", or "channel:451") into a web link.
+func FormatTGURL(tgID string) string {
+	if tgID == "" {
+		return ""
+	}
+	parts := strings.Split(tgID, ":")
+	if len(parts) == 2 {
+		ch := parts[0]
+		msg := parts[1]
+		if strings.HasPrefix(ch, "-100") {
+			return fmt.Sprintf("https://t.me/c/%s/%s", strings.TrimPrefix(ch, "-100"), msg)
+		}
+		if strings.HasPrefix(ch, "-") {
+			return fmt.Sprintf("https://t.me/c/%s/%s", strings.TrimPrefix(ch, "-"), msg)
+		}
+		if _, err := strconv.ParseInt(ch, 10, 64); err == nil {
+			return fmt.Sprintf("https://t.me/c/%s/%s", ch, msg)
+		}
+		return fmt.Sprintf("https://t.me/%s/%s", strings.TrimPrefix(ch, "@"), msg)
+	}
+	return ""
+}
+
+// FormatHHURL converts an hh_id into a canonical HeadHunter vacancy link.
+func FormatHHURL(hhID string) string {
+	if hhID == "" {
+		return ""
+	}
+	return fmt.Sprintf("https://hh.ru/vacancy/%s", hhID)
+}
+
 // OriginURL returns the web URL to the original posting.
 func (a *RawAd) OriginURL(channelUsername string) string {
-	if strings.HasPrefix(a.ID, "hh:") {
-		vacancyID := strings.TrimPrefix(a.ID, "hh:")
-		return fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID)
+	if a.HHID != "" {
+		return FormatHHURL(a.HHID)
 	}
-	if strings.HasPrefix(a.ID, "tg:") {
-		parts := strings.Split(strings.TrimPrefix(a.ID, "tg:"), ":")
-		if len(parts) == 2 {
-			if channelUsername != "" {
+	if a.TGID != "" {
+		if channelUsername != "" {
+			parts := strings.Split(a.TGID, ":")
+			if len(parts) == 2 {
 				return fmt.Sprintf("https://t.me/%s/%s", strings.TrimPrefix(channelUsername, "@"), parts[1])
 			}
-			return fmt.Sprintf("https://t.me/c/%s/%s", parts[0], parts[1])
 		}
+		return FormatTGURL(a.TGID)
+	}
+	if strings.HasPrefix(a.ID, "hh:") {
+		return FormatHHURL(strings.TrimPrefix(a.ID, "hh:"))
+	}
+	if strings.HasPrefix(a.ID, "tg:") {
+		return FormatTGURL(strings.TrimPrefix(a.ID, "tg:"))
 	}
 	return ""
 }
 
 // Job represents a normalized job vacancy stored in the jobs table.
 type Job struct {
-	AdsID       string     `json:"ads_id"`
-	Title       string     `json:"title"`
-	Employer    string     `json:"employer"`
-	Location    string     `json:"location,omitempty"`
-	WorkMode    string     `json:"work_mode,omitempty"`
-	Salary      string     `json:"salary,omitempty"`
-	Body        string     `json:"body"`
-	Score       *int       `json:"score,omitempty"`
-	Tier        string     `json:"tier,omitempty"`
-	FitReason   string     `json:"fit_reason,omitempty"`
-	RankedAt    *time.Time `json:"ranked_at,omitempty"`
-	SourceTGURL string     `json:"source_tg_url,omitempty"`
+	AdsID     string     `json:"ads_id"`
+	Title     string     `json:"title"`
+	Employer  string     `json:"employer"`
+	Location  string     `json:"location,omitempty"`
+	WorkMode  string     `json:"work_mode,omitempty"`
+	Salary    string     `json:"salary,omitempty"`
+	Body      string     `json:"body"`
+	Score     *int       `json:"score,omitempty"`
+	Tier      string     `json:"tier,omitempty"`
+	FitReason string     `json:"fit_reason,omitempty"`
+	RankedAt  *time.Time `json:"ranked_at,omitempty"`
+	HHID      string     `json:"hh_id,omitempty"`
+	TGID      string     `json:"tg_id,omitempty"`
+	Source    string     `json:"source,omitempty"`
+}
+
+// PrimaryURL returns the main web link for the job (HeadHunter vacancy if available, otherwise Telegram post).
+func (j *Job) PrimaryURL() string {
+	if j.HHID != "" {
+		return FormatHHURL(j.HHID)
+	}
+	if j.TGID != "" {
+		return FormatTGURL(j.TGID)
+	}
+	if strings.HasPrefix(j.AdsID, "hh:") {
+		return FormatHHURL(strings.TrimPrefix(j.AdsID, "hh:"))
+	}
+	if strings.HasPrefix(j.AdsID, "tg:") {
+		return FormatTGURL(strings.TrimPrefix(j.AdsID, "tg:"))
+	}
+	return ""
+}
+
+// SecondaryTGURL returns the auxiliary Telegram post link when a vacancy originated from Telegram with an HH link.
+func (j *Job) SecondaryTGURL() string {
+	if j.HHID != "" && j.TGID != "" {
+		return FormatTGURL(j.TGID)
+	}
+	return ""
 }
 
 // JobRanking represents scoring evaluation results to save for a job.

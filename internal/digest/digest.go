@@ -170,7 +170,12 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 
 	sourceTGURL := j.SourceTGURL
 	if sourceTGURL == "" {
-		sourceTGURL = j.Job.SourceTGURL
+		sourceTGURL = j.Job.SecondaryTGURL()
+	}
+
+	originURL := j.OriginURL
+	if originURL == "" {
+		originURL = j.Job.PrimaryURL()
 	}
 
 	return DigestItem{
@@ -182,7 +187,7 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		Responsibilities: bullets,
 		FitReason:        html.EscapeString(j.FitReason),
 		Concerns:         html.EscapeString(j.Concerns),
-		OriginURL:        j.OriginURL,
+		OriginURL:        originURL,
 		SourceTGURL:      sourceTGURL,
 		Score:            j.Score,
 	}
@@ -205,8 +210,8 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 			Score:       scoreVal,
 			Tier:        tierVal,
 			FitReason:   j.FitReason,
-			OriginURL:   rank.BuildOriginURL(j.AdsID),
-			SourceTGURL: j.SourceTGURL,
+			OriginURL:   j.PrimaryURL(),
+			SourceTGURL: j.SecondaryTGURL(),
 		})
 	}
 	slices.SortFunc(scored, func(a, b rank.ScoredJob) int {

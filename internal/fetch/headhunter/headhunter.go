@@ -188,6 +188,7 @@ func BuildRawAd(p *JobPosting, category string) (*db.RawAd, error) {
 		ID:          "hh:" + p.VacancyID,
 		Fingerprint: fp,
 		Source:      "headhunter",
+		HHID:        p.VacancyID,
 		Category:    category,
 		Payload:     string(payloadBytes),
 		PublishedAt: p.PublishedAt,
@@ -213,7 +214,7 @@ func IngestVacancies(ctx context.Context, st *db.Store, postings []*JobPosting, 
 }
 
 // JobPostingToJob converts a structured JobPosting into a normalized db.Job.
-func JobPostingToJob(p *JobPosting, sourceTGURL string) db.Job {
+func JobPostingToJob(p *JobPosting) db.Job {
 	salStr := ""
 	if p.SalaryMin > 0 || p.SalaryMax > 0 {
 		currency := p.SalaryCurrency
@@ -238,13 +239,14 @@ func JobPostingToJob(p *JobPosting, sourceTGURL string) db.Job {
 	}
 
 	return db.Job{
-		AdsID:       "hh:" + p.VacancyID,
-		Title:       p.Title,
-		Employer:    p.Employer,
-		Location:    p.Location,
-		WorkMode:    "",
-		Salary:      salStr,
-		Body:        p.Description,
-		SourceTGURL: sourceTGURL,
+		AdsID:    "hh:" + p.VacancyID,
+		Title:    p.Title,
+		Employer: p.Employer,
+		Location: p.Location,
+		WorkMode: "",
+		Salary:   salStr,
+		Body:     p.Description,
+		HHID:     p.VacancyID,
+		Source:   "headhunter",
 	}
 }

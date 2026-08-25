@@ -75,11 +75,13 @@ func ParseMessageToRawAd(msg MessageInput) (*db.RawAd, bool) {
 	}
 
 	rawID := fmt.Sprintf("tg:%d:%d", msg.ChannelID, msg.MessageID)
+	tgID := fmt.Sprintf("%d:%d", msg.ChannelID, msg.MessageID)
 
 	return &db.RawAd{
 		ID:          rawID,
 		Fingerprint: fingerprint,
 		Source:      "telegram",
+		TGID:        tgID,
 		Category:    msg.Category,
 		Payload:     string(payloadBytes),
 		PublishedAt: msg.Date.UTC(),

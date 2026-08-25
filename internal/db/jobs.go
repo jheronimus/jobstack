@@ -11,16 +11,15 @@ import (
 // SaveJob inserts or updates a normalized vacancy in the jobs table.
 func (s *Store) SaveJob(ctx context.Context, job Job) error {
 	const query = `
-	INSERT INTO jobs (ads_id, title, employer, location, work_mode, salary, body, source_tg_url)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO jobs (ads_id, title, employer, location, work_mode, salary, body)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(ads_id) DO UPDATE SET
 		title = excluded.title,
 		employer = excluded.employer,
 		location = excluded.location,
 		work_mode = excluded.work_mode,
 		salary = excluded.salary,
-		body = excluded.body,
-		source_tg_url = COALESCE(excluded.source_tg_url, jobs.source_tg_url);
+		body = excluded.body;
 	`
 	_, err := s.db.ExecContext(ctx, query,
 		job.AdsID,
@@ -30,7 +29,6 @@ func (s *Store) SaveJob(ctx context.Context, job Job) error {
 		job.WorkMode,
 		job.Salary,
 		job.Body,
-		job.SourceTGURL,
 	)
 	if err != nil {
 		return fmt.Errorf("save job %q: %w", job.AdsID, err)
@@ -51,16 +49,15 @@ func (s *Store) SaveJobs(ctx context.Context, jobs []Job) (int, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	const query = `
-	INSERT INTO jobs (ads_id, title, employer, location, work_mode, salary, body, source_tg_url)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	INSERT INTO jobs (ads_id, title, employer, location, work_mode, salary, body)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(ads_id) DO UPDATE SET
 		title = excluded.title,
 		employer = excluded.employer,
 		location = excluded.location,
 		work_mode = excluded.work_mode,
 		salary = excluded.salary,
-		body = excluded.body,
-		source_tg_url = COALESCE(excluded.source_tg_url, jobs.source_tg_url);
+		body = excluded.body;
 	`
 
 	stmt, err := tx.PrepareContext(ctx, query)
@@ -83,7 +80,6 @@ func (s *Store) SaveJobs(ctx context.Context, jobs []Job) (int, error) {
 			job.WorkMode,
 			job.Salary,
 			job.Body,
-			job.SourceTGURL,
 		)
 		if err != nil {
 			return saved, fmt.Errorf("exec save job %q: %w", job.AdsID, err)
@@ -125,9 +121,11 @@ func (s *Store) GetLastRankedInfo(ctx context.Context) (*time.Time, int, error) 
 // GetJobByAdsID retrieves a normalized job by its underlying raw ad ID.
 func (s *Store) GetJobByAdsID(ctx context.Context, adsID string) (*Job, error) {
 	const query = `
-	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at, source_tg_url
-	FROM jobs
-	WHERE ads_id = ?;
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE j.ads_id = ?;
 	`
 	row := s.db.QueryRowContext(ctx, query, adsID)
 	j, err := scanJob(row)
@@ -200,7 +198,8 @@ func (s *Store) GetUnrankedJobs(ctx context.Context, limit int) ([]Job, error) {
 		limit = 100
 	}
 	const query = `
-	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at, j.source_tg_url
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
 	WHERE j.ranked_at IS NULL
@@ -230,8 +229,10 @@ func (s *Store) GetJobs(ctx context.Context, limit int) ([]Job, error) {
 		limit = 100
 	}
 	const query = `
-	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at, source_tg_url
-	FROM jobs
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
 	LIMIT ?;
 	`
 	rows, err := s.db.QueryContext(ctx, query, limit)
@@ -262,10 +263,12 @@ func (s *Store) GetRankedJobs(ctx context.Context, limit int) ([]Job, error) {
 		limit = 100
 	}
 	const query = `
-	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at, source_tg_url
-	FROM jobs
-	WHERE score >= 70 AND tier IS NOT NULL AND tier != 'reject'
-	ORDER BY score DESC, ranked_at DESC
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE j.score >= 70 AND j.tier IS NOT NULL AND j.tier != 'reject'
+	ORDER BY j.score DESC, j.ranked_at DESC
 	LIMIT ?;
 	`
 	rows, err := s.db.QueryContext(ctx, query, limit)
@@ -314,7 +317,8 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	}
 	if since == nil {
 		const query = `
-		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at, j.source_tg_url
+		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+		       a.hh_id, a.tg_id, a.source
 		FROM jobs j
 		JOIN ads a ON j.ads_id = a.id
 		ORDER BY a.published_at DESC
@@ -338,7 +342,8 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	}
 
 	const query = `
-	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at, j.source_tg_url
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.tier, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
 	WHERE (a.processed_at >= ? OR a.published_at >= ?)
@@ -366,7 +371,7 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
 	var j Job
 	var score sql.NullInt64
-	var tier, fitReason, rankedAt, sourceTGURL sql.NullString
+	var tier, fitReason, rankedAt, hhID, tgID, source sql.NullString
 	err := scanner.Scan(
 		&j.AdsID,
 		&j.Title,
@@ -379,7 +384,9 @@ func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
 		&tier,
 		&fitReason,
 		&rankedAt,
-		&sourceTGURL,
+		&hhID,
+		&tgID,
+		&source,
 	)
 	if err != nil {
 		return j, err
@@ -399,8 +406,14 @@ func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
 			j.RankedAt = &t
 		}
 	}
-	if sourceTGURL.Valid {
-		j.SourceTGURL = sourceTGURL.String
+	if hhID.Valid {
+		j.HHID = hhID.String
+	}
+	if tgID.Valid {
+		j.TGID = tgID.String
+	}
+	if source.Valid {
+		j.Source = source.String
 	}
 	return j, nil
 }

@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS ads (
     id TEXT PRIMARY KEY,
     fingerprint TEXT NOT NULL,
     source TEXT NOT NULL,
+    hh_id TEXT,
+    tg_id TEXT,
     category TEXT NOT NULL DEFAULT '',
     payload TEXT NOT NULL,
     published_at TEXT NOT NULL,
@@ -22,6 +24,8 @@ CREATE TABLE IF NOT EXISTS ads (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ads_fingerprint ON ads(fingerprint);
+CREATE INDEX IF NOT EXISTS idx_ads_hh_id ON ads(hh_id) WHERE hh_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_ads_tg_id ON ads(tg_id) WHERE tg_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ads_unprocessed ON ads(processed_at) WHERE processed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_ads_published_at ON ads(published_at);
 
@@ -36,8 +40,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     score INTEGER,
     tier TEXT,
     fit_reason TEXT,
-    ranked_at TEXT,
-    source_tg_url TEXT
+    ranked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS digests (
@@ -83,14 +86,19 @@ CREATE TABLE IF NOT EXISTS schedule (
 
 func initSchema(ctx context.Context, db *sql.DB) error {
 	// Idempotent column migrations for existing databases before running schemaDDL indexes
+	_, _ = db.ExecContext(ctx, "ALTER TABLE ads ADD COLUMN hh_id TEXT;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE ads ADD COLUMN tg_id TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN score INTEGER;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN tier TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN fit_reason TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN ranked_at TEXT;")
-	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN source_tg_url TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_status TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_result TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_count INTEGER DEFAULT 0;")
+
+	// Backfill hh_id and tg_id for existing legacy ad records
+	_, _ = db.ExecContext(ctx, "UPDATE ads SET tg_id = SUBSTR(id, 4) WHERE id LIKE 'tg:%' AND (tg_id IS NULL OR tg_id = '');")
+	_, _ = db.ExecContext(ctx, "UPDATE ads SET hh_id = SUBSTR(id, 4) WHERE id LIKE 'hh:%' AND (hh_id IS NULL OR hh_id = '');")
 
 	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
 		return fmt.Errorf("init schema: %w", err)

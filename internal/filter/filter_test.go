@@ -423,13 +423,45 @@ func TestInterceptTelegramAdWithHHLink(t *testing.T) {
 	if job.Employer != "Acme Inc" {
 		t.Errorf("expected Employer 'Acme Inc', got %q", job.Employer)
 	}
-	if job.SourceTGURL != "https://t.me/c/-100123456789/42" {
-		t.Errorf("expected SourceTGURL 'https://t.me/c/-100123456789/42', got %q", job.SourceTGURL)
+	if job.HHID != "987654321" {
+		t.Errorf("expected HHID '987654321', got %q", job.HHID)
+	}
+	if job.TGID != "-100123456789:42" {
+		t.Errorf("expected TGID '-100123456789:42', got %q", job.TGID)
+	}
+	if job.PrimaryURL() != "https://hh.ru/vacancy/987654321" {
+		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/987654321', got %q", job.PrimaryURL())
+	}
+	if job.SecondaryTGURL() != "https://t.me/c/123456789/42" {
+		t.Errorf("expected SecondaryTGURL 'https://t.me/c/123456789/42', got %q", job.SecondaryTGURL())
 	}
 
 	// Verify original TG ad is marked processed
 	pending, _ := st.GetPendingRawAds(ctx, 10)
 	if len(pending) != 0 {
 		t.Errorf("expected 0 pending ads, got %d", len(pending))
+	}
+
+	// Test Deduplication / Merging: another channel posts the same HH link
+	tgAd2Text := "Duplicate vacancy: https://hh.ru/vacancy/987654321"
+	payload2Map := map[string]any{"text": tgAd2Text}
+	payload2Bytes, _ := json.Marshal(payload2Map)
+	_, _ = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "tg:-100999999999:100",
+			Fingerprint: "fp_tg_hh_intercept_2",
+			Source:      "telegram",
+			Category:    "product",
+			Payload:     string(payload2Bytes),
+			PublishedAt: now,
+		},
+	})
+
+	proc2, saved2, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("second ProcessPendingAds failed: %v", err)
+	}
+	if proc2 != 1 || saved2 != 0 {
+		t.Errorf("expected 1 processed & 0 newly saved on duplicate HH link, got proc=%d saved=%d", proc2, saved2)
 	}
 }

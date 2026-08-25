@@ -413,4 +413,100 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 	}
 }
 
+func TestMigrationAndSourceResolving(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// 1. Insert raw ads with explicit HHID and TGID
+	ads := []db.RawAd{
+		{
+			ID:          "hh:778899",
+			Fingerprint: "fp_hh_1",
+			Source:      "headhunter",
+			HHID:        "778899",
+			Category:    "product",
+			Payload:     "{}",
+			PublishedAt: now,
+		},
+		{
+			ID:          "tg:-100123:555",
+			Fingerprint: "fp_tg_1",
+			Source:      "telegram",
+			TGID:        "-100123:555",
+			Category:    "marketing",
+			Payload:     "{}",
+			PublishedAt: now,
+		},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	// 2. Insert jobs referencing these ads
+	jobs := []db.Job{
+		{
+			AdsID:    "hh:778899",
+			Title:    "Product Manager",
+			Employer: "Acme HH",
+			Body:     "Description HH",
+		},
+		{
+			AdsID:    "tg:-100123:555",
+			Title:    "Marketing Lead",
+			Employer: "Agency TG",
+			Body:     "Description TG",
+		},
+	}
+	if _, err := st.SaveJobs(ctx, jobs); err != nil {
+		t.Fatalf("SaveJobs failed: %v", err)
+	}
+
+	// 3. Verify GetJobByAdsID joins with ads and resolves HHID/TGID and URLs
+	hhJob, err := st.GetJobByAdsID(ctx, "hh:778899")
+	if err != nil || hhJob == nil {
+		t.Fatalf("GetJobByAdsID hh:778899 failed: %v", err)
+	}
+	if hhJob.HHID != "778899" {
+		t.Errorf("expected HHID '778899', got %q", hhJob.HHID)
+	}
+	if hhJob.PrimaryURL() != "https://hh.ru/vacancy/778899" {
+		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/778899', got %q", hhJob.PrimaryURL())
+	}
+	if hhJob.SecondaryTGURL() != "" {
+		t.Errorf("expected empty SecondaryTGURL, got %q", hhJob.SecondaryTGURL())
+	}
+
+	tgJob, err := st.GetJobByAdsID(ctx, "tg:-100123:555")
+	if err != nil || tgJob == nil {
+		t.Fatalf("GetJobByAdsID tg:-100123:555 failed: %v", err)
+	}
+	if tgJob.TGID != "-100123:555" {
+		t.Errorf("expected TGID '-100123:555', got %q", tgJob.TGID)
+	}
+	if tgJob.PrimaryURL() != "https://t.me/c/123/555" {
+		t.Errorf("expected PrimaryURL 'https://t.me/c/123/555', got %q", tgJob.PrimaryURL())
+	}
+
+	// 4. Test linking TGID to HH ad (Merge)
+	if err := st.AttachTGIDToHHAd(ctx, "778899", "-100999:888"); err != nil {
+		t.Fatalf("AttachTGIDToHHAd failed: %v", err)
+	}
+
+	mergedJob, err := st.GetJobByAdsID(ctx, "hh:778899")
+	if err != nil || mergedJob == nil {
+		t.Fatalf("GetJobByAdsID after attach failed: %v", err)
+	}
+	if mergedJob.HHID != "778899" || mergedJob.TGID != "-100999:888" {
+		t.Errorf("unexpected merged job fields: HHID=%q TGID=%q", mergedJob.HHID, mergedJob.TGID)
+	}
+	if mergedJob.PrimaryURL() != "https://hh.ru/vacancy/778899" {
+		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/778899', got %q", mergedJob.PrimaryURL())
+	}
+	if mergedJob.SecondaryTGURL() != "https://t.me/c/999/888" {
+		t.Errorf("expected SecondaryTGURL 'https://t.me/c/999/888', got %q", mergedJob.SecondaryTGURL())
+	}
+}
+
 

@@ -314,11 +314,14 @@ func TestFetchVacancy(t *testing.T) {
 		t.Errorf("expected Title 'Lead Product Manager', got %q", posting.Title)
 	}
 
-	job := headhunter.JobPostingToJob(posting, "https://t.me/c/123/456")
+	job := headhunter.JobPostingToJob(posting)
 	if job.AdsID != "hh:777" {
 		t.Errorf("expected AdsID 'hh:777', got %q", job.AdsID)
 	}
-	if job.SourceTGURL != "https://t.me/c/123/456" {
-		t.Errorf("expected SourceTGURL 'https://t.me/c/123/456', got %q", job.SourceTGURL)
+	if job.HHID != "777" {
+		t.Errorf("expected HHID '777', got %q", job.HHID)
+	}
+	if job.PrimaryURL() != "https://hh.ru/vacancy/777" {
+		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/777', got %q", job.PrimaryURL())
 	}
 }

@@ -91,7 +91,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		if ad.Source == "headhunter" {
 			var posting headhunter.JobPosting
 			if err := json.Unmarshal([]byte(ad.Payload), &posting); err == nil && posting.Title != "" {
-				job := headhunter.JobPostingToJob(&posting, "")
+				job := headhunter.JobPostingToJob(&posting)
 				if err := e.st.SaveJob(ctx, job); err == nil {
 					totalSavedJobs++
 				}
@@ -104,7 +104,10 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		if ad.Source == "telegram" {
 			hhLinks := headhunter.ExtractAllPotentialHHLinks(ctx, nil, rawText)
 			if len(hhLinks) > 0 {
-				tgOriginURL := ad.OriginURL("")
+				tgID := ad.TGID
+				if tgID == "" && strings.HasPrefix(ad.ID, "tg:") {
+					tgID = strings.TrimPrefix(ad.ID, "tg:")
+				}
 				intercepted := false
 				for _, hhLink := range hhLinks {
 					_, vid, ok := headhunter.NormalizeURL(hhLink)
@@ -112,9 +115,10 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 						continue
 					}
 
-					// Check deduplication
-					existingJob, _ := e.st.GetJobByAdsID(ctx, "hh:"+vid)
-					if existingJob != nil {
+					// Deduplication & merging: if HH ad already exists, link this Telegram post to it!
+					existingAd, _ := e.st.GetAdByHHID(ctx, vid)
+					if existingAd != nil {
+						_ = e.st.AttachTGIDToHHAd(ctx, vid, tgID)
 						intercepted = true
 						continue
 					}
@@ -128,11 +132,12 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 					now := time.Now().UTC()
 					rawAd, err := headhunter.BuildRawAd(posting, ad.Category)
 					if err == nil {
+						rawAd.TGID = tgID
 						rawAd.ProcessedAt = &now
 						_, _ = e.st.SaveRawAds(ctx, []db.RawAd{*rawAd})
 					}
 
-					job := headhunter.JobPostingToJob(posting, tgOriginURL)
+					job := headhunter.JobPostingToJob(posting)
 					if err := e.st.SaveJob(ctx, job); err == nil {
 						totalSavedJobs++
 						intercepted = true

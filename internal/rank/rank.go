@@ -169,7 +169,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 						continue
 					}
 
-					originURL := BuildOriginURL(origJob.AdsID)
+					originURL := origJob.PrimaryURL()
 					chunkScored = append(chunkScored, ScoredJob{
 						Job:         origJob,
 						Score:       item.Score,
@@ -177,7 +177,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 						FitReason:   strings.TrimSpace(item.Rationale()),
 						Concerns:    strings.TrimSpace(item.RiskSummary()),
 						OriginURL:   originURL,
-						SourceTGURL: origJob.SourceTGURL,
+						SourceTGURL: origJob.SecondaryTGURL(),
 					})
 				}
 
