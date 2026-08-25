@@ -129,7 +129,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 		refresh, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
 		percent, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
 		if percent == "" {
-			percent = "97"
+			percent = "90"
 		}
 		raiseChecked := ""
 		if raise == "true" || raise == "1" || raise == "" {

@@ -173,7 +173,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhRefreshTargetPercentStr, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
 	hhRefreshTargetPercent, _ := strconv.Atoi(hhRefreshTargetPercentStr)
 	if hhRefreshTargetPercent <= 0 {
-		hhRefreshTargetPercent = 97
+		hhRefreshTargetPercent = 90
 	}
 
 	// AI Provider

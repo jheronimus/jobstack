@@ -51,7 +51,7 @@ func (s *HumanSession) RefreshActivity(
 	slog.Info("starting HeadHunter activity refresh", "target_percent", targetPercent, "spread_minutes", spreadMinutes)
 
 	if targetPercent <= 0 {
-		targetPercent = 100
+		targetPercent = 90
 	}
 	if len(searchQueries) == 0 {
 		searchQueries = []string{"product manager", "маркетолог", "руководитель проектов"}
@@ -123,6 +123,10 @@ func (s *HumanSession) RefreshActivity(
 
 		if checkPercent := parseActivityPercent(pageHTML); checkPercent > 0 {
 			currentPercent = checkPercent
+			if currentPercent >= targetPercent {
+				slog.Info("target activity score reached", "current", currentPercent, "target", targetPercent)
+				break
+			}
 		}
 
 		if i%3 == 0 || i == len(vacancyURLs)-1 {

@@ -62,7 +62,7 @@ func (a *Automator) Refresh(ctx context.Context, spreadMinutes int) (*browse.Ref
 	targetPercentStr, _ := a.st.GetSetting(ctx, "hh_refresh_target_percent")
 	targetPercent, _ := strconv.Atoi(targetPercentStr)
 	if targetPercent <= 0 {
-		targetPercent = 97
+		targetPercent = 90
 	}
 
 	if spreadMinutes <= 0 {
