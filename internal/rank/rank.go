@@ -164,7 +164,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 						RankedAt:  now,
 					})
 
-					if tier == TierReject || item.Score < 40 {
+					if tier == TierReject || item.Score < 70 {
 						continue
 					}
 

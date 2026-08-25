@@ -260,7 +260,7 @@ func (s *Store) GetRankedJobs(ctx context.Context, limit int) ([]Job, error) {
 	const query = `
 	SELECT ads_id, title, employer, location, work_mode, salary, body, score, tier, fit_reason, ranked_at
 	FROM jobs
-	WHERE score IS NOT NULL AND tier IS NOT NULL AND tier != 'reject'
+	WHERE score >= 70 AND tier IS NOT NULL AND tier != 'reject'
 	ORDER BY score DESC, ranked_at DESC
 	LIMIT ?;
 	`

@@ -35,20 +35,14 @@ type DigestItem struct {
 // DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
 const DefaultDigestTemplate = `{{- if .Items }}
 {{- range .Items }}
+<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
+{{ if .FitReason }}<i>{{ .FitReason }}</i>{{ end }}
 
-<b>{{ .Title }} ({{ .Score }}%)</b>{{ if .Employer }} в {{ .Employer }}{{ end }}{{ if .WorkMode }}, {{ .WorkMode }}{{ end }}{{ if .Salary }}, {{ .Salary }}{{ end }}
-
-{{ range .Responsibilities }}• {{ . }}
-{{ end }}
-<i>{{ .FitReason }}</i>
-
-🔗 <a href="{{ .OriginURL }}">{{ .OriginURL }}</a>
 {{- end }}
 {{- else }}
-Нет подходящих вакансий.
+Нет подходящих вакансий (с оценкой 70%+).
 {{- end }}
 {{- if .Omitted }}
-
 <i>... и еще {{ .Omitted }} вакансий в веб-интерфейсе</i>
 {{- end }}
 `
@@ -77,6 +71,42 @@ func FormatFull(jobs []rank.ScoredJob) string {
 		return buf.String()
 	}
 	return strings.TrimSpace(buf.String())
+}
+
+// FormatChunks renders scored jobs split into Telegram-compliant messages (each <= 3900 runes).
+func FormatChunks(jobs []rank.ScoredJob) []string {
+	if len(jobs) == 0 {
+		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
+	}
+
+	tmpl := template.Must(template.New("item").Parse(`<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}{{ if .FitReason }}
+<i>{{ .FitReason }}</i>{{ end }}`))
+
+	var chunks []string
+	var cur strings.Builder
+
+	for _, j := range jobs {
+		item := ToDigestItem(j)
+		var buf bytes.Buffer
+		_ = tmpl.Execute(&buf, item)
+		card := strings.TrimSpace(buf.String())
+
+		if cur.Len() > 0 && len([]rune(cur.String()))+len([]rune(card))+2 > 3900 {
+			chunks = append(chunks, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		}
+
+		if cur.Len() > 0 {
+			cur.WriteString("\n\n")
+		}
+		cur.WriteString(card)
+	}
+
+	if cur.Len() > 0 {
+		chunks = append(chunks, strings.TrimSpace(cur.String()))
+	}
+
+	return chunks
 }
 
 // Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.

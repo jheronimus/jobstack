@@ -1,6 +1,7 @@
 package digest_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -59,23 +60,17 @@ func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	jobs := sampleJobs()
 	text := digest.Format(jobs)
 
-	if !strings.Contains(text, "<b>Lead Product Manager (95%)</b>") {
-		t.Errorf("expected '<b>Lead Product Manager (95%%)</b>' in header, got: %s", text)
+	if !strings.Contains(text, "<b><a href=\"https://t.me/c/101/1\">Lead Product Manager (95%)</a></b>") {
+		t.Errorf("expected Lead Product Manager link header in digest, got: %s", text)
 	}
-	if !strings.Contains(text, "<b>Product Manager (75%)</b>") {
-		t.Errorf("expected '<b>Product Manager (75%%)</b>' in header, got: %s", text)
+	if !strings.Contains(text, "<b><a href=\"https://hh.ru/vacancy/202\">Product Manager (75%)</a></b>") {
+		t.Errorf("expected Product Manager link header in digest, got: %s", text)
 	}
-	if !strings.Contains(text, "<b>Маркетинговый аналитик (55%)</b>") {
-		t.Errorf("expected '<b>Маркетинговый аналитик (55%%)</b>' in header, got: %s", text)
+	if !strings.Contains(text, "<b><a href=\"https://t.me/c/303/3\">Маркетинговый аналитик (55%)</a></b>") {
+		t.Errorf("expected Marketing Analyst link header in digest, got: %s", text)
 	}
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Error("expected Fintech Startup job details")
-	}
-	if !strings.Contains(text, "https://t.me/c/101/1") {
-		t.Error("expected origin link in digest")
-	}
-	if !strings.Contains(text, "https://hh.ru/vacancy/202") {
-		t.Error("expected HH vacancy link in digest")
 	}
 }
 
@@ -83,11 +78,40 @@ func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 	jobs := sampleJobs()
 	text := digest.FormatFull(jobs)
 
-	if !strings.Contains(text, "<b>Lead Product Manager (95%)</b>") {
-		t.Errorf("expected Lead Product Manager (95%%) in full digest, got: %s", text)
+	if !strings.Contains(text, "Lead Product Manager (95%)") {
+		t.Errorf("expected Lead Product Manager in full digest, got: %s", text)
 	}
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Errorf("expected Fintech Startup in full digest, got: %s", text)
+	}
+}
+
+func TestFormatChunks_SplitsGracefully(t *testing.T) {
+	var manyJobs []rank.ScoredJob
+	for i := 1; i <= 30; i++ {
+		manyJobs = append(manyJobs, rank.ScoredJob{
+			Job: db.Job{
+				AdsID:    fmt.Sprintf("tg:999:%d", i),
+				Title:    fmt.Sprintf("Senior Product Manager %d", i),
+				Employer: "Big Tech Corp",
+				WorkMode: "remote",
+				Salary:   "350 000 ₽",
+			},
+			Score:     95 - i,
+			Tier:      rank.TierRecommended,
+			FitReason: "Отличный опыт в управлении продуктом.",
+			OriginURL: fmt.Sprintf("https://t.me/c/999/%d", i),
+		})
+	}
+
+	chunks := digest.FormatChunks(manyJobs)
+	if len(chunks) == 0 {
+		t.Fatal("expected at least one chunk")
+	}
+	for i, chunk := range chunks {
+		if len([]rune(chunk)) > 4000 {
+			t.Errorf("chunk %d exceeds 4000 runes: length %d", i+1, len([]rune(chunk)))
+		}
 	}
 }
 
@@ -95,7 +119,7 @@ func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
 	jobs := []rank.ScoredJob{}
 	text := digest.Format(jobs)
 
-	if !strings.Contains(text, "Нет подходящих вакансий.") {
+	if !strings.Contains(text, "Нет подходящих вакансий (с оценкой 70%+).") {
 		t.Error("expected empty placeholder when no jobs available")
 	}
 }

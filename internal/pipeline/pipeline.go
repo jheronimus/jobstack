@@ -99,7 +99,6 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 
 	// 3. Digest formatting & delivery
 	fullDigestText := digest.FormatFull(scoredJobs)
-	tgDigestText := digest.Format(scoredJobs)
 
 	botToken, _ := p.st.GetSetting(ctx, "telegram_token")
 	chatIDStr, _ := p.st.GetSetting(ctx, "telegram_chat_id")
@@ -131,14 +130,17 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	digestCtx, cancelDigest := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelDigest()
 
-	if err := bot.SendMessage(digestCtx, chatID, tgDigestText, "HTML"); err != nil {
-		_, _ = p.st.SaveDigest(ctx, fullDigestText, "failed")
-		return res, fmt.Errorf("send daily digest: %w", err)
+	chunks := digest.FormatChunks(scoredJobs)
+	for i, chunk := range chunks {
+		if err := bot.SendMessage(digestCtx, chatID, chunk, "HTML"); err != nil {
+			_, _ = p.st.SaveDigest(ctx, fullDigestText, "failed")
+			return res, fmt.Errorf("send daily digest chunk %d: %w", i+1, err)
+		}
 	}
 
 	_, _ = p.st.SaveDigest(ctx, fullDigestText, "delivered")
 	res.Delivered = true
-	slog.Info("pipeline finished and digest delivered")
+	slog.Info("pipeline finished and digest delivered", "chunks", len(chunks))
 	return res, nil
 }
 
