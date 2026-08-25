@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html"
 	"log/slog"
+	"sort"
 	"strings"
 	"text/template"
 
@@ -169,5 +170,8 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 			OriginURL: rank.BuildOriginURL(j.AdsID),
 		})
 	}
+	sort.SliceStable(scored, func(i, j int) bool {
+		return scored[i].Score > scored[j].Score
+	})
 	return scored
 }
