@@ -3,24 +3,18 @@ package cron
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/big"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
-	"jobstack/internal/digest"
-	"jobstack/internal/fetch/headhunter"
-	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/filter"
-	"jobstack/internal/rank"
-	tgbot "jobstack/internal/telegram"
+	"jobstack/internal/hhauto"
+	"jobstack/internal/ingest"
+	"jobstack/internal/pipeline"
 )
 
 // AppLocation defines the fixed GMT+3 timezone for Jobstack.
@@ -37,6 +31,7 @@ type Config struct {
 type Scheduler struct {
 	st       *db.Store
 	cfg      Config
+	pipeline *pipeline.Pipeline
 	stopChan chan struct{}
 }
 
@@ -48,6 +43,7 @@ func New(st *db.Store, cfg Config) *Scheduler {
 	return &Scheduler{
 		st:       st,
 		cfg:      cfg,
+		pipeline: pipeline.New(st, pipeline.Config{TelegramBotBaseURL: cfg.TelegramBotBaseURL}),
 		stopChan: make(chan struct{}),
 	}
 }
@@ -190,146 +186,29 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 // RunPipelineOnce executes the complete sequential pipeline: Filtering -> Ranking -> Digest -> Delivery.
 func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	slog.Info("running full sequential pipeline")
-
-	// 1. Filtering phase
-	filt := filter.New(s.st)
-	normCtx, cancelNorm := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancelNorm()
-
-	proc, saved, err := filt.ProcessAllPending(normCtx, 100)
-	if err != nil {
-		slog.Warn("filter notice", "error", err)
-	} else {
-		slog.Info("filter phase completed", "processed_ads", proc, "saved_jobs", saved)
-	}
-
-	// 2. Ranking phase
-	var since *time.Time
-	if schedItem, err := s.st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
-		since = schedItem.LastRunAt
-	} else {
-		t := time.Now().Add(-24 * time.Hour)
-		since = &t
-	}
-
-	candidateJobs, err := s.st.GetJobsSince(ctx, since, 200)
-	if err != nil {
-		return fmt.Errorf("retrieve normalized jobs: %w", err)
-	}
-
-	if len(candidateJobs) == 0 {
-		// Fallback to most recent jobs if no jobs in the interval (e.g. testing or initial run)
-		candidateJobs, err = s.st.GetJobsSince(ctx, nil, 50)
-		if err != nil {
-			return fmt.Errorf("retrieve recent jobs: %w", err)
-		}
-	}
-
-	if len(candidateJobs) == 0 {
-		slog.Info("no jobs available for ranking and digest delivery")
-		return nil
-	}
-
-	cls := rank.New(s.st)
-	classCtx, cancelClass := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancelClass()
-
-	scoredJobs, err := cls.RankJobs(classCtx, candidateJobs)
-	if err != nil {
-		return fmt.Errorf("rank jobs: %w", err)
-	}
-	slog.Info("ranking phase completed", "scored_count", len(scoredJobs))
-
-	// 3. Digest formatting & Telegram Bot delivery
-	customTmpl, _ := s.st.GetSetting(ctx, "digest_template")
-	fullDigestText := digest.FormatFull(scoredJobs, customTmpl)
-	tgDigestText := digest.Format(scoredJobs, customTmpl)
-
-	botToken, _ := s.st.GetSetting(ctx, "telegram_token")
-	chatIDStr, _ := s.st.GetSetting(ctx, "telegram_chat_id")
-	if botToken == "" || chatIDStr == "" {
-		slog.Warn("skipping digest telegram delivery: telegram bot credentials not configured in settings, saving to store")
-		_, _ = s.st.SaveDigest(ctx, fullDigestText, "delivered")
-		return nil
-	}
-
-	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
-	if err != nil {
-		_, _ = s.st.SaveDigest(ctx, fullDigestText, "failed")
-		return fmt.Errorf("parse telegram chat id %q: %w", chatIDStr, err)
-	}
-
-	tgBot := tgbot.NewBot(tgbot.BotConfig{
-		Token:   botToken,
-		BaseURL: s.cfg.TelegramBotBaseURL,
-	})
-
-	digestCtx, cancelDigest := context.WithTimeout(ctx, 60*time.Second)
-	defer cancelDigest()
-
-	if err := tgBot.SendMessage(digestCtx, chatID, tgDigestText, "HTML"); err != nil {
-		_, _ = s.st.SaveDigest(ctx, fullDigestText, "failed")
-		return fmt.Errorf("send daily digest: %w", err)
-	}
-
-	_, _ = s.st.SaveDigest(ctx, fullDigestText, "delivered")
-	slog.Info("daily digest pipeline successfully finished and delivered")
-	return nil
+	_, err := s.pipeline.Run(ctx)
+	return err
 }
 
 // RunFetchOnce triggers an on-demand feed fetch across Telegram channels and HeadHunter searches.
 func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	slog.Info("starting on-demand feed ingestion")
+	ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
 
-	sessionPath := findSessionFile(s.cfg.ConfigDir)
-	appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
-	appHash := getEnv("TG_API_HASH", "")
-
-	if appID == 0 {
-		if val, err := s.st.GetSetting(ctx, "tg_api_id"); err == nil && val != "" {
-			appID, _ = strconv.Atoi(val)
-		}
-	}
-	if appHash == "" {
-		if val, err := s.st.GetSetting(ctx, "tg_api_hash"); err == nil {
-			appHash = val
-		}
-	}
-
-	if sessionPath != "" {
-		tgFetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
-			AppID:       appID,
-			AppHash:     appHash,
-			SessionPath: sessionPath,
-		})
-
-		tgCtx, cancelTG := context.WithTimeout(ctx, 3*time.Minute)
-		defer cancelTG()
-
-		count, err := tgFetcher.FetchAllFolders(tgCtx, s.st, 50)
-		if err != nil {
-			slog.Warn("telegram fetch error", "error", err)
-		} else {
-			slog.Info("telegram feed ingestion completed", "new_messages", count)
-		}
-	}
-
-
-	hhFetcher := headhunter.NewFetcher(headhunter.Config{})
-	queries := []string{
-		"product manager",
-		"head of product",
-		"маркетолог",
-		"руководитель проектов",
-		"директор по маркетингу",
+	tgCtx, cancelTG := context.WithTimeout(ctx, 3*time.Minute)
+	tgCount, tgErr := ing.FetchTelegram(tgCtx, 50)
+	cancelTG()
+	if tgErr != nil {
+		slog.Warn("telegram fetch error", "error", tgErr)
+	} else {
+		slog.Info("telegram feed ingestion completed", "new_messages", tgCount)
 	}
 
 	hhCtx, cancelHH := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancelHH()
-
-	hhCount, err := hhFetcher.FetchAllQueries(hhCtx, s.st, queries, 20)
-	if err != nil {
-		slog.Warn("headhunter fetch error", "error", err)
+	hhCount, hhErr := ing.FetchHeadhunter(hhCtx, 20)
+	cancelHH()
+	if hhErr != nil {
+		slog.Warn("headhunter fetch error", "error", hhErr)
 	} else {
 		slog.Info("headhunter feed ingestion completed", "new_vacancies", hhCount)
 	}
@@ -339,22 +218,18 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 
 // RunHHRaiseOnce executes the HeadHunter resume auto-raise action.
 func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
-	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
-	if cookies == "" {
-		slog.Warn("skipping HH raise: cookies not configured")
-		return nil
-	}
+	automator := hhauto.New(s.st)
 
 	raiseCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	session := browse.NewHumanSession(browse.SessionConfig{
-		Cookies: cookies,
-	})
-
-	res, err := session.RaiseResumes(raiseCtx)
+	res, err := automator.Raise(raiseCtx)
 	if err != nil {
 		return fmt.Errorf("hh raise resumes: %w", err)
+	}
+	if res == nil {
+		slog.Warn("skipping HH raise: cookies not configured")
+		return nil
 	}
 
 	slog.Info("scheduled HH resume raise finished", "discovered", res.Discovered, "actionable", res.Actionable, "raised", res.Raised)
@@ -363,43 +238,24 @@ func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
 
 // RunHHRefreshOnce executes the HeadHunter candidate activity refresh simulation.
 func (s *Scheduler) RunHHRefreshOnce(ctx context.Context) error {
-	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
-	if cookies == "" {
-		slog.Warn("skipping HH refresh: cookies not configured")
-		return nil
-	}
-
-	targetPercentStr, _ := s.st.GetSetting(ctx, "hh_target_percent")
-	targetPercent, _ := strconv.Atoi(targetPercentStr)
-	if targetPercent <= 0 {
-		targetPercent = 100
-	}
-
 	spreadMinutesStr, _ := s.st.GetSetting(ctx, "hh_spread_minutes")
 	spreadMinutes, _ := strconv.Atoi(spreadMinutesStr)
 	if spreadMinutes <= 0 {
 		spreadMinutes = 15
 	}
 
-	var queries []string
-	queriesJSON, _ := s.st.GetSetting(ctx, "hh_queries")
-	if queriesJSON != "" {
-		_ = json.Unmarshal([]byte(queriesJSON), &queries)
-	}
-	if len(queries) == 0 {
-		queries = []string{"product manager", "маркетинг", "директор"}
-	}
+	automator := hhauto.New(s.st)
 
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
-	session := browse.NewHumanSession(browse.SessionConfig{
-		Cookies: cookies,
-	})
-
-	res, err := session.RefreshActivity(refreshCtx, s.st, targetPercent, spreadMinutes, queries)
+	res, err := automator.Refresh(refreshCtx, spreadMinutes)
 	if err != nil {
 		return fmt.Errorf("hh refresh activity: %w", err)
+	}
+	if res == nil {
+		slog.Warn("skipping HH refresh: cookies not configured")
+		return nil
 	}
 
 	slog.Info("scheduled HH activity refresh finished", "initial", res.InitialPercent, "final", res.FinalPercent, "visited", res.PagesVisited)
@@ -412,28 +268,4 @@ func getRandomJitter(max time.Duration) time.Duration {
 		return 0
 	}
 	return time.Duration(n.Int64())
-}
-
-func findSessionFile(configDir string) string {
-	candidates := []string{
-		filepath.Join(configDir, "telegram.session"),
-		filepath.Join(configDir, "tg_session.session"),
-		filepath.Join(configDir, "telethon.session"),
-		"/etc/jobstack/telegram.session",
-		"/home/user/.config/jobstack/telegram.session",
-	}
-
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			return c
-		}
-	}
-	return ""
-}
-
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }

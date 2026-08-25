@@ -1,0 +1,311 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"jobstack/internal/digest"
+	tgfetch "jobstack/internal/fetch/telegram"
+)
+
+// ReportViewData holds view models for the tabbed WebUI and settings forms.
+type ReportViewData struct {
+	ActiveTab   string
+	CurrentDate string
+
+	// Dashboard Component Status
+	AIActive               bool
+	AIModel                string
+	AIProvider             string
+	AIEndpoint             string
+	AIAPIKey               string
+	TelegramSessionActive  bool
+	TelegramSessionPath    string
+	TelegramChannelsCount  int
+	TelegramFoldersCount   int
+	HHCookiesSet           bool
+	HHRaiseEnabled         bool
+	HHRefreshEnabled       bool
+	HHRefreshTargetPercent int
+	PendingAdsCount        int
+	TotalJobsCount         int
+	UnrankedJobsCount      int
+	ScheduleTime           string
+	NextDigestInHours      int
+
+	// Digest Tab
+	HasDigest        bool
+	LastDigestTime   string
+	LastDigestAgo    string
+	LastDigestStatus string
+	TotalDigestJobs  int
+	RecommendedJobs  []digest.DigestItem
+	ConsiderJobs     []digest.DigestItem
+	FallbackJobs     []digest.DigestItem
+	RawDigestText    string
+
+	// Telegram Tab
+	TgChannelsRaw string
+	TgBotToken    string
+	TgChatID      string
+	TgAppID       string
+	TgAppHash     string
+
+	// HeadHunter Tab
+	HHCookies string
+	HHQueries string
+
+	// AI Settings Tab
+	TargetRoles    string
+	TargetDomains  string
+	MinSalary      string
+	WorkMode       string
+	ScoringRubric  string
+	FilterPrompt   string
+	RankPrompt     string
+	DigestTemplate string
+
+	// Legacy fields for backward compatibility
+	LastDigestReviewed   int
+	LastDigestSelected   int
+	TelegramLastFetchAgo string
+	TelegramPostsCount   int
+	HHQueriesCount       int
+	HHLastFetchAgo       string
+	HHPostsCount         int
+	NormalizedJobsCount  int
+	LastSortTime         string
+	NextSortTime         string
+}
+
+func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportViewData {
+	now := time.Now().In(AppLocation)
+	russianDate := formatRussianDate(now)
+
+	// Ingestion counts
+	pendingAds, _ := s.st.GetPendingRawAds(ctx, 10000)
+	pendingCount := len(pendingAds)
+	totalJobs, _ := s.st.CountJobs(ctx)
+	unrankedJobs, _ := s.st.CountUnrankedJobs(ctx)
+
+	// Last digest
+	var (
+		lastDigestCreated *time.Time
+		lastDigestTime    = "еще не отправлялся"
+		lastDigestAgo     = "еще не отправлялся"
+		lastDigestStatus  = "delivered"
+		hasDigest         = false
+		rawDigestText     = ""
+	)
+
+	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
+		hasDigest = true
+		lastDigestCreated = &lastDigest.CreatedAt
+		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
+		diff := now.Sub(lastDigest.CreatedAt.In(AppLocation))
+		if hours := int(diff.Hours()); hours > 0 {
+			lastDigestAgo = fmt.Sprintf("%d ч. назад", hours)
+		} else if mins := int(diff.Minutes()); mins > 0 {
+			lastDigestAgo = fmt.Sprintf("%d мин. назад", mins)
+		} else {
+			lastDigestAgo = "только что"
+		}
+		lastDigestStatus = lastDigest.Status
+		rawDigestText = lastDigest.DigestText
+	}
+
+	// Ranked jobs for Digest view
+	rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
+	scored := digest.JobsToScoredJobs(rankedJobs)
+	digestVM := digest.BuildViewModel(scored)
+
+	totalDigestJobs := len(digestVM.Recommended) + len(digestVM.Consider) + len(digestVM.Fallback)
+
+	// Telegram status
+	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
+	dbTGFolders, _ := s.st.CountDistinctTelegramFolders(ctx)
+	tgChannelsCount := dbTGChannels
+	tgFoldersCount := dbTGFolders
+	tgChannelsRaw, _ := s.st.GetSetting(ctx, "telegram_channels")
+	if tgChannelsCount == 0 && tgChannelsRaw != "" {
+		var chList []any
+		if err := json.Unmarshal([]byte(tgChannelsRaw), &chList); err == nil && len(chList) > 0 {
+			tgChannelsCount = len(chList)
+		}
+	}
+	if tgChannelsCount == 0 {
+		tgChannelsCount = 14
+	}
+
+	tgStatus := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+
+	// HeadHunter status
+	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
+	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
+	hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
+	hhRefreshTargetPercentStr, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
+	hhRefreshTargetPercent, _ := strconv.Atoi(hhRefreshTargetPercentStr)
+	if hhRefreshTargetPercent <= 0 {
+		hhRefreshTargetPercent = 97
+	}
+
+	// AI Provider
+	providers, _ := s.st.GetActiveProviders(ctx)
+	providerName := "OpenCode Go"
+	modelName := "ox-alpha-free"
+	endpoint := "https://opencode.ai/zen/go/v1"
+	apiKey := ""
+	aiActive := false
+	if len(providers) > 0 {
+		providerName = providers[0].Name
+		modelName = providers[0].Model
+		endpoint = providers[0].Endpoint
+		apiKey = providers[0].APIKey
+		aiActive = providers[0].IsActive
+	}
+
+	// Settings
+	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
+	tgAppHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
+	tgBotToken, _ := s.st.GetSetting(ctx, "telegram_token")
+	tgChatID, _ := s.st.GetSetting(ctx, "telegram_chat_id")
+	schedule, _ := s.st.GetSetting(ctx, "schedule")
+	if schedule == "" {
+		schedule = "11:00"
+	}
+	targetRoles, _ := s.st.GetSetting(ctx, "target_roles")
+	targetDomains, _ := s.st.GetSetting(ctx, "target_domains")
+	minSalary, _ := s.st.GetSetting(ctx, "min_salary")
+	workMode, _ := s.st.GetSetting(ctx, "work_mode")
+	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
+	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
+	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
+	digestTmpl, _ := s.st.GetSetting(ctx, "digest_template")
+
+	nextHours := calculateHoursUntil(now, schedule)
+
+	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
+	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
+	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
+
+	return ReportViewData{
+		ActiveTab:              activeTab,
+		CurrentDate:            russianDate,
+		AIActive:               aiActive,
+		AIModel:                modelName,
+		AIProvider:             providerName,
+		AIEndpoint:             endpoint,
+		AIAPIKey:               apiKey,
+		TelegramSessionActive:  tgStatus.IsAuthorized,
+		TelegramSessionPath:    tgStatus.SessionPath,
+		TelegramChannelsCount:  tgChannelsCount,
+		TelegramFoldersCount:   tgFoldersCount,
+		HHCookiesSet:           len(strings.TrimSpace(hhCookies)) > 0,
+		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
+		HHRefreshEnabled:       hhRefreshEnabled == "true" || hhRefreshEnabled == "1",
+		HHRefreshTargetPercent: hhRefreshTargetPercent,
+		PendingAdsCount:        pendingCount,
+		TotalJobsCount:         totalJobs,
+		UnrankedJobsCount:      unrankedJobs,
+		ScheduleTime:           schedule,
+		NextDigestInHours:      nextHours,
+
+		HasDigest:        hasDigest || totalDigestJobs > 0,
+		LastDigestTime:   lastDigestTime,
+		LastDigestAgo:    lastDigestAgo,
+		LastDigestStatus: lastDigestStatus,
+		TotalDigestJobs:  totalDigestJobs,
+		RecommendedJobs:  digestVM.Recommended,
+		ConsiderJobs:     digestVM.Consider,
+		FallbackJobs:     digestVM.Fallback,
+		RawDigestText:    rawDigestText,
+
+		TgChannelsRaw: tgChannelsRaw,
+		TgBotToken:    tgBotToken,
+		TgChatID:      tgChatID,
+		TgAppID:       tgAppID,
+		TgAppHash:     tgAppHash,
+
+		HHCookies: hhCookies,
+		HHQueries: hhQueries,
+
+		TargetRoles:    targetRoles,
+		TargetDomains:  targetDomains,
+		MinSalary:      minSalary,
+		WorkMode:       workMode,
+		ScoringRubric:  scoringRubric,
+		FilterPrompt:   filterPrompt,
+		RankPrompt:     rankPrompt,
+		DigestTemplate: digestTmpl,
+
+		// Legacy compat
+		LastDigestReviewed:   totalJobs,
+		LastDigestSelected:   totalDigestJobs,
+		TelegramLastFetchAgo: "недавно",
+		TelegramPostsCount:   tgCount,
+		HHQueriesCount:       5,
+		HHLastFetchAgo:       "недавно",
+		HHPostsCount:         hhCount,
+		NormalizedJobsCount:  jobsCount,
+		LastSortTime:         "недавно",
+		NextSortTime:         "30 минут",
+	}
+}
+
+func calculateHoursUntil(now time.Time, scheduleHHMM string) int {
+	parts := strings.Split(scheduleHHMM, ":")
+	if len(parts) != 2 {
+		return 4
+	}
+	targetHour, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	targetMin, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err1 != nil || err2 != nil {
+		return 4
+	}
+
+	nowLocal := now.In(AppLocation)
+	target := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), targetHour, targetMin, 0, 0, AppLocation)
+	if !target.After(nowLocal) {
+		target = target.Add(24 * time.Hour)
+	}
+
+	diff := target.Sub(nowLocal)
+	hours := int(diff.Hours())
+	if hours <= 0 {
+		hours = 1
+	}
+	return hours
+}
+
+func formatRussianDate(t time.Time) string {
+	tLocal := t.In(AppLocation)
+	weekdays := map[time.Weekday]string{
+		time.Sunday:    "воскресенье",
+		time.Monday:    "понедельник",
+		time.Tuesday:   "вторник",
+		time.Wednesday: "среда",
+		time.Thursday:  "четверг",
+		time.Friday:    "пятница",
+		time.Saturday:  "суббота",
+	}
+	months := map[time.Month]string{
+		time.January:   "января",
+		time.February:  "февраля",
+		time.March:     "марта",
+		time.April:     "апреля",
+		time.May:       "мая",
+		time.June:      "июня",
+		time.July:      "июля",
+		time.August:    "августа",
+		time.September: "сентября",
+		time.October:   "октября",
+		time.November:  "ноября",
+		time.December:  "декабря",
+	}
+	return fmt.Sprintf("%s, %d %s", weekdays[tLocal.Weekday()], tLocal.Day(), months[tLocal.Month()])
+}

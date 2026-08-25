@@ -38,7 +38,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     location TEXT,
     work_mode TEXT,
     salary TEXT,
-    body TEXT NOT NULL
+    body TEXT NOT NULL,
+    score INTEGER,
+    tier TEXT,
+    fit_reason TEXT,
+    ranked_at TEXT
 );
 ```
 *(Origin URLs are computed deterministically from `ads_id`)*

@@ -22,15 +22,19 @@ live in a unified local SQLite store.
 
 | Package | Role |
 |---|---|
-| `internal/db` | Pure Go SQLite persistence (`raw`, `ads`, `digests`, `runs`, `settings`, `providers`) |
-| `internal/fetch` | Raw ad ingestion (Telegram MTProto channels + HeadHunter search parser) |
+| `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `providers`, `schedule`) |
+| `internal/fetch` | Raw ad ingestion adapters (Telegram MTProto channels + HeadHunter search parser) |
+| `internal/ingest` | Feed ingestion coordination (credential resolution + Telegram/HeadHunter fetch) |
 | `internal/browse` | Headless browser automation (HH resume raise, activity refresh, session warmup) |
+| `internal/hhauto` | HeadHunter automation coordination (resume raise + activity refresh) |
 | `internal/filter` | Rule-based filtering, heuristic extraction (salary, mode), LLM normalization |
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
+| `internal/llm` | Shared OpenAI-compatible LLM adapter with provider failover and JSON decode |
+| `internal/pipeline` | Deep Filter → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
 | `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
-| `internal/cron` | 1-minute ticker background scheduler coordinating ingestion, raises, and digest delivery |
+| `internal/cron` | 1-minute ticker scheduler deciding what runs, delegating execution to shared modules |
 
 ## Skills & Agent Workflows
 
