@@ -103,10 +103,10 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	botToken, _ := p.st.GetSetting(ctx, "telegram_token")
 	chatIDStr, _ := p.st.GetSetting(ctx, "telegram_chat_id")
 	if botToken == "" {
-		botToken = getEnv("TELEGRAM_BOT_TOKEN", "")
+		botToken = os.Getenv("TELEGRAM_BOT_TOKEN")
 	}
 	if chatIDStr == "" {
-		chatIDStr = getEnv("TELEGRAM_RECIPIENT", "")
+		chatIDStr = os.Getenv("TELEGRAM_RECIPIENT")
 	}
 
 	if botToken == "" || chatIDStr == "" {
@@ -142,11 +142,4 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	res.Delivered = true
 	slog.Info("pipeline finished and digest delivered", "chunks", len(chunks))
 	return res, nil
-}
-
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }

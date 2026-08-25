@@ -1,11 +1,12 @@
 package rank
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 	close(chunkChan)
 
 	var wg sync.WaitGroup
-	for w := 0; w < numWorkers; w++ {
+	for range numWorkers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -193,8 +194,8 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 	wg.Wait()
 
 	// Sort by Score descending
-	sort.Slice(allScored, func(i, j int) bool {
-		return allScored[i].Score > allScored[j].Score
+	slices.SortFunc(allScored, func(a, b ScoredJob) int {
+		return cmp.Compare(b.Score, a.Score)
 	})
 
 	return allScored, nil

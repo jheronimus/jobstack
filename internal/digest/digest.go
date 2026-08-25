@@ -2,9 +2,10 @@ package digest
 
 import (
 	"bytes"
+	"cmp"
 	"html"
 	"log/slog"
-	"sort"
+	"slices"
 	"strings"
 	"text/template"
 
@@ -200,8 +201,8 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 			OriginURL: rank.BuildOriginURL(j.AdsID),
 		})
 	}
-	sort.SliceStable(scored, func(i, j int) bool {
-		return scored[i].Score > scored[j].Score
+	slices.SortFunc(scored, func(a, b rank.ScoredJob) int {
+		return cmp.Compare(b.Score, a.Score)
 	})
 	return scored
 }

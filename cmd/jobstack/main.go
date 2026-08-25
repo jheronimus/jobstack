@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,7 +18,6 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/rank"
 	"jobstack/internal/server"
-
 )
 
 const version = "1.0.0 (go-rewrite)"
@@ -39,10 +39,10 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
-	dataDir := getEnv("JOBSTACK_DATA_DIR", "/var/lib/jobstack")
-	configDir := getEnv("JOBSTACK_CONFIG_DIR", "/etc/jobstack")
-	port := getEnv("JOBSTACK_PORT", "8000")
-	host := getEnv("JOBSTACK_HOST", "0.0.0.0")
+	dataDir := cmp.Or(os.Getenv("JOBSTACK_DATA_DIR"), "/var/lib/jobstack")
+	configDir := cmp.Or(os.Getenv("JOBSTACK_CONFIG_DIR"), "/etc/jobstack")
+	port := cmp.Or(os.Getenv("JOBSTACK_PORT"), "8000")
+	host := cmp.Or(os.Getenv("JOBSTACK_HOST"), "0.0.0.0")
 
 	if *statusFlag {
 		printStatus(dataDir)
@@ -54,10 +54,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	dbPath := filepath.Join(dataDir, "jobstack.db")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
+	dbPath := filepath.Join(dataDir, "jobstack.db")
 	slog.Info("opening database store", "path", dbPath)
 	st, err := db.Open(ctx, dbPath)
 	if err != nil {
@@ -83,7 +83,6 @@ func main() {
 	sched := cron.New(st, cron.Config{
 		ConfigDir: configDir,
 	})
-
 
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
@@ -120,10 +119,8 @@ func main() {
 		}
 	}()
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	sig := <-sigChan
-	slog.Info("shutdown signal received", "signal", sig.String())
+	<-ctx.Done()
+	slog.Info("shutdown signal received")
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
@@ -157,12 +154,4 @@ func printStatus(dataDir string) {
 	pending, _ := st.GetPendingRawAds(ctx, 5000)
 	fmt.Printf("Jobstack daemon status: ok (version: %s, configured settings: %d, pending ads: %d, normalized jobs: %d, unranked jobs: %d)\n",
 		version, len(settings), len(pending), jobsCount, unrankedCount)
-}
-
-
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
-	}
-	return defaultVal
 }

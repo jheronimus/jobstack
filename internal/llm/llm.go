@@ -104,15 +104,12 @@ func CallJSON(ctx context.Context, providers []db.Provider, systemPrompt, userPr
 		}
 
 		content := strings.TrimSpace(chatResp.Choices[0].Message.Content)
-		if strings.HasPrefix(content, "```json") {
-			content = strings.TrimPrefix(content, "```json")
-			content = strings.TrimSuffix(content, "```")
-			content = strings.TrimSpace(content)
-		} else if strings.HasPrefix(content, "```") {
-			content = strings.TrimPrefix(content, "```")
-			content = strings.TrimSuffix(content, "```")
-			content = strings.TrimSpace(content)
+		if rest, ok := strings.CutPrefix(content, "```json"); ok {
+			content = strings.TrimSuffix(rest, "```")
+		} else if rest, ok := strings.CutPrefix(content, "```"); ok {
+			content = strings.TrimSuffix(rest, "```")
 		}
+		content = strings.TrimSpace(content)
 
 		if err := json.Unmarshal([]byte(content), v); err != nil {
 			slog.Warn("failed to parse JSON from LLM content", "name", p.Name, "content", content, "error", err)

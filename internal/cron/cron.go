@@ -2,10 +2,9 @@ package cron
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"log/slog"
-	"math/big"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -295,9 +294,8 @@ func (s *Scheduler) RunHHRefreshOnce(ctx context.Context) error {
 }
 
 func getRandomJitter(max time.Duration) time.Duration {
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
-	if err != nil {
+	if max <= 0 {
 		return 0
 	}
-	return time.Duration(n.Int64())
+	return time.Duration(rand.N(int64(max)))
 }
