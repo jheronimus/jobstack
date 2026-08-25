@@ -29,7 +29,9 @@ deploy.cfg
 implementation_plan.md
 task.md
 walkthrough.md
-.agents/
+.agents/node_modules/
+.agents/package.json
+.agents/package-lock.json
 
 # Runtime data (stays in XDG dirs, not repo)
 *.session
