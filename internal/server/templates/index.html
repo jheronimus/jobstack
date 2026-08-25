@@ -55,7 +55,7 @@
             </span>
           </div>
           <div class="status-message">
-            Каналов: <strong>{{ .TelegramChannelsCount }}</strong>{{ if .TelegramFoldersCount }} ({{ .TelegramFoldersCount }} папок){{ end }}<br>
+            Источников с объявлениями: <strong>{{ .TelegramChannelsCount }}</strong>{{ if .TelegramFoldersCount }} (в {{ .TelegramFoldersCount }} папках){{ end }}<br>
             Бот: <strong>{{ if .TgChatID }}Чат #{{ .TgChatID }}{{ else }}Не настроен{{ end }}</strong>
           </div>
         </div>

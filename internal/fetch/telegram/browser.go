@@ -78,10 +78,17 @@ func (f *Fetcher) GetBrowserData(ctx context.Context) (*BrowserData, error) {
 				detail.Username = ch.Username
 				detail.Link = "https://t.me/" + ch.Username
 			} else if len(ch.Usernames) > 0 {
-				detail.Username = ch.Usernames[0].Username
-				detail.Link = "https://t.me/" + detail.Username
-			} else {
-				detail.Link = fmt.Sprintf("https://t.me/c/%d", ch.ID)
+				for _, u := range ch.Usernames {
+					if u.Active && u.Username != "" {
+						detail.Username = u.Username
+						detail.Link = "https://t.me/" + detail.Username
+						break
+					}
+				}
+				if detail.Username == "" && len(ch.Usernames) > 0 {
+					detail.Username = ch.Usernames[0].Username
+					detail.Link = "https://t.me/" + detail.Username
+				}
 			}
 
 			if d, ok := topDates[chID]; ok {
@@ -90,6 +97,15 @@ func (f *Fetcher) GetBrowserData(ctx context.Context) (*BrowserData, error) {
 			if mid, ok := topMsgIDs[chID]; ok {
 				detail.LastMessageID = mid
 			}
+
+			if detail.Link == "" {
+				if detail.LastMessageID > 0 {
+					detail.Link = fmt.Sprintf("https://t.me/c/%d/%d", ch.ID, detail.LastMessageID)
+				} else {
+					detail.Link = fmt.Sprintf("https://t.me/c/%d/1", ch.ID)
+				}
+			}
+
 			allChannels[chID] = detail
 		}
 
