@@ -63,24 +63,9 @@ header h1 {
   -webkit-text-fill-color: transparent;
 }
 
-.header-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
 .date-badge {
   font-size: 0.875rem;
   color: var(--text-secondary);
-}
-
-.version-badge {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  background-color: var(--border-color);
-  padding: 0.2rem 0.5rem;
-  border-radius: 0.375rem;
-  font-weight: 600;
 }
 
 /* Tab Navigation */
