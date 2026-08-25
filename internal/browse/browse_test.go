@@ -159,3 +159,39 @@ func TestRefreshActivity_ReachesTarget(t *testing.T) {
 		t.Errorf("expected at least 2 vacancy visits, got %d", visitedVacancies)
 	}
 }
+
+func TestGetActivity_JSONAndDOMFormats(t *testing.T) {
+	ctx := context.Background()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`
+		<html>
+		<head></head>
+		<body>
+			<div data-qa="activity-card">
+				<span data-qa="activity-score">95%</span>
+			</div>
+			<script>
+				window.state = {"applicantActivity":{"userActivityScore":95,"userActivityScoreChange":0}};
+			</script>
+		</body>
+		</html>
+		`))
+	}))
+	defer server.Close()
+
+	session := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   server.URL,
+		Cookies:   "hhtoken=token",
+		FastSleep: true,
+	})
+
+	pct, err := session.GetActivity(ctx)
+	if err != nil {
+		t.Fatalf("GetActivity failed: %v", err)
+	}
+	if pct != 95 {
+		t.Errorf("expected activity percent 95, got %d", pct)
+	}
+}

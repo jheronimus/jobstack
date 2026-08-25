@@ -22,8 +22,10 @@ type RefreshResult struct {
 }
 
 var (
-	activityRe = regexp.MustCompile(`Ваша\s+активность\s+(\d{1,3})\s*%`)
-	linkRe     = regexp.MustCompile(`/vacancy/(\d+)`)
+	activityJSONRe = regexp.MustCompile(`(?:userActivityScore|&#34;userActivityScore&#34;|&quot;userActivityScore&quot;)\s*[:=]\s*(\d+)`)
+	activityDOMRe  = regexp.MustCompile(`data-qa=["']activity-score["'][^>]*>(\d+)\s*%?<`)
+	activityTextRe = regexp.MustCompile(`(?:Ваша\s+активность|активность)[^\d]{0,30}(\d{1,3})\s*%`)
+	linkRe         = regexp.MustCompile(`/vacancy/(\d+)`)
 )
 
 // GetActivity loads the home page and returns the current applicant activity percent.
@@ -187,13 +189,29 @@ func (s *HumanSession) harvestCandidateURLs(ctx context.Context, queries []strin
 }
 
 func parseActivityPercent(content string) int {
-	matches := activityRe.FindStringSubmatch(content)
-	if len(matches) > 1 {
-		val, _ := strconv.Atoi(matches[1])
-		if val > 100 {
-			return 100
+	if m := activityJSONRe.FindStringSubmatch(content); len(m) > 1 {
+		if val, err := strconv.Atoi(m[1]); err == nil && val >= 0 {
+			if val > 100 {
+				return 100
+			}
+			return val
 		}
-		return val
+	}
+	if m := activityDOMRe.FindStringSubmatch(content); len(m) > 1 {
+		if val, err := strconv.Atoi(m[1]); err == nil && val >= 0 {
+			if val > 100 {
+				return 100
+			}
+			return val
+		}
+	}
+	if m := activityTextRe.FindStringSubmatch(content); len(m) > 1 {
+		if val, err := strconv.Atoi(m[1]); err == nil && val >= 0 {
+			if val > 100 {
+				return 100
+			}
+			return val
+		}
 	}
 	return 0
 }
