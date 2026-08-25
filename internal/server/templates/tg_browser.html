@@ -1,0 +1,150 @@
+{{ if .Error }}
+  <div class="status-banner error-banner" style="margin-bottom: 1rem;">
+    Ошибка при получении папок и каналов: {{ .Error }}
+  </div>
+{{ end }}
+
+<div class="tg-browser-container">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+    <div style="font-size: 0.9rem; color: var(--text-secondary);">
+      Всего папок: <strong>{{ len .Folders }}</strong>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/browser" hx-target="#tg-channels-browser" hx-indicator="#browser-spinner">
+      <span id="browser-spinner" class="htmx-indicator spinner" style="display:none; width:12px; height:12px; margin-right:4px;"></span>
+      🔄 Обновить список каналов
+    </button>
+  </div>
+
+  {{ range .Folders }}
+    <div class="folder-card">
+      <div class="folder-header">
+        <div class="folder-title">
+          <span>📁</span>
+          <span>{{ .Title }}</span>
+          <span class="folder-badge">{{ len .Channels }} каналов</span>
+        </div>
+      </div>
+
+      <div class="channel-list">
+        {{ if eq (len .Channels) 0 }}
+          <div style="padding: 1rem 1.25rem; color: var(--text-muted); font-size: 0.9rem; font-style: italic;">
+            В этой папке пока нет каналов
+          </div>
+        {{ else }}
+          {{ range .Channels }}
+            <div id="channel-row-{{ .ID }}" class="channel-row">
+              <div class="channel-info">
+                <div class="channel-name-row">
+                  <span class="channel-title">{{ .Title }}</span>
+                  {{ if .Username }}
+                    <span class="channel-username">@{{ .Username }}</span>
+                  {{ end }}
+                </div>
+                <div class="channel-meta">
+                  Последнее сообщение: <strong>{{ .FormattedLastMessage }}</strong>
+                </div>
+              </div>
+
+              <div class="channel-actions">
+                {{ if .Link }}
+                  <a href="{{ .Link }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" title="Открыть в Telegram" style="text-decoration: none; padding: 0.35rem 0.65rem;">
+                    🔗 Перейти
+                  </a>
+                {{ end }}
+
+                <div id="leave-action-{{ .ID }}" style="display: inline-flex; align-items: center;">
+                  <button type="button" class="btn btn-secondary btn-sm" style="color: var(--danger-color); padding: 0.35rem 0.65rem;" title="Отписаться от канала" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='inline-flex'; this.style.display='none';">
+                    ✕
+                  </button>
+                  <div id="confirm-leave-{{ .ID }}" style="display: none; align-items: center; gap: 4px; background: rgba(239, 68, 68, 0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--danger-color);">
+                    <span style="font-size: 0.78rem; color: #f87171;">Отписаться?</span>
+                    <button type="button" hx-post="/api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="outerHTML" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                      Да
+                    </button>
+                    <button type="button" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='none'; this.parentElement.previousElementSibling.style.display='inline-flex';" class="btn btn-secondary btn-sm" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                      Нет
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          {{ end }}
+        {{ end }}
+      </div>
+
+      <div class="folder-footer">
+        <form hx-post="/api/telegram/channels/add" hx-target="#tg-channels-browser" style="display: flex; gap: 0.5rem; align-items: center;">
+          <input type="hidden" name="folder_id" value="{{ .ID }}">
+          <input type="text" name="channel" placeholder="@channel или https://t.me/channel" required style="flex: 1; padding: 0.4rem 0.75rem; font-size: 0.85rem;">
+          <button type="submit" class="btn btn-sm" style="white-space: nowrap;">+ Добавить в папку</button>
+        </form>
+      </div>
+    </div>
+  {{ end }}
+
+  {{ if .Unassigned }}
+    <div class="folder-card" style="border-color: rgba(234, 179, 8, 0.3);">
+      <div class="folder-header" style="background-color: rgba(234, 179, 8, 0.05);">
+        <div class="folder-title" style="color: #facc15;">
+          <span>📂</span>
+          <span>Без папки / Не распределённые</span>
+          <span class="folder-badge" style="background-color: rgba(234, 179, 8, 0.2); color: #facc15;">{{ len .Unassigned }} каналов</span>
+        </div>
+      </div>
+
+      <div class="channel-list">
+        {{ range .Unassigned }}
+          <div id="channel-row-{{ .ID }}" class="channel-row">
+            <div class="channel-info">
+              <div class="channel-name-row">
+                <span class="channel-title">{{ .Title }}</span>
+                {{ if .Username }}
+                  <span class="channel-username">@{{ .Username }}</span>
+                {{ end }}
+              </div>
+              <div class="channel-meta">
+                Последнее сообщение: <strong>{{ .FormattedLastMessage }}</strong>
+              </div>
+            </div>
+
+            <div class="channel-actions">
+              {{ if $.Folders }}
+                <form hx-post="/api/telegram/channels/move" hx-target="#tg-channels-browser" style="display: inline-flex; gap: 4px; align-items: center;">
+                  <input type="hidden" name="channel_id" value="{{ .ID }}">
+                  <input type="hidden" name="access_hash" value="{{ .AccessHash }}">
+                  <select name="folder_id" style="padding: 0.35rem 0.5rem; font-size: 0.8rem; background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px;">
+                    {{ range $.Folders }}
+                      <option value="{{ .ID }}">В папку {{ .Title }}</option>
+                    {{ end }}
+                  </select>
+                  <button type="submit" class="btn btn-secondary btn-sm" style="padding: 0.35rem 0.65rem;">Переместить</button>
+                </form>
+              {{ end }}
+
+              {{ if .Link }}
+                <a href="{{ .Link }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" title="Открыть в Telegram" style="text-decoration: none; padding: 0.35rem 0.65rem;">
+                  🔗
+                </a>
+              {{ end }}
+
+              <div id="leave-action-{{ .ID }}" style="display: inline-flex; align-items: center;">
+                <button type="button" class="btn btn-secondary btn-sm" style="color: var(--danger-color); padding: 0.35rem 0.65rem;" title="Отписаться от канала" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='inline-flex'; this.style.display='none';">
+                  ✕
+                </button>
+                <div id="confirm-leave-{{ .ID }}" style="display: none; align-items: center; gap: 4px; background: rgba(239, 68, 68, 0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--danger-color);">
+                  <span style="font-size: 0.78rem; color: #f87171;">Отписаться?</span>
+                  <button type="button" hx-post="/api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="outerHTML" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                    Да
+                  </button>
+                  <button type="button" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='none'; this.parentElement.previousElementSibling.style.display='inline-flex';" class="btn btn-secondary btn-sm" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                    Нет
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        {{ end }}
+      </div>
+    </div>
+  {{ end }}
+</div>

@@ -446,3 +446,26 @@ func TestSubpathRouting(t *testing.T) {
 		t.Fatalf("expected valid status on /jobstack/status, got %d %s", recStatus.Code, recStatus.Body.String())
 	}
 }
+
+func TestTelegramBrowser_Unauthorized(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(), // empty dir -> not authorized
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/telegram/browser", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Сессия Telegram не активна") {
+		t.Errorf("expected unauthorized session notice in browser response, got %s", body)
+	}
+}
+

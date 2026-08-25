@@ -79,6 +79,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/telegram/auth/qr", s.handleTelegramAuthQR)
 	s.mux.HandleFunc("POST /api/telegram/auth/phone", s.handleTelegramAuthPhone)
 	s.mux.HandleFunc("POST /api/telegram/auth/code", s.handleTelegramAuthCode)
+	s.mux.HandleFunc("GET /api/telegram/browser", s.handleTelegramBrowser)
+	s.mux.HandleFunc("POST /api/telegram/channels/add", s.handleTelegramAddChannel)
+	s.mux.HandleFunc("POST /api/telegram/channels/move", s.handleTelegramMoveChannel)
+	s.mux.HandleFunc("POST /api/telegram/channels/leave", s.handleTelegramLeaveChannel)
 }
 
 // ServeHTTP implements http.Handler.

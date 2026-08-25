@@ -284,18 +284,16 @@
         Загрузка статуса сессии...
       </div>
 
-      <h2 class="section-title">Источники Telegram (Каналы и папки)</h2>
+      <h2 class="section-title">Источники Telegram (Папки и каналы)</h2>
       <p class="section-desc">
-        В вашей сессии отслеживается: <strong>{{ .TelegramChannelsCount }} каналов</strong> в <strong>{{ .TelegramFoldersCount }} папках</strong>.
-        Здесь также можно переопределить список каналов вручную.
+        Интерактивное управление источниками: каналы группируются по папкам аккаунта. При добавлении или удалении каналов они автоматически синхронизируются с вашим Telegram.
       </p>
-      <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
-        <div class="form-group">
-          <label>Каналы Telegram (JSON массив или список юзернеймов)</label>
-          <textarea name="telegram_channels" rows="4" placeholder='["channel1", "channel2"]'>{{ .TgChannelsRaw }}</textarea>
+      <div id="tg-channels-browser" hx-get="/api/telegram/browser" hx-trigger="load" style="margin-bottom: 2rem;">
+        <div class="card" style="padding: 1.5rem; text-align: center; color: var(--text-secondary);">
+          <span class="spinner" style="display:inline-block; width:16px; height:16px; margin-right:6px; vertical-align:middle;"></span>
+          Загрузка папок и каналов из Telegram...
         </div>
-        <button type="submit" class="btn">Сохранить список каналов</button>
-      </form>
+      </div>
 
       <h2 class="section-title">Настройки Telegram-бота и API</h2>
       <form hx-post="settings/save" hx-target="#action-banner">
