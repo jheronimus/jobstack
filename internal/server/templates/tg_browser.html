@@ -9,7 +9,7 @@
     <div style="font-size: 0.9rem; color: var(--text-secondary);">
       Всего папок: <strong>{{ len .Folders }}</strong>
     </div>
-    <button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/browser" hx-target="#tg-channels-browser" hx-indicator="#browser-spinner">
+    <button type="button" class="btn btn-secondary btn-sm" hx-get="api/telegram/browser" hx-target="#tg-channels-browser" hx-indicator="#browser-spinner">
       <span id="browser-spinner" class="htmx-indicator spinner" style="display:none; width:12px; height:12px; margin-right:4px;"></span>
       🔄 Обновить список каналов
     </button>
@@ -58,7 +58,7 @@
                   </button>
                   <div id="confirm-leave-{{ .ID }}" style="display: none; align-items: center; gap: 4px; background: rgba(239, 68, 68, 0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--danger-color);">
                     <span style="font-size: 0.78rem; color: #f87171;">Отписаться?</span>
-                    <button type="button" hx-post="/api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="outerHTML" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                    <button type="button" hx-post="api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="delete" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
                       Да
                     </button>
                     <button type="button" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='none'; this.parentElement.previousElementSibling.style.display='inline-flex';" class="btn btn-secondary btn-sm" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">
@@ -73,7 +73,7 @@
       </div>
 
       <div class="folder-footer">
-        <form hx-post="/api/telegram/channels/add" hx-target="#tg-channels-browser" style="display: flex; gap: 0.5rem; align-items: center;">
+        <form hx-post="api/telegram/channels/add" hx-target="#tg-channels-browser" style="display: flex; gap: 0.5rem; align-items: center;">
           <input type="hidden" name="folder_id" value="{{ .ID }}">
           <input type="text" name="channel" placeholder="@channel или https://t.me/channel" required style="flex: 1; padding: 0.4rem 0.75rem; font-size: 0.85rem;">
           <button type="submit" class="btn btn-sm" style="white-space: nowrap;">+ Добавить в папку</button>
@@ -109,7 +109,7 @@
 
             <div class="channel-actions">
               {{ if $.Folders }}
-                <form hx-post="/api/telegram/channels/move" hx-target="#tg-channels-browser" style="display: inline-flex; gap: 4px; align-items: center;">
+                <form hx-post="api/telegram/channels/move" hx-target="#tg-channels-browser" style="display: inline-flex; gap: 4px; align-items: center;">
                   <input type="hidden" name="channel_id" value="{{ .ID }}">
                   <input type="hidden" name="access_hash" value="{{ .AccessHash }}">
                   <select name="folder_id" style="padding: 0.35rem 0.5rem; font-size: 0.8rem; background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px;">
@@ -133,7 +133,7 @@
                 </button>
                 <div id="confirm-leave-{{ .ID }}" style="display: none; align-items: center; gap: 4px; background: rgba(239, 68, 68, 0.15); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--danger-color);">
                   <span style="font-size: 0.78rem; color: #f87171;">Отписаться?</span>
-                  <button type="button" hx-post="/api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="outerHTML" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
+                  <button type="button" hx-post="api/telegram/channels/leave" hx-vals='{"channel_id": "{{ .ID }}", "access_hash": "{{ .AccessHash }}"}' hx-target="#channel-row-{{ .ID }}" hx-swap="delete" class="btn btn-sm" style="background: var(--danger-color); color: white; padding: 0.2rem 0.5rem; font-size: 0.75rem;">
                     Да
                   </button>
                   <button type="button" onclick="document.getElementById('confirm-leave-{{ .ID }}').style.display='none'; this.parentElement.previousElementSibling.style.display='inline-flex';" class="btn btn-secondary btn-sm" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">

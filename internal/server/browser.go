@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -110,9 +111,11 @@ func (s *Server) handleTelegramLeaveChannel(w http.ResponseWriter, r *http.Reque
 	err := fetcher.LeaveChannel(ctx, channelID, accessHash)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
+		slog.Error("failed to leave telegram channel", "channel_id", channelID, "error", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Return empty response so HTMX outerHTML swap removes the channel row
+	slog.Info("successfully left telegram channel", "channel_id", channelID)
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`<!-- left channel -->`))
 }
