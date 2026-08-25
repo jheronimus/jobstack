@@ -171,12 +171,13 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 
 					originURL := BuildOriginURL(origJob.AdsID)
 					chunkScored = append(chunkScored, ScoredJob{
-						Job:       origJob,
-						Score:     item.Score,
-						Tier:      tier,
-						FitReason: strings.TrimSpace(item.Rationale()),
-						Concerns:  strings.TrimSpace(item.RiskSummary()),
-						OriginURL: originURL,
+						Job:         origJob,
+						Score:       item.Score,
+						Tier:        tier,
+						FitReason:   strings.TrimSpace(item.Rationale()),
+						Concerns:    strings.TrimSpace(item.RiskSummary()),
+						OriginURL:   originURL,
+						SourceTGURL: origJob.SourceTGURL,
 					})
 				}
 

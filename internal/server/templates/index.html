@@ -246,9 +246,14 @@
                     {{ end }}
                   </ul>
                 {{ end }}
-                {{ if .OriginURL }}
+                {{ if or .OriginURL .SourceTGURL }}
                   <div class="vacancy-footer">
-                    <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">Открыть вакансию ↗</a>
+                    {{ if .OriginURL }}
+                      <a href="{{ .OriginURL }}" target="_blank" class="vacancy-link">{{ if .SourceTGURL }}Открыть на HH.ru ↗{{ else }}Открыть вакансию ↗{{ end }}</a>
+                    {{ end }}
+                    {{ if .SourceTGURL }}
+                      <a href="{{ .SourceTGURL }}" target="_blank" class="vacancy-link" style="margin-left: 12px; color: var(--color-tg, #2481cc);">Пост в Telegram ↗</a>
+                    {{ end }}
                   </div>
                 {{ end }}
               </div>

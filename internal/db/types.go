@@ -37,17 +37,18 @@ func (a *RawAd) OriginURL(channelUsername string) string {
 
 // Job represents a normalized job vacancy stored in the jobs table.
 type Job struct {
-	AdsID     string     `json:"ads_id"`
-	Title     string     `json:"title"`
-	Employer  string     `json:"employer"`
-	Location  string     `json:"location,omitempty"`
-	WorkMode  string     `json:"work_mode,omitempty"`
-	Salary    string     `json:"salary,omitempty"`
-	Body      string     `json:"body"`
-	Score     *int       `json:"score,omitempty"`
-	Tier      string     `json:"tier,omitempty"`
-	FitReason string     `json:"fit_reason,omitempty"`
-	RankedAt  *time.Time `json:"ranked_at,omitempty"`
+	AdsID       string     `json:"ads_id"`
+	Title       string     `json:"title"`
+	Employer    string     `json:"employer"`
+	Location    string     `json:"location,omitempty"`
+	WorkMode    string     `json:"work_mode,omitempty"`
+	Salary      string     `json:"salary,omitempty"`
+	Body        string     `json:"body"`
+	Score       *int       `json:"score,omitempty"`
+	Tier        string     `json:"tier,omitempty"`
+	FitReason   string     `json:"fit_reason,omitempty"`
+	RankedAt    *time.Time `json:"ranked_at,omitempty"`
+	SourceTGURL string     `json:"source_tg_url,omitempty"`
 }
 
 // JobRanking represents scoring evaluation results to save for a job.

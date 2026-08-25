@@ -30,13 +30,14 @@ type DigestItem struct {
 	FitReason        string
 	Concerns         string
 	OriginURL        string
+	SourceTGURL      string
 	Score            int
 }
 
 // DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
 const DefaultDigestTemplate = `{{- if .Items }}
 {{- range .Items }}
-<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
+<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
 {{ if .FitReason }}<i>{{ .FitReason }}</i>{{ end }}
 
 {{- end }}
@@ -80,7 +81,7 @@ func FormatChunks(jobs []rank.ScoredJob) []string {
 		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
 	}
 
-	tmpl := template.Must(template.New("item").Parse(`<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}{{ if .FitReason }}
+	tmpl := template.Must(template.New("item").Parse(`<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}{{ if .FitReason }}
 <i>{{ .FitReason }}</i>{{ end }}`))
 
 	var chunks []string
@@ -167,6 +168,11 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		}
 	}
 
+	sourceTGURL := j.SourceTGURL
+	if sourceTGURL == "" {
+		sourceTGURL = j.Job.SourceTGURL
+	}
+
 	return DigestItem{
 		AdsID:            j.Job.AdsID,
 		Title:            title,
@@ -177,6 +183,7 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		FitReason:        html.EscapeString(j.FitReason),
 		Concerns:         html.EscapeString(j.Concerns),
 		OriginURL:        j.OriginURL,
+		SourceTGURL:      sourceTGURL,
 		Score:            j.Score,
 	}
 }
@@ -194,11 +201,12 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 			tierVal = rank.TierConsider
 		}
 		scored = append(scored, rank.ScoredJob{
-			Job:       j,
-			Score:     scoreVal,
-			Tier:      tierVal,
-			FitReason: j.FitReason,
-			OriginURL: rank.BuildOriginURL(j.AdsID),
+			Job:         j,
+			Score:       scoreVal,
+			Tier:        tierVal,
+			FitReason:   j.FitReason,
+			OriginURL:   rank.BuildOriginURL(j.AdsID),
+			SourceTGURL: j.SourceTGURL,
 		})
 	}
 	slices.SortFunc(scored, func(a, b rank.ScoredJob) int {

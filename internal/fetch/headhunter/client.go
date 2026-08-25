@@ -156,6 +156,21 @@ func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query stri
 	return totalSaved, nil
 }
 
+// FetchVacancy fetches and parses a single HeadHunter vacancy by its ID, verifying HTTP 200 OK.
+func (f *Fetcher) FetchVacancy(ctx context.Context, vid string) (*JobPosting, error) {
+	canonicalURL := fmt.Sprintf("%s/vacancy/%s", f.baseURL, vid)
+	detailHTML, err := f.getHTML(ctx, canonicalURL)
+	if err != nil {
+		return nil, fmt.Errorf("fetch vacancy %s: %w", vid, err)
+	}
+
+	posting, err := ExtractJobPosting(vid, detailHTML)
+	if err != nil {
+		return nil, fmt.Errorf("extract job posting for %s: %w", vid, err)
+	}
+	return posting, nil
+}
+
 // FetchAllQueries fetches vacancies for multiple queries.
 func (f *Fetcher) FetchAllQueries(ctx context.Context, st *db.Store, queries []string, limitPerQuery int) (int, error) {
 	total := 0

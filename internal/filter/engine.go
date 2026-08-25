@@ -6,18 +6,29 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"jobstack/internal/db"
+	"jobstack/internal/fetch/headhunter"
 )
 
 // Engine orchestrates the deterministic filtering and LLM extraction stage.
 type Engine struct {
-	st *db.Store
+	st        *db.Store
+	hhFetcher *headhunter.Fetcher
 }
 
 // New creates a new Filter Engine instance.
 func New(st *db.Store) *Engine {
-	return &Engine{st: st}
+	return NewWithFetcher(st, headhunter.NewFetcher(headhunter.Config{}))
+}
+
+// NewWithFetcher creates a new Filter Engine instance with custom HeadHunter fetcher.
+func NewWithFetcher(st *db.Store, hhFetcher *headhunter.Fetcher) *Engine {
+	return &Engine{
+		st:        st,
+		hhFetcher: hhFetcher,
+	}
 }
 
 // ProcessAllPending continuously processes batches of pending ads until the queue is drained or context is cancelled.
@@ -66,15 +77,77 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 	slog.Info("processing pending raw ads batch", "batch_size", len(pendingAds))
 
 	var (
-		toDropIDs []string
-		validAds  []db.RawAd
-		fpToAdID  = make(map[string]string)
+		toDropIDs      []string
+		validAds       []db.RawAd
+		fpToAdID       = make(map[string]string)
+		totalSavedJobs = 0
 	)
 
 	for _, ad := range pendingAds {
 		fpToAdID[ad.Fingerprint] = ad.ID
-
 		rawText := extractRawText(ad)
+
+		// 1. Direct HeadHunter raw ad from search parser (already structured)
+		if ad.Source == "headhunter" {
+			var posting headhunter.JobPosting
+			if err := json.Unmarshal([]byte(ad.Payload), &posting); err == nil && posting.Title != "" {
+				job := headhunter.JobPostingToJob(&posting, "")
+				if err := e.st.SaveJob(ctx, job); err == nil {
+					totalSavedJobs++
+				}
+				toDropIDs = append(toDropIDs, ad.ID)
+				continue
+			}
+		}
+
+		// 2. Telegram ad containing HeadHunter vacancy links
+		if ad.Source == "telegram" {
+			hhLinks := headhunter.ExtractAllPotentialHHLinks(ctx, nil, rawText)
+			if len(hhLinks) > 0 {
+				tgOriginURL := ad.OriginURL("")
+				intercepted := false
+				for _, hhLink := range hhLinks {
+					_, vid, ok := headhunter.NormalizeURL(hhLink)
+					if !ok {
+						continue
+					}
+
+					// Check deduplication
+					existingJob, _ := e.st.GetJobByAdsID(ctx, "hh:"+vid)
+					if existingJob != nil {
+						intercepted = true
+						continue
+					}
+
+					posting, err := e.hhFetcher.FetchVacancy(ctx, vid)
+					if err != nil {
+						slog.Warn("failed to fetch intercepted HH vacancy from TG ad", "vacancy_id", vid, "error", err)
+						continue
+					}
+
+					now := time.Now().UTC()
+					rawAd, err := headhunter.BuildRawAd(posting, ad.Category)
+					if err == nil {
+						rawAd.ProcessedAt = &now
+						_, _ = e.st.SaveRawAds(ctx, []db.RawAd{*rawAd})
+					}
+
+					job := headhunter.JobPostingToJob(posting, tgOriginURL)
+					if err := e.st.SaveJob(ctx, job); err == nil {
+						totalSavedJobs++
+						intercepted = true
+						slog.Info("intercepted and parsed HH vacancy from Telegram ad", "vacancy_id", vid, "title", job.Title, "tg_ad_id", ad.ID)
+					}
+				}
+
+				if intercepted {
+					toDropIDs = append(toDropIDs, ad.ID)
+					continue
+				}
+			}
+		}
+
+		// 3. Deterministic filter check for pure Telegram text
 		if drop, reason := ShouldDrop(rawText); drop {
 			slog.Debug("deterministic filter dropped ad", "id", ad.ID, "reason", reason)
 			toDropIDs = append(toDropIDs, ad.ID)
@@ -83,7 +156,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		}
 	}
 
-	// Immediately mark dropped ads as processed
+	// Immediately mark dropped / intercepted ads as processed
 	if len(toDropIDs) > 0 {
 		if err := e.st.MarkAdsProcessed(ctx, toDropIDs); err != nil {
 			slog.Warn("failed to mark dropped ads processed", "error", err)
@@ -91,7 +164,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 	}
 
 	if len(validAds) == 0 {
-		return len(toDropIDs), 0, nil
+		return len(toDropIDs), totalSavedJobs, nil
 	}
 
 	systemPrompt, _ := e.st.GetSetting(ctx, "filter_prompt")
@@ -116,7 +189,6 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 	// Process valid ads in micro-batches of up to 5 ads for fast LLM throughput
 	chunkSize := 5
-	totalSavedJobs := 0
 
 	for i := 0; i < len(validAds); i += chunkSize {
 		end := i + chunkSize

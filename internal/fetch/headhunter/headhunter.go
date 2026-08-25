@@ -15,11 +15,45 @@ import (
 )
 
 var (
-	vacancyLinkRegex = regexp.MustCompile(`/vacancy/(\d+)`)
-	jsonLDScriptRegex = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	htmlTagRegex      = regexp.MustCompile(`<[^>]*>`)
-	whitespaceRegex   = regexp.MustCompile(`\s+`)
+	vacancyLinkRegex       = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
+	hhURLRegex             = regexp.MustCompile(`(?i)(?:https?://)?(?:[a-z0-9-]+\.)?(?:hh\.ru|hh\.kz|rabota\.by|hh\.uz)/(?:[^/\s"'>)]+/)*(?:vacancy|applicant/vacancy)/(\d+)`)
+	jsonLDScriptRegex      = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	htmlTagRegex           = regexp.MustCompile(`<[^>]*>`)
+	whitespaceRegex        = regexp.MustCompile(`\s+`)
 )
+
+// NormalizeURL strips tracking queries (UTM tags, hhtmFrom, etc.) and returns canonical URL https://hh.ru/vacancy/{id}.
+func NormalizeURL(rawURL string) (canonicalURL string, vacancyID string, ok bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", "", false
+	}
+
+	matches := hhURLRegex.FindStringSubmatch(trimmed)
+	if len(matches) >= 2 {
+		vid := matches[1]
+		return fmt.Sprintf("https://hh.ru/vacancy/%s", vid), vid, true
+	}
+	return "", "", false
+}
+
+// ExtractHHVacancyLinks searches text for any HeadHunter vacancy URLs and returns unique canonical URLs.
+func ExtractHHVacancyLinks(text string) []string {
+	var results []string
+	seen := make(map[string]bool)
+
+	allLinks := hhURLRegex.FindAllStringSubmatch(text, -1)
+	for _, m := range allLinks {
+		if len(m) >= 2 {
+			vid := m[1]
+			if !seen[vid] {
+				seen[vid] = true
+				results = append(results, fmt.Sprintf("https://hh.ru/vacancy/%s", vid))
+			}
+		}
+	}
+	return results
+}
 
 // JobPosting holds structured vacancy details extracted from HeadHunter JSON-LD schema.
 type JobPosting struct {
@@ -176,4 +210,41 @@ func IngestVacancies(ctx context.Context, st *db.Store, postings []*JobPosting, 
 	}
 
 	return st.SaveRawAds(ctx, rawAds)
+}
+
+// JobPostingToJob converts a structured JobPosting into a normalized db.Job.
+func JobPostingToJob(p *JobPosting, sourceTGURL string) db.Job {
+	salStr := ""
+	if p.SalaryMin > 0 || p.SalaryMax > 0 {
+		currency := p.SalaryCurrency
+		if currency == "" {
+			currency = "₽"
+		}
+		switch strings.ToUpper(currency) {
+		case "RUR", "RUB":
+			currency = "₽"
+		case "USD":
+			currency = "$"
+		case "EUR":
+			currency = "€"
+		}
+		if p.SalaryMin > 0 && p.SalaryMax > 0 {
+			salStr = fmt.Sprintf("%d – %d %s", p.SalaryMin, p.SalaryMax, currency)
+		} else if p.SalaryMin > 0 {
+			salStr = fmt.Sprintf("от %d %s", p.SalaryMin, currency)
+		} else if p.SalaryMax > 0 {
+			salStr = fmt.Sprintf("до %d %s", p.SalaryMax, currency)
+		}
+	}
+
+	return db.Job{
+		AdsID:       "hh:" + p.VacancyID,
+		Title:       p.Title,
+		Employer:    p.Employer,
+		Location:    p.Location,
+		WorkMode:    "",
+		Salary:      salStr,
+		Body:        p.Description,
+		SourceTGURL: sourceTGURL,
+	}
 }

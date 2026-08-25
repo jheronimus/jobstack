@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jobstack/internal/db"
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/filter"
 )
 
@@ -317,5 +318,118 @@ func TestNormalizer_ProviderFailover(t *testing.T) {
 
 	if processed != 1 || saved != 1 {
 		t.Errorf("expected 1 processed & 1 saved via failover, got processed=%d saved=%d", processed, saved)
+	}
+}
+
+func TestInterceptTelegramAdWithHHLink(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	hhVacancyHTML := `
+<!DOCTYPE html>
+<html>
+<head>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    "title": "Senior Growth Product Manager",
+    "description": "Drive user activation and retention.",
+    "hiringOrganization": {
+      "@type": "Organization",
+      "name": "Acme Inc"
+    },
+    "jobLocation": {
+      "@type": "Place",
+      "address": {
+        "@type": "PostalAddress",
+        "addressLocality": "Remote"
+      }
+    },
+    "baseSalary": {
+      "@type": "MonetaryAmount",
+      "currency": "USD",
+      "value": {
+        "@type": "QuantitativeValue",
+        "minValue": 5000,
+        "maxValue": 7000
+      }
+    },
+    "datePosted": "2026-08-25T10:00:00Z"
+  }
+  </script>
+</head>
+</html>`
+
+	hhServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vacancy/987654321" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(hhVacancyHTML))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer hhServer.Close()
+
+	// Ingest a raw Telegram ad containing an HH link (which would normally fail short text filter or cost LLM tokens)
+	tgAdText := "Ищем сильного Growth PM: https://hh.ru/vacancy/987654321?utm_source=telegram&utm_campaign=boost"
+	payloadMap := map[string]any{
+		"text": tgAdText,
+	}
+	payloadBytes, _ := json.Marshal(payloadMap)
+
+	now := time.Now().UTC()
+	_, err = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "tg:-100123456789:42",
+			Fingerprint: "fp_tg_hh_intercept_1",
+			Source:      "telegram",
+			Category:    "product",
+			Payload:     string(payloadBytes),
+			PublishedAt: now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to save raw telegram ad: %v", err)
+	}
+
+	testFetcher := headhunter.NewFetcher(headhunter.Config{
+		BaseURL: hhServer.URL,
+	})
+	engine := filter.NewWithFetcher(st, testFetcher)
+	// We do not configure any LLM providers to strictly prove zero LLM tokens are needed!
+	processed, saved, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds failed: %v", err)
+	}
+
+	if processed != 1 || saved != 1 {
+		t.Fatalf("expected 1 processed & 1 saved job without LLM, got processed=%d, saved=%d", processed, saved)
+	}
+
+	// Verify job in store
+	job, err := st.GetJobByAdsID(ctx, "hh:987654321")
+	if err != nil || job == nil {
+		t.Fatalf("expected job 'hh:987654321' in store, got: %v", err)
+	}
+
+	if job.Title != "Senior Growth Product Manager" {
+		t.Errorf("expected Title 'Senior Growth Product Manager', got %q", job.Title)
+	}
+	if job.Employer != "Acme Inc" {
+		t.Errorf("expected Employer 'Acme Inc', got %q", job.Employer)
+	}
+	if job.SourceTGURL != "https://t.me/c/-100123456789/42" {
+		t.Errorf("expected SourceTGURL 'https://t.me/c/-100123456789/42', got %q", job.SourceTGURL)
+	}
+
+	// Verify original TG ad is marked processed
+	pending, _ := st.GetPendingRawAds(ctx, 10)
+	if len(pending) != 0 {
+		t.Errorf("expected 0 pending ads, got %d", len(pending))
 	}
 }

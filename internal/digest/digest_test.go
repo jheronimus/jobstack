@@ -153,3 +153,30 @@ func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
 		t.Error("expected truncation notice when jobs exceed limit")
 	}
 }
+
+func TestFormat_DualLinkWithTelegramOrigin(t *testing.T) {
+	jobs := []rank.ScoredJob{
+		{
+			Job: db.Job{
+				AdsID:       "hh:123456",
+				Title:       "Head of Marketing",
+				Employer:    "Fintech Bank",
+				WorkMode:    "remote",
+				Salary:      "от 400 000 ₽",
+				SourceTGURL: "https://t.me/c/-100111222333/88",
+			},
+			Score:       90,
+			Tier:        rank.TierRecommended,
+			FitReason:   "Прямое попадание в роль.",
+			OriginURL:   "https://hh.ru/vacancy/123456",
+			SourceTGURL: "https://t.me/c/-100111222333/88",
+		},
+	}
+
+	text := digest.Format(jobs)
+
+	expectedHeader := `<b><a href="https://hh.ru/vacancy/123456">Head of Marketing (90%)</a></b> (<a href="https://t.me/c/-100111222333/88">TG</a>)`
+	if !strings.Contains(text, expectedHeader) {
+		t.Errorf("expected dual link header in digest, got: %s", text)
+	}
+}

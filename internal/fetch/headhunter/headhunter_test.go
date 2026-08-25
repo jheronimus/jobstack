@@ -2,6 +2,8 @@ package headhunter_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +206,119 @@ func TestIngestHHVacanciesToStore(t *testing.T) {
 	}
 	if ad == nil || ad.Category != "Product Management" {
 		t.Errorf("unexpected retrieved ad: %+v", ad)
+	}
+}
+
+func TestNormalizeURL(t *testing.T) {
+	testCases := []struct {
+		name         string
+		input        string
+		wantURL      string
+		wantID       string
+		wantOK       bool
+	}{
+		{
+			name:    "full URL with heavy UTM parameters",
+			input:   "https://hh.ru/vacancy/127917382?utm_medium=cpc_hh&utm_source=clickmehhru&utm_campaign=1309997&utm_local_campaign=1811977&utm_content=1359604",
+			wantURL: "https://hh.ru/vacancy/127917382",
+			wantID:  "127917382",
+			wantOK:  true,
+		},
+		{
+			name:    "regional subdomain spb.hh.ru",
+			input:   "http://spb.hh.ru/vacancy/11223344",
+			wantURL: "https://hh.ru/vacancy/11223344",
+			wantID:  "11223344",
+			wantOK:  true,
+		},
+		{
+			name:    "mobile applicant path",
+			input:   "https://m.hh.ru/applicant/vacancy/99887766?hhtmFrom=search",
+			wantURL: "https://hh.ru/vacancy/99887766",
+			wantID:  "99887766",
+			wantOK:  true,
+		},
+		{
+			name:    "hh.kz domain",
+			input:   "https://hh.kz/vacancy/55443322",
+			wantURL: "https://hh.ru/vacancy/55443322",
+			wantID:  "55443322",
+			wantOK:  true,
+		},
+		{
+			name:    "non hh url",
+			input:   "https://example.com/jobs/123",
+			wantURL: "",
+			wantID:  "",
+			wantOK:  false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotURL, gotID, ok := headhunter.NormalizeURL(tc.input)
+			if ok != tc.wantOK {
+				t.Fatalf("expected ok=%v, got %v", tc.wantOK, ok)
+			}
+			if gotURL != tc.wantURL {
+				t.Errorf("expected URL %q, got %q", tc.wantURL, gotURL)
+			}
+			if gotID != tc.wantID {
+				t.Errorf("expected ID %q, got %q", tc.wantID, gotID)
+			}
+		})
+	}
+}
+
+func TestExtractHHVacancyLinks(t *testing.T) {
+	text := `Привет! Ищем сильного продакта. Подробнее тут:
+https://hh.ru/vacancy/12345678?utm_source=tg_channel
+И еще вакансия маркетолога:
+https://spb.hh.ru/vacancy/87654321
+И дубль: https://hh.ru/vacancy/12345678`
+
+	links := headhunter.ExtractHHVacancyLinks(text)
+	if len(links) != 2 {
+		t.Fatalf("expected 2 unique canonical links, got %d: %v", len(links), links)
+	}
+
+	if links[0] != "https://hh.ru/vacancy/12345678" || links[1] != "https://hh.ru/vacancy/87654321" {
+		t.Errorf("unexpected extracted links: %v", links)
+	}
+}
+
+func TestFetchVacancy(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vacancy/777" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sampleVacancyHTML))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	fetcher := headhunter.NewFetcher(headhunter.Config{
+		BaseURL: ts.URL,
+	})
+
+	posting, err := fetcher.FetchVacancy(context.Background(), "777")
+	if err != nil {
+		t.Fatalf("FetchVacancy failed: %v", err)
+	}
+
+	if posting.VacancyID != "777" {
+		t.Errorf("expected VacancyID '777', got %q", posting.VacancyID)
+	}
+	if posting.Title != "Lead Product Manager" {
+		t.Errorf("expected Title 'Lead Product Manager', got %q", posting.Title)
+	}
+
+	job := headhunter.JobPostingToJob(posting, "https://t.me/c/123/456")
+	if job.AdsID != "hh:777" {
+		t.Errorf("expected AdsID 'hh:777', got %q", job.AdsID)
+	}
+	if job.SourceTGURL != "https://t.me/c/123/456" {
+		t.Errorf("expected SourceTGURL 'https://t.me/c/123/456', got %q", job.SourceTGURL)
 	}
 }
