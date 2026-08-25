@@ -96,3 +96,21 @@ func (a *Automator) Refresh(ctx context.Context, spreadMinutes int) (*browse.Ref
 	}
 	return res, nil
 }
+
+// GetActivity returns the current applicant activity score from HeadHunter.
+func (a *Automator) GetActivity(ctx context.Context) (int, error) {
+	cookies, _ := a.st.GetSetting(ctx, "hh_cookies")
+	if cookies == "" {
+		return 0, nil
+	}
+
+	session := browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
+	pct, err := session.GetActivity(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if pct > 0 {
+		_ = a.st.SetSetting(ctx, "hh_last_activity_percent", strconv.Itoa(pct))
+	}
+	return pct, nil
+}

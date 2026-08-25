@@ -69,20 +69,12 @@
             </span>
           </div>
           <div class="status-message">
-            {{ if .HHCurrentActivity }}Активность: <strong>{{ .HHCurrentActivity }}%</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>{{ else }}Цель активности: <strong>{{ .HHRefreshTargetPercent }}%</strong><br>{{ end }}
+            {{ if .HHCurrentActivity }}
+              Активность: <strong>{{ .HHCurrentActivity }}%</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>
+            {{ else }}
+              Активность: <strong>не проверена</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>
+            {{ end }}
             Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
-          </div>
-        </div>
-
-        <!-- Ingestion & Pipeline Card -->
-        <div class="status-card">
-          <div class="status-header">
-            <span class="status-title">Новые вакансии</span>
-            <span class="status-badge ok">ОК</span>
-          </div>
-          <div class="status-message">
-            В очереди: <strong>{{ .PendingAdsCount }}</strong><br>
-            В базе: <strong>{{ .TotalJobsCount }}</strong>
           </div>
         </div>
       </div>

@@ -96,6 +96,28 @@ func (s *Store) SaveJobs(ctx context.Context, jobs []Job) (int, error) {
 	return saved, nil
 }
 
+// GetLastRankedInfo returns the latest ranked_at timestamp and count of ranked jobs.
+func (s *Store) GetLastRankedInfo(ctx context.Context) (*time.Time, int, error) {
+	const query = `
+	SELECT MAX(ranked_at), COUNT(score)
+	FROM jobs
+	WHERE ranked_at IS NOT NULL;
+	`
+	var (
+		maxRankedStr sql.NullString
+		count        int
+	)
+	err := s.db.QueryRowContext(ctx, query).Scan(&maxRankedStr, &count)
+	if err != nil || !maxRankedStr.Valid || maxRankedStr.String == "" {
+		return nil, 0, err
+	}
+	t, err := time.Parse(time.RFC3339, maxRankedStr.String)
+	if err != nil {
+		return nil, count, nil
+	}
+	return &t, count, nil
+}
+
 // GetJobByAdsID retrieves a normalized job by its underlying raw ad ID.
 func (s *Store) GetJobByAdsID(ctx context.Context, adsID string) (*Job, error) {
 	const query = `

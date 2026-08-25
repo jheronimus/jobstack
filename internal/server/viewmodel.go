@@ -234,17 +234,19 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		hhCurrentActivity = schedHHRefresh.LastCount
 	}
 
-	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), tgCount, 1*time.Hour+10*time.Minute, now)
-	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), hhCount, 1*time.Hour+10*time.Minute, now)
-	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), jobsCount, 5*time.Minute, now)
-	taskRank := buildTaskStatus(schedRank, nil, fmt.Sprintf("оценено %d вакансий", totalJobs-unrankedJobs), totalJobs-unrankedJobs, 24*time.Hour, now)
+	lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
+
+	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), 75*time.Minute, now)
+	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), 75*time.Minute, now)
+	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), 10*time.Minute, now)
+	taskRank := buildTaskStatus(schedRank, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), 26*time.Hour, now)
 	var lastDigestCreatedPtr *time.Time
 	if lastDigestCreated != nil {
 		lastDigestCreatedPtr = lastDigestCreated
 	}
-	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, fmt.Sprintf("отправлено %d вакансий", totalDigestJobs), totalDigestJobs, 26*time.Hour, now)
-	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято 1 резюме", 0, 5*time.Hour, now)
-	taskHHRefresh := buildTaskStatus(schedHHRefresh, nil, fmt.Sprintf("активность %d%%", hhCurrentActivity), hhCurrentActivity, 7*time.Hour, now)
+	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, fmt.Sprintf("отправлено %d вакансий", totalDigestJobs), 26*time.Hour, now)
+	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято резюме", 5*time.Hour, now)
+	taskHHRefresh := buildTaskStatus(schedHHRefresh, nil, fmt.Sprintf("активность %d%%", hhCurrentActivity), 7*time.Hour, now)
 
 	return ReportViewData{
 		ActiveTab:              activeTab,
@@ -375,26 +377,22 @@ func buildTaskStatus(
 	sched db.ScheduleItem,
 	fallbackTime *time.Time,
 	fallbackResult string,
-	fallbackCount int,
 	maxInterval time.Duration,
 	now time.Time,
 ) TaskStatusItem {
 	var (
 		lastRun *time.Time
 		result  string
-		count   int
 		status  string
 	)
 
 	if sched.LastRunAt != nil {
 		lastRun = sched.LastRunAt
 		result = sched.LastResult
-		count = sched.LastCount
 		status = sched.LastStatus
 	} else if fallbackTime != nil {
 		lastRun = fallbackTime
 		result = fallbackResult
-		count = fallbackCount
 		status = "success"
 	}
 
@@ -426,11 +424,11 @@ func buildTaskStatus(
 	}
 
 	isOverdue := maxInterval > 0 && diff > maxInterval
-	isZero := count == 0 || status == "warning" || status == "error"
+	isFailed := status == "error" || status == "failed"
 
 	return TaskStatusItem{
 		NeverRan:        false,
-		IsOverdueOrZero: isOverdue || isZero,
+		IsOverdueOrZero: isOverdue || isFailed,
 		LastRunAgo:      ago,
 		LastResult:      result,
 	}

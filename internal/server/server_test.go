@@ -150,7 +150,6 @@ func TestRenderTabbedDashboard(t *testing.T) {
 		"LLM",
 		"Telegram",
 		"HeadHunter",
-		"Новые вакансии",
 		"Расписание",
 		"Интервал",
 		"Последний статус",

@@ -26,6 +26,18 @@ var (
 	linkRe     = regexp.MustCompile(`/vacancy/(\d+)`)
 )
 
+// GetActivity loads the home page and returns the current applicant activity percent.
+func (s *HumanSession) GetActivity(ctx context.Context) (int, error) {
+	homeHTML, err := s.Get(ctx, "/", "")
+	if err != nil {
+		return 0, fmt.Errorf("load home page: %w", err)
+	}
+	if strings.Contains(homeHTML, "data-qa=\"account-login-form\"") || strings.Contains(homeHTML, "action=\"/account/login\"") {
+		return 0, fmt.Errorf("headhunter session expired or unauthenticated, please update cookies in settings")
+	}
+	return parseActivityPercent(homeHTML), nil
+}
+
 // RefreshActivity visits vacancy pages with human jitter to maintain applicant activity score.
 func (s *HumanSession) RefreshActivity(
 	ctx context.Context,
