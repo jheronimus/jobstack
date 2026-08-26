@@ -12,6 +12,7 @@ import (
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hhauto"
+	"jobstack/internal/llm"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -29,6 +30,10 @@ type ReportViewData struct {
 
 	// Dashboard Component Status
 	AIActive               bool
+	AIHealthy              bool
+	AIStatusBadgeClass     string
+	AIStatusBadgeText      string
+	AIStatusMessage        string
 	AIModel                string
 	AIProvider             string
 	AIEndpoint             string
@@ -205,12 +210,36 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	endpoint := "https://opencode.ai/zen/go/v1"
 	apiKey := ""
 	aiActive := false
+	var aiHealth llm.HealthStatus
+
 	if len(providers) > 0 {
 		providerName = providers[0].Name
 		modelName = providers[0].Model
 		endpoint = providers[0].Endpoint
 		apiKey = providers[0].APIKey
 		aiActive = providers[0].IsActive
+
+		aiCtx, cancelAI := context.WithTimeout(ctx, 3*time.Second)
+		aiHealth = llm.CheckHealth(aiCtx, providers[0])
+		cancelAI()
+	} else {
+		aiHealth = llm.HealthStatus{
+			IsConfigured: false,
+			IsHealthy:    false,
+			Message:      "AI провайдер не настроен",
+		}
+	}
+
+	aiBadgeClass := "warn"
+	aiBadgeText := "Не настроен"
+	if aiHealth.IsConfigured {
+		if aiHealth.IsHealthy {
+			aiBadgeClass = "ok"
+			aiBadgeText = "ОК"
+		} else {
+			aiBadgeClass = "error"
+			aiBadgeText = "Недоступна"
+		}
 	}
 
 	// Settings
@@ -272,6 +301,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		ActiveTab:              activeTab,
 		CurrentDate:            russianDate,
 		AIActive:               aiActive,
+		AIHealthy:              aiHealth.IsHealthy,
+		AIStatusBadgeClass:     aiBadgeClass,
+		AIStatusBadgeText:      aiBadgeText,
+		AIStatusMessage:        aiHealth.Message,
 		AIModel:                modelName,
 		AIProvider:             providerName,
 		AIEndpoint:             endpoint,

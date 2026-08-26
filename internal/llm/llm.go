@@ -14,6 +14,132 @@ import (
 	"jobstack/internal/db"
 )
 
+// HealthStatus reports the reachability and model availability of an LLM provider.
+type HealthStatus struct {
+	IsConfigured    bool
+	IsHealthy       bool
+	Message         string
+	AvailableModels []string
+}
+
+// CheckHealth verifies provider reachability, auth, and model existence via GET /models without consuming tokens.
+func CheckHealth(ctx context.Context, p db.Provider) HealthStatus {
+	if strings.TrimSpace(p.Endpoint) == "" || strings.TrimSpace(p.Model) == "" {
+		return HealthStatus{
+			IsConfigured: false,
+			IsHealthy:    false,
+			Message:      "Провайдер или модель не настроены",
+		}
+	}
+
+	endpoint := strings.TrimRight(p.Endpoint, "/")
+	endpoint = strings.TrimSuffix(endpoint, "/chat/completions")
+	if !strings.HasSuffix(endpoint, "/models") {
+		endpoint += "/models"
+	}
+
+	httpClient := &http.Client{
+		Timeout: 5 * time.Second,
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Ошибка создания запроса: %v", err),
+		}
+	}
+
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("HTTP-Referer", "https://jobstack.local")
+	req.Header.Set("X-Title", "Jobstack")
+	if p.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Ошибка подключения к провайдеру: %v", err),
+		}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Ошибка чтения ответа: %v", err),
+		}
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Провайдер вернул HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(bodyBytes))),
+		}
+	}
+
+	var modelsResp struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+	}
+
+	if err := json.Unmarshal(bodyBytes, &modelsResp); err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    true,
+			Message:      "Эндпоинт доступен",
+		}
+	}
+
+	var modelIDs []string
+	for _, m := range modelsResp.Data {
+		if m.ID != "" {
+			modelIDs = append(modelIDs, m.ID)
+		}
+	}
+	for _, m := range modelsResp.Models {
+		if m.ID != "" {
+			modelIDs = append(modelIDs, m.ID)
+		}
+	}
+
+	if len(modelIDs) > 0 {
+		modelFound := false
+		for _, id := range modelIDs {
+			if strings.EqualFold(id, p.Model) {
+				modelFound = true
+				break
+			}
+		}
+		if !modelFound {
+			return HealthStatus{
+				IsConfigured:    true,
+				IsHealthy:       false,
+				Message:         fmt.Sprintf("Модель %q не найдена у провайдера", p.Model),
+				AvailableModels: modelIDs,
+			}
+		}
+	}
+
+	return HealthStatus{
+		IsConfigured:    true,
+		IsHealthy:       true,
+		Message:         fmt.Sprintf("Модель %q доступна", p.Model),
+		AvailableModels: modelIDs,
+	}
+}
+
 // CallJSON runs an OpenAI-compatible /chat/completions request, trying
 // configured providers in priority order, and decodes the model's JSON
 // content into v (a pointer to a struct). Code-fence wrappers (```json)

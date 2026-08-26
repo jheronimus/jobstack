@@ -556,5 +556,49 @@ func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
 	}
 }
 
+func TestAIStatus_Endpoint(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ai/status", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	// OpenCode Go with ox-alpha-free (non-existent model) should report error badge
+	if !strings.Contains(body, "status-badge") {
+		t.Errorf("expected status-badge in /api/ai/status response, got %s", body)
+	}
+}
+
+func TestAIDashboard_StatusBadges(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on dashboard, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "LLM") {
+		t.Errorf("expected dashboard to contain LLM card")
+	}
+}
+
+
 
 

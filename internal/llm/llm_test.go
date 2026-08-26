@@ -99,3 +99,76 @@ func TestCallJSONNoProviders(t *testing.T) {
 		t.Fatal("expected error when no providers configured")
 	}
 }
+
+func TestCheckHealth_ModelFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			t.Errorf("expected GET /models, got: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o"},{"id":"deepseek-v4-flash"}]}`))
+	}))
+	defer srv.Close()
+
+	p := db.Provider{
+		Name:     "Test",
+		Endpoint: srv.URL + "/chat/completions",
+		Model:    "deepseek-v4-flash",
+		APIKey:   "sk-test",
+	}
+
+	status := llm.CheckHealth(context.Background(), p)
+	if !status.IsConfigured || !status.IsHealthy {
+		t.Fatalf("expected healthy status, got: %+v", status)
+	}
+}
+
+func TestCheckHealth_ModelNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4o"},{"id":"deepseek-v4-flash"}]}`))
+	}))
+	defer srv.Close()
+
+	p := db.Provider{
+		Name:     "Test",
+		Endpoint: srv.URL,
+		Model:    "ox-alpha-free",
+	}
+
+	status := llm.CheckHealth(context.Background(), p)
+	if !status.IsConfigured {
+		t.Error("expected configured=true")
+	}
+	if status.IsHealthy {
+		t.Error("expected healthy=false when model is missing")
+	}
+}
+
+func TestCheckHealth_ProviderError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"Invalid API key"}`))
+	}))
+	defer srv.Close()
+
+	p := db.Provider{
+		Name:     "Test",
+		Endpoint: srv.URL,
+		Model:    "m",
+	}
+
+	status := llm.CheckHealth(context.Background(), p)
+	if status.IsHealthy {
+		t.Error("expected healthy=false on 401 Unauthorized")
+	}
+}
+
+func TestCheckHealth_NotConfigured(t *testing.T) {
+	p := db.Provider{}
+	status := llm.CheckHealth(context.Background(), p)
+	if status.IsConfigured || status.IsHealthy {
+		t.Errorf("expected not configured, got: %+v", status)
+	}
+}
+
