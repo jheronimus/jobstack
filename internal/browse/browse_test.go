@@ -195,3 +195,94 @@ func TestGetActivity_JSONAndDOMFormats(t *testing.T) {
 		t.Errorf("expected activity percent 95, got %d", pct)
 	}
 }
+
+func TestCheckAuth_EmptyCookies(t *testing.T) {
+	ctx := context.Background()
+	session := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   "https://hh.ru",
+		Cookies:   "",
+		FastSleep: true,
+	})
+
+	authorized, msg, err := session.CheckAuth(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if authorized {
+		t.Error("expected unauthorized with empty cookies")
+	}
+	if !strings.Contains(msg, "Куки не настроены") {
+		t.Errorf("expected missing cookies message, got: %s", msg)
+	}
+}
+
+func TestCheckAuth_ExpiredCookies(t *testing.T) {
+	ctx := context.Background()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`
+		<html>
+		<body>
+			<form data-qa="account-login-form" action="/account/login" method="post">
+				<input name="login" type="text">
+			</form>
+		</body>
+		</html>
+		`))
+	}))
+	defer server.Close()
+
+	session := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   server.URL,
+		Cookies:   "hhtoken=expired-token",
+		FastSleep: true,
+	})
+
+	authorized, msg, err := session.CheckAuth(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if authorized {
+		t.Error("expected unauthorized when login form is returned")
+	}
+	if !strings.Contains(msg, "Сессия истекла") {
+		t.Errorf("expected session expired message, got: %s", msg)
+	}
+}
+
+func TestCheckAuth_ValidCookies(t *testing.T) {
+	ctx := context.Background()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`
+		<html>
+		<body>
+			<div data-qa="resume" data-qa-id="12345">
+				<h3>Product Manager</h3>
+			</div>
+		</body>
+		</html>
+		`))
+	}))
+	defer server.Close()
+
+	session := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   server.URL,
+		Cookies:   "hhtoken=valid-token; hhuid=valid-uid",
+		FastSleep: true,
+	})
+
+	authorized, msg, err := session.CheckAuth(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !authorized {
+		t.Error("expected authorized when valid resumes page is returned")
+	}
+	if !strings.Contains(msg, "активна и авторизована") {
+		t.Errorf("expected active session message, got: %s", msg)
+	}
+}
+

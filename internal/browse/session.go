@@ -116,6 +116,27 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 	s.rawCookieHeader = strings.Join(pairs, "; ")
 }
 
+// CheckAuth tests whether the current session cookies are valid by requesting /applicant/my_resumes.
+func (s *HumanSession) CheckAuth(ctx context.Context) (bool, string, error) {
+	if s.cfg.Cookies == "" {
+		return false, "Куки не настроены", nil
+	}
+
+	htmlContent, err := s.Get(ctx, "/applicant/my_resumes", s.baseURL+"/")
+	if err != nil {
+		return false, fmt.Sprintf("Ошибка подключения к HeadHunter: %v", err), err
+	}
+
+	if strings.Contains(htmlContent, "data-qa=\"account-login-form\"") ||
+		strings.Contains(htmlContent, "action=\"/account/login\"") ||
+		strings.Contains(htmlContent, "/account/login") ||
+		strings.Contains(htmlContent, "/account/captcha") {
+		return false, "Сессия истекла или не авторизована, обновите куки", nil
+	}
+
+	return true, "Сессия HeadHunter активна и авторизована", nil
+}
+
 // Warmup simulates a human opening the home page and an intermediate search page.
 func (s *HumanSession) Warmup(ctx context.Context) error {
 	slog.Info("starting human session warmup trail")

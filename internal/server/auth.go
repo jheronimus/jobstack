@@ -5,10 +5,31 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/hhauto"
 	"jobstack/internal/ingest"
 )
+
+func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	automator := hhauto.New(s.st)
+	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	status := automator.CheckSessionStatus(checkCtx)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if !status.HasCookies {
+		fmt.Fprint(w, `<p><span class="status-badge warn">Без куки</span> Куки HeadHunter не настроены. Укажите куки в форме ниже.</p>`)
+		return
+	}
+	if status.IsAuthorized {
+		fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> %s</p>`, template.HTMLEscapeString(status.Message))
+		return
+	}
+	fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(status.Message))
+}
 
 func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request) {
 	status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)

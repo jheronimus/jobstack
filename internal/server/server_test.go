@@ -486,4 +486,75 @@ func TestTelegramExport_Unauthorized(t *testing.T) {
 	}
 }
 
+func TestHeadHunterAuthStatus_NoCookies(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hh/auth/status", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Без куки") {
+		t.Errorf("expected 'Без куки' in auth status, got %s", body)
+	}
+}
+
+func TestHeadHunterAuthStatus_InvalidCookies(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=invalid-token")
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/hh/auth/status", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Ошибка авторизации") && !strings.Contains(body, "error") {
+		t.Errorf("expected 'Ошибка авторизации' for invalid cookies, got %s", body)
+	}
+}
+
+func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	// 1. Without cookies -> warn badge
+	req1 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec1 := httptest.NewRecorder()
+	srv.ServeHTTP(rec1, req1)
+	if !strings.Contains(rec1.Body.String(), "Без куки") {
+		t.Errorf("expected dashboard to show 'Без куки' without cookies")
+	}
+
+	// 2. With invalid cookies -> error badge ("Требует вход")
+	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=expired")
+	req2 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if !strings.Contains(rec2.Body.String(), "Требует вход") {
+		t.Errorf("expected dashboard to show 'Требует вход' with invalid cookies, got %s", rec2.Body.String())
+	}
+}
+
+
 

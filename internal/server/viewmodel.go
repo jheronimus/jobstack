@@ -11,6 +11,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/hhauto"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -37,6 +38,10 @@ type ReportViewData struct {
 	TelegramChannelsCount  int
 	TelegramFoldersCount   int
 	HHCookiesSet           bool
+	HHSessionActive        bool
+	HHStatusBadgeClass     string
+	HHStatusBadgeText      string
+	HHStatusMessage        string
 	HHRaiseEnabled         bool
 	HHRefreshEnabled       bool
 	HHRefreshTargetPercent int
@@ -176,6 +181,23 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		hhRefreshTargetPercent = 90
 	}
 
+	automator := hhauto.New(s.st)
+	hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
+	hhStatus := automator.CheckSessionStatus(hhCheckCtx)
+	cancelHHCheck()
+
+	hhBadgeClass := "warn"
+	hhBadgeText := "Без куки"
+	if hhStatus.HasCookies {
+		if hhStatus.IsAuthorized {
+			hhBadgeClass = "ok"
+			hhBadgeText = "ОК"
+		} else {
+			hhBadgeClass = "error"
+			hhBadgeText = "Требует вход"
+		}
+	}
+
 	// AI Provider
 	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "OpenCode Go"
@@ -258,7 +280,11 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		TelegramSessionPath:    tgStatus.SessionPath,
 		TelegramChannelsCount:  tgChannelsCount,
 		TelegramFoldersCount:   tgFoldersCount,
-		HHCookiesSet:           len(strings.TrimSpace(hhCookies)) > 0,
+		HHCookiesSet:           hhStatus.HasCookies,
+		HHSessionActive:        hhStatus.IsAuthorized,
+		HHStatusBadgeClass:     hhBadgeClass,
+		HHStatusBadgeText:      hhBadgeText,
+		HHStatusMessage:        hhStatus.Message,
 		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		HHRefreshEnabled:       hhRefreshEnabled == "true" || hhRefreshEnabled == "1",
 		HHRefreshTargetPercent: hhRefreshTargetPercent,

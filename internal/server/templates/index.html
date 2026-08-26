@@ -61,8 +61,8 @@
         <div class="status-card">
           <div class="status-header">
             <span class="status-title">HeadHunter</span>
-            <span class="status-badge {{ if .HHCookiesSet }}ok{{ else }}warn{{ end }}">
-              {{ if .HHCookiesSet }}ОК{{ else }}Без куки{{ end }}
+            <span class="status-badge {{ .HHStatusBadgeClass }}">
+              {{ .HHStatusBadgeText }}
             </span>
           </div>
           <div class="status-message">
@@ -316,6 +316,10 @@
 
     <!-- TAB 4: HEADHUNTER -->
     <div id="headhunter-tab" class="tab-content {{ if eq .ActiveTab "headhunter" }}active{{ end }}">
+      <div id="hh-auth-status" hx-get="api/hh/auth/status" hx-trigger="load" style="margin-bottom: 1.5rem;">
+        Загрузка статуса авторизации HeadHunter...
+      </div>
+
       <h2 class="section-title">Настройки HeadHunter</h2>
       <form hx-post="settings/save" hx-target="#action-banner">
         <div class="form-group">

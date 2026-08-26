@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"jobstack/internal/browse"
@@ -22,6 +23,46 @@ type Automator struct {
 // New creates an Automator.
 func New(st *db.Store) *Automator {
 	return &Automator{st: st}
+}
+
+// SessionStatus reports the state of HeadHunter authorization and cookies.
+type SessionStatus struct {
+	HasCookies   bool
+	IsAuthorized bool
+	Message      string
+}
+
+// CheckSessionStatus verifies whether the configured HeadHunter cookies are valid.
+func (a *Automator) CheckSessionStatus(ctx context.Context) SessionStatus {
+	cookies, _ := a.st.GetSetting(ctx, "hh_cookies")
+	cookies = strings.TrimSpace(cookies)
+	if cookies == "" {
+		return SessionStatus{
+			HasCookies:   false,
+			IsAuthorized: false,
+			Message:      "Куки HeadHunter не настроены. Укажите куки в настройках.",
+		}
+	}
+
+	session := browse.NewHumanSession(browse.SessionConfig{
+		Cookies:   cookies,
+		FastSleep: true,
+	})
+
+	authorized, msg, err := session.CheckAuth(ctx)
+	if err != nil {
+		return SessionStatus{
+			HasCookies:   true,
+			IsAuthorized: false,
+			Message:      msg,
+		}
+	}
+
+	return SessionStatus{
+		HasCookies:   true,
+		IsAuthorized: authorized,
+		Message:      msg,
+	}
 }
 
 // Raise performs the HeadHunter resume auto-raise action.

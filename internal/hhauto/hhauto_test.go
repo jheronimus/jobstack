@@ -43,3 +43,41 @@ func TestRefreshWithoutCookiesReturnsNil(t *testing.T) {
 		t.Errorf("expected nil result without cookies, got %+v", res)
 	}
 }
+
+func TestCheckSessionStatus_NoCookies(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	a := hhauto.New(st)
+	status := a.CheckSessionStatus(ctx)
+	if status.HasCookies {
+		t.Error("expected HasCookies=false when cookies not set")
+	}
+	if status.IsAuthorized {
+		t.Error("expected IsAuthorized=false when cookies not set")
+	}
+}
+
+func TestCheckSessionStatus_WithInvalidCookies(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	_ = st.SetSetting(ctx, "hh_cookies", "hhtoken=invalid")
+	a := hhauto.New(st)
+	status := a.CheckSessionStatus(ctx)
+	if !status.HasCookies {
+		t.Error("expected HasCookies=true when cookies configured")
+	}
+	if status.IsAuthorized {
+		t.Error("expected IsAuthorized=false for fake/invalid cookies")
+	}
+}
+
