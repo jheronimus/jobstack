@@ -129,8 +129,7 @@ func (s *HumanSession) CheckAuth(ctx context.Context) (bool, string, error) {
 
 	if strings.Contains(htmlContent, "data-qa=\"account-login-form\"") ||
 		strings.Contains(htmlContent, "action=\"/account/login\"") ||
-		strings.Contains(htmlContent, "/account/login") ||
-		strings.Contains(htmlContent, "/account/captcha") {
+		strings.Contains(htmlContent, "data-qa=\"account-captcha-form\"") {
 		return false, "Сессия истекла или не авторизована, обновите куки", nil
 	}
 
