@@ -206,7 +206,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	// AI Provider
 	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "OpenCode Go"
-	modelName := "ox-alpha-free"
+	modelName := "hy3"
 	endpoint := "https://opencode.ai/zen/go/v1"
 	apiKey := ""
 	aiActive := false

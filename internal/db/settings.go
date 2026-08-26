@@ -58,26 +58,46 @@ func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {
 
 // SaveProvider inserts or updates an LLM provider configuration.
 func (s *Store) SaveProvider(ctx context.Context, p Provider) error {
-	const query = `
-	INSERT INTO providers (name, endpoint, model, api_key, priority, is_active, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(id) DO UPDATE SET
-		name = excluded.name,
-		endpoint = excluded.endpoint,
-		model = excluded.model,
-		api_key = excluded.api_key,
-		priority = excluded.priority,
-		is_active = excluded.is_active,
-		updated_at = excluded.updated_at;
-	`
 	now := time.Now().UTC().Format(time.RFC3339)
 	isActive := 1
 	if !p.IsActive {
 		isActive = 0
 	}
-	_, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now)
+
+	if p.ID > 0 {
+		const query = `
+		UPDATE providers SET name = ?, endpoint = ?, model = ?, api_key = ?, priority = ?, is_active = ?, updated_at = ?
+		WHERE id = ?;
+		`
+		_, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now, p.ID)
+		if err != nil {
+			return fmt.Errorf("update provider by id: %w", err)
+		}
+		return nil
+	}
+
+	// Check if a provider with this name already exists
+	var existingID int64
+	err := s.db.QueryRowContext(ctx, "SELECT id FROM providers WHERE name = ?", p.Name).Scan(&existingID)
+	if err == nil && existingID > 0 {
+		const query = `
+		UPDATE providers SET endpoint = ?, model = ?, api_key = ?, priority = ?, is_active = ?, updated_at = ?
+		WHERE id = ?;
+		`
+		_, err = s.db.ExecContext(ctx, query, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now, existingID)
+		if err != nil {
+			return fmt.Errorf("update existing provider: %w", err)
+		}
+		return nil
+	}
+
+	const query = `
+	INSERT INTO providers (name, endpoint, model, api_key, priority, is_active, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?);
+	`
+	_, err = s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now)
 	if err != nil {
-		return fmt.Errorf("save provider: %w", err)
+		return fmt.Errorf("insert provider: %w", err)
 	}
 	return nil
 }

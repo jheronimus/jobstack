@@ -195,7 +195,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				</div>
 				<div class="form-row">
 					<label>Модель</label>
-					<input type="text" name="model" value="%s" placeholder="ox-alpha-free">
+					<input type="text" name="model" value="%s" placeholder="hy3">
 				</div>
 				<div class="form-row">
 					<label>API-ключ</label>
