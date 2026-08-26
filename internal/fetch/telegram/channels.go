@@ -169,7 +169,7 @@ func ChannelsFromChats(chats []tg.ChatClass) []ChannelInfo {
 	var out []ChannelInfo
 	for _, c := range chats {
 		ch, ok := c.(*tg.Channel)
-		if !ok {
+		if !ok || ch.Left {
 			continue
 		}
 		info := ChannelInfo{

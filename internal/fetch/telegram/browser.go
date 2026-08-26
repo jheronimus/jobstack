@@ -379,6 +379,9 @@ func (f *Fetcher) LeaveChannel(ctx context.Context, channelID int64, accessHash 
 			AccessHash: accessHash,
 		})
 		if err != nil {
+			if strings.Contains(err.Error(), "USER_NOT_PARTICIPANT") {
+				return nil
+			}
 			return fmt.Errorf("leave channel %d: %w", channelID, err)
 		}
 		return nil
@@ -428,7 +431,7 @@ func fetchDialogChannelsWithMeta(ctx context.Context, api *tg.Client) (map[int64
 		}
 
 		for _, c := range chats {
-			if ch, ok := c.(*tg.Channel); ok && ch.Broadcast {
+			if ch, ok := c.(*tg.Channel); ok && ch.Broadcast && !ch.Left {
 				channels[ch.ID] = ch
 			}
 		}
