@@ -445,7 +445,10 @@ func buildTaskStatus(
 		lastRun = sched.LastRunAt
 		result = sched.LastResult
 		status = sched.LastStatus
-	} else if fallbackTime != nil {
+	}
+
+	// If fallbackTime is provided and more recent than sched.LastRunAt, prefer fallbackTime
+	if fallbackTime != nil && (lastRun == nil || fallbackTime.After(*lastRun)) {
 		lastRun = fallbackTime
 		result = fallbackResult
 		status = "success"

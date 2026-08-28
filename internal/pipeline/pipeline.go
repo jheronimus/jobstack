@@ -91,11 +91,14 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	defer cancelClass()
 
 	scoredJobs, err := cls.RankJobs(classCtx, candidateJobs)
+	now := time.Now().UTC()
 	if err != nil {
+		_ = p.st.RecordTaskRun(ctx, "rank", now, "error", err.Error(), 0)
 		return res, fmt.Errorf("rank jobs: %w", err)
 	}
 	res.ScoredJobs = len(scoredJobs)
 	slog.Info("ranking phase completed", "scored_count", len(scoredJobs))
+	_ = p.st.RecordTaskRun(ctx, "rank", now, "success", fmt.Sprintf("оценено %d вакансий", len(candidateJobs)), len(candidateJobs))
 
 	// 3. Digest formatting & delivery
 	fullDigestText := digest.FormatFull(scoredJobs)

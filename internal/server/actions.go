@@ -123,7 +123,7 @@ func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
 	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 
 		cls := rank.New(s.st)
