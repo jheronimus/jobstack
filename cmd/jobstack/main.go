@@ -161,11 +161,11 @@ func main() {
 
 	serverAddr := fmt.Sprintf("%s:%s", host, port)
 	httpServer := &http.Server{
-		Addr:         serverAddr,
-		Handler:      webServer,
-		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 120 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:              serverAddr,
+		Handler:           webServer,
+		ReadHeaderTimeout: 60 * time.Second,
+		WriteTimeout:      30 * time.Minute,
+		IdleTimeout:       15 * time.Minute,
 	}
 
 	go func() {
