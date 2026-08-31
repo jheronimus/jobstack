@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"jobstack/internal/db"
@@ -191,5 +192,78 @@ func TestClassifyJobs_ProviderFailover(t *testing.T) {
 
 	if len(scored) != 1 || scored[0].Score != 85 {
 		t.Errorf("expected 1 scored job with score 85, got %+v", scored)
+	}
+}
+
+func TestClassifyJobs_CustomPromptNoPersist(t *testing.T) {
+	ctx := context.Background()
+
+	var capturedUserPrompt string
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reqBody map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		if messages, ok := reqBody["messages"].([]any); ok && len(messages) > 0 {
+			if sys, ok := messages[0].(map[string]any); ok {
+				capturedUserPrompt, _ = sys["content"].(string)
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": `{
+							"evaluations": [
+								{
+									"ads_id": "tg:301:1",
+									"score": 92,
+									"fit_reason": "Отличный матч под кастомный промпт"
+								}
+							]
+						}`,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer mockServer.Close()
+
+	st := setupClassifierTestStore(t, mockServer.URL)
+	defer func() { _ = st.Close() }()
+
+	_ = st.SaveJob(ctx, db.Job{
+		AdsID: "tg:301:1",
+		Title: "Specialized Role",
+	})
+
+	cls := rank.New(st)
+	customPrompt := "Оценивай только специфический стек Go и AI"
+	scored, err := cls.RankJobsWithPrompt(ctx, []db.Job{
+		{
+			AdsID: "tg:301:1",
+			Title: "Specialized Role",
+		},
+	}, customPrompt, false)
+	if err != nil {
+		t.Fatalf("RankJobsWithPrompt failed: %v", err)
+	}
+
+	if len(scored) != 1 || scored[0].Score != 92 {
+		t.Fatalf("expected 1 scored job, got %+v", scored)
+	}
+
+	if !strings.Contains(capturedUserPrompt, customPrompt) {
+		t.Errorf("expected custom prompt %q in LLM system prompt, got: %s", customPrompt, capturedUserPrompt)
+	}
+
+	// Verify that the job was NOT persisted to DB rankings because persist=false
+	dbJob, err := st.GetJobByAdsID(ctx, "tg:301:1")
+	if err != nil {
+		t.Fatalf("get job from DB: %v", err)
+	}
+	if dbJob != nil && dbJob.Score != nil {
+		t.Errorf("expected job score to remain unpersisted (nil), got %v", *dbJob.Score)
 	}
 }

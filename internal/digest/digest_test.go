@@ -175,3 +175,16 @@ func TestFormat_DualLinkWithTelegramOrigin(t *testing.T) {
 		t.Errorf("expected dual link header in digest, got: %s", text)
 	}
 }
+
+func TestFormatHTMLDocument(t *testing.T) {
+	doc := digest.FormatHTMLDocument("Custom Title", "<b>Test Content</b>")
+	if !strings.Contains(doc, "<title>Custom Title</title>") {
+		t.Errorf("expected title in html document, got: %s", doc)
+	}
+	if !strings.Contains(doc, "<h1>Custom Title</h1>") {
+		t.Errorf("expected h1 in html document, got: %s", doc)
+	}
+	if !strings.Contains(doc, "<b>Test Content</b>") {
+		t.Errorf("expected body content in html document, got: %s", doc)
+	}
+}

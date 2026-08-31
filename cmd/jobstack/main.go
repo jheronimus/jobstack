@@ -6,16 +6,19 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
+	"jobstack/internal/digest"
 	"jobstack/internal/rank"
 	"jobstack/internal/server"
 )
@@ -25,6 +28,8 @@ const version = "1.0.0 (go-rewrite)"
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
+	lastDigestFlag := flag.Bool("last-digest", false, "Print latest digest as HTML and exit")
+	customDigestFlag := flag.Bool("custom-digest", false, "Generate on-demand custom digest from last 7 days of jobs reading prompt from stdin, print HTML and exit")
 	rankFlag := flag.Bool("rank", false, "Backfill ranking for all unranked legacy jobs and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 	flag.Parse()
@@ -34,7 +39,7 @@ func main() {
 		return
 	}
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 	slog.SetDefault(logger)
@@ -65,6 +70,58 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+
+	if *lastDigestFlag {
+		d, err := st.GetLastDigest(ctx)
+		if err != nil {
+			slog.Error("failed to retrieve last digest", "error", err)
+			os.Exit(1)
+		}
+		if d == nil {
+			fmt.Println(digest.FormatHTMLDocument("Jobstack Digest", "<p>Дайджесты пока не сформированы.</p>"))
+			return
+		}
+		title := fmt.Sprintf("Jobstack Digest (%s)", d.CreatedAt.Format("2006-01-02 15:04"))
+		fmt.Println(digest.FormatHTMLDocument(title, d.DigestText))
+		return
+	}
+
+	if *customDigestFlag {
+		promptBytes, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			slog.Error("failed to read custom prompt from stdin", "error", err)
+			os.Exit(1)
+		}
+		customPrompt := strings.TrimSpace(string(promptBytes))
+		if customPrompt == "" {
+			slog.Error("custom prompt provided on stdin is empty")
+			os.Exit(1)
+		}
+
+		sevenDaysAgo := time.Now().Add(-7 * 24 * time.Hour)
+		candidateJobs, err := st.GetJobsSince(ctx, &sevenDaysAgo, 500)
+		if err != nil {
+			slog.Error("failed to fetch jobs from last 7 days", "error", err)
+			os.Exit(1)
+		}
+
+		if len(candidateJobs) == 0 {
+			fmt.Println(digest.FormatHTMLDocument("Jobstack Custom Digest", "<p>За последние 7 дней нет сохранённых вакансий в базе данных.</p>"))
+			return
+		}
+
+		cls := rank.New(st)
+		scoredJobs, err := cls.RankJobsWithPrompt(ctx, candidateJobs, customPrompt, false)
+		if err != nil {
+			slog.Error("custom ranking failed", "error", err)
+			os.Exit(1)
+		}
+
+		rawDigestHTML := digest.FormatFull(scoredJobs)
+		title := fmt.Sprintf("Jobstack Custom Digest (%s)", time.Now().Format("2006-01-02 15:04"))
+		fmt.Println(digest.FormatHTMLDocument(title, rawDigestHTML))
+		return
+	}
 
 	if *rankFlag {
 		slog.Info("starting ranking backfill for unranked jobs")

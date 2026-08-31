@@ -26,6 +26,11 @@ func New(st *db.Store) *Classifier {
 
 // RankJobs evaluates a slice of normalized vacancies, returning matching scored jobs and saving rankings to the database.
 func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
+	return c.RankJobsWithPrompt(ctx, jobs, "", true)
+}
+
+// RankJobsWithPrompt evaluates vacancies using an optional custom prompt override, optionally persisting rankings.
+func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, customPrompt string, persist bool) ([]ScoredJob, error) {
 	if len(jobs) == 0 {
 		return nil, nil
 	}
@@ -37,7 +42,10 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 
 	criteria := c.loadUserCriteria(ctx)
 
-	systemPrompt := criteria.SystemPrompt
+	systemPrompt := customPrompt
+	if systemPrompt == "" {
+		systemPrompt = criteria.SystemPrompt
+	}
 	if systemPrompt == "" {
 		systemPrompt, _ = c.st.GetSetting(ctx, "rank_prompt")
 	}
@@ -178,7 +186,7 @@ func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, 
 					})
 				}
 
-				if len(chunkRankings) > 0 {
+				if persist && len(chunkRankings) > 0 {
 					_ = c.st.SaveJobRankings(ctx, chunkRankings)
 				}
 

@@ -3,6 +3,7 @@ package digest
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"html"
 	"log/slog"
 	"slices"
@@ -213,4 +214,64 @@ func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
 		return cmp.Compare(b.Score, a.Score)
 	})
 	return scored
+}
+
+// FormatHTMLDocument wraps digest content in a clean, standalone styled HTML document for browser viewing.
+func FormatHTMLDocument(title, bodyHTML string) string {
+	if title == "" {
+		title = "Jobstack Digest"
+	}
+	return fmt.Sprintf(`<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>%s</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      max-width: 820px;
+      margin: 40px auto;
+      padding: 0 20px;
+      line-height: 1.6;
+      color: #1f2937;
+      background: #f9fafb;
+    }
+    h1 {
+      font-size: 1.4rem;
+      border-bottom: 2px solid #e5e7eb;
+      padding-bottom: 12px;
+      margin-bottom: 24px;
+      color: #111827;
+    }
+    .digest-content {
+      background: #ffffff;
+      padding: 24px;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 15px;
+    }
+    a {
+      color: #2563eb;
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    b {
+      font-weight: 600;
+    }
+    i {
+      color: #4b5563;
+    }
+  </style>
+</head>
+<body>
+  <h1>%s</h1>
+  <div class="digest-content">%s</div>
+</body>
+</html>
+`, html.EscapeString(title), html.EscapeString(title), bodyHTML)
 }
