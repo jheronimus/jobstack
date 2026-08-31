@@ -1,9 +1,13 @@
 set shell := ["bash", "-uc"]
+set dotenv-load := true
+set dotenv-filename := "deploy.cfg"
 
 DEPLOY_REMOTE := env_var_or_default("DEPLOY_REMOTE", "server.local")
 DEPLOY_IMAGE := env_var_or_default("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack:latest")
 DEPLOY_CONTAINER := env_var_or_default("DEPLOY_CONTAINER", "jobstack")
 DEPLOY_REMOTE_SRC := env_var_or_default("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
+DEPLOY_GHCR_PAT := env_var_or_default("DEPLOY_GHCR_PAT", "")
+DEPLOY_GHCR_USER := env_var_or_default("DEPLOY_GHCR_USER", "jheronimus")
 
 # Show available commands
 default:
@@ -35,7 +39,7 @@ init:
 
 # Pull rebuilt GitHub container image and restart on remote host (server.local)
 update:
-    ssh {{DEPLOY_REMOTE}} "docker pull {{DEPLOY_IMAGE}} && docker compose -f {{DEPLOY_REMOTE_SRC}}/deploy/docker-compose.yml up -d --remove-orphans"
+    ssh {{DEPLOY_REMOTE}} "if [ -n '{{DEPLOY_GHCR_PAT}}' ]; then echo '{{DEPLOY_GHCR_PAT}}' | docker login ghcr.io -u {{DEPLOY_GHCR_USER}} --password-stdin; fi && docker pull {{DEPLOY_IMAGE}} && docker compose -f {{DEPLOY_REMOTE_SRC}}/deploy/docker-compose.yml up -d --remove-orphans"
     @echo "Container updated and running on {{DEPLOY_REMOTE}}!"
 
 # Open interactive shell in running remote container
