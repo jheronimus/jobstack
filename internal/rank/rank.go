@@ -53,7 +53,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 		systemPrompt, _ = c.st.GetSetting(ctx, "classification_prompt")
 	}
 	if systemPrompt == "" {
-		systemPrompt = defaultRankPrompt
+		systemPrompt = DefaultRankPrompt
 	}
 	effectivePrompt := strings.TrimSpace(systemPrompt) + "\n\n" + rankJSONSchema
 
@@ -279,7 +279,8 @@ func BuildOriginURL(adsID string) string {
 	return ""
 }
 
-const defaultRankPrompt = `Ты оцениваешь вакансии для опытного медиаменеджера, руководителя контентных направлений и продакт-менеджера (13+ лет в digital-медиа, контенте, контент-маркетинге и B2C-продуктах).
+// DefaultRankPrompt is the calibrated default system prompt for ranking jobs.
+const DefaultRankPrompt = `Ты оцениваешь вакансии для опытного медиаменеджера, руководителя контентных направлений и продакт-менеджера (13+ лет в digital-медиа, контенте, контент-маркетинге и B2C-продуктах).
 В бэкграунде: главный редактор «Хакера» и «Канобу», руководитель направления «Игры@Mail.Ru», руководитель контентной платформы Wi-Fi.ru (40 млн MAU), руководитель отдела контент-маркетинга «Сбер Еаптека» (медиа «Форма»), руководитель отдела бренд-медиа в «Палиндроме» («Код», «Кинжал» для «Яндекс.Практикума», проекты для ВСК и Газпромбанка).
 Сильные стороны: контентные стратегии, продуктовый подход к контенту (SEO, аналитика, конверсии, retention, окупаемость), управление B2C-продуктами с подписками и рекомендациями, английский C2.
 

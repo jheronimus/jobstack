@@ -11,8 +11,10 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/filter"
 	"jobstack/internal/hhauto"
 	"jobstack/internal/llm"
+	"jobstack/internal/rank"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -257,7 +259,13 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	workMode, _ := s.st.GetSetting(ctx, "work_mode")
 	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
 	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
+	if filterPrompt == "" {
+		filterPrompt = filter.DefaultFilterPrompt
+	}
 	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
+	if rankPrompt == "" {
+		rankPrompt = rank.DefaultRankPrompt
+	}
 
 	nextHours := calculateHoursUntil(now, schedule)
 

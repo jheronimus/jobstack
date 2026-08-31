@@ -9,6 +9,8 @@ import (
 
 	"jobstack/internal/db"
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/filter"
+	"jobstack/internal/rank"
 )
 
 func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +244,13 @@ func (s *Server) handleGetPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	val, _ := s.st.GetSetting(ctx, key)
+	if val == "" {
+		if key == "filter_prompt" {
+			val = filter.DefaultFilterPrompt
+		} else if key == "rank_prompt" {
+			val = rank.DefaultRankPrompt
+		}
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `
