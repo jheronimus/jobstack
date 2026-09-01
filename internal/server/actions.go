@@ -2,16 +2,12 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
-	"jobstack/internal/digest"
 	"jobstack/internal/filter"
 	"jobstack/internal/hhauto"
 	"jobstack/internal/ingest"
@@ -174,76 +170,3 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `<div class="status-banner success-banner">Формирование и отправка дайджеста запущены в фоне!</div>`)
 }
 
-func (s *Server) handleLastDigest(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	d, err := s.st.GetLastDigest(ctx)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get last digest: %v", err), http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if d == nil {
-		fmt.Fprint(w, digest.FormatHTMLDocument("Jobstack Digest", "<p>Дайджесты пока не сформированы.</p>"))
-		return
-	}
-	title := fmt.Sprintf("Jobstack Digest (%s)", d.CreatedAt.Format("2006-01-02 15:04"))
-	fmt.Fprint(w, digest.FormatHTMLDocument(title, d.DigestText))
-}
-
-func (s *Server) handleCustomDigest(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-
-	bodyBytes, err := io.ReadAll(r.Body)
-	if err != nil {
-		http.Error(w, "failed to read request body", http.StatusBadRequest)
-		return
-	}
-
-	var customPrompt string
-	days := 7
-
-	var reqObj struct {
-		Prompt string `json:"prompt"`
-		Days   int    `json:"days"`
-	}
-	if err := json.Unmarshal(bodyBytes, &reqObj); err == nil && reqObj.Prompt != "" {
-		customPrompt = strings.TrimSpace(reqObj.Prompt)
-		if reqObj.Days > 0 {
-			days = reqObj.Days
-		}
-	} else {
-		customPrompt = strings.TrimSpace(string(bodyBytes))
-	}
-
-	if customPrompt == "" {
-		http.Error(w, "custom prompt cannot be empty", http.StatusBadRequest)
-		return
-	}
-
-	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	candidateJobs, err := s.st.GetJobsSince(ctx, &since, 500)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to fetch candidate jobs: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	if len(candidateJobs) == 0 {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, digest.FormatHTMLDocument("Jobstack Custom Digest", "<p>За указанный период нет сохранённых вакансий в базе данных.</p>"))
-		return
-	}
-
-	cls := rank.New(s.st)
-	scoredJobs, err := cls.RankJobsWithPrompt(ctx, candidateJobs, customPrompt, false)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("custom ranking failed: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	rawDigestHTML := digest.FormatFull(scoredJobs)
-	title := fmt.Sprintf("Jobstack Custom Digest (%s)", time.Now().Format("2006-01-02 15:04"))
-	htmlDoc := digest.FormatHTMLDocument(title, rawDigestHTML)
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, htmlDoc)
-}

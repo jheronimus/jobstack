@@ -34,6 +34,7 @@ live in a unified local SQLite store.
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
 | `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
+| `internal/mcp` | Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio for AI agent workflows |
 | `internal/cron` | 1-minute ticker scheduler deciding what runs, delegating execution to shared modules |
 
 ## Skills & Agent Workflows
