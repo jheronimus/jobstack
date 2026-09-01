@@ -45,8 +45,17 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
-	dataDir := cmp.Or(os.Getenv("JOBSTACK_DATA_DIR"), "/var/lib/jobstack")
-	configDir := cmp.Or(os.Getenv("JOBSTACK_CONFIG_DIR"), "/etc/jobstack")
+	defaultDataDir := "/var/lib/jobstack"
+	defaultConfigDir := "/etc/jobstack"
+	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" && os.Geteuid() != 0 {
+		if _, err := os.Stat("/var/lib/jobstack"); err != nil {
+			defaultDataDir = filepath.Join(homeDir, ".local", "share", "jobstack")
+			defaultConfigDir = filepath.Join(homeDir, ".config", "jobstack")
+		}
+	}
+
+	dataDir := cmp.Or(os.Getenv("JOBSTACK_DATA_DIR"), defaultDataDir)
+	configDir := cmp.Or(os.Getenv("JOBSTACK_CONFIG_DIR"), defaultConfigDir)
 	port := cmp.Or(os.Getenv("JOBSTACK_PORT"), "8000")
 	host := cmp.Or(os.Getenv("JOBSTACK_HOST"), "0.0.0.0")
 
