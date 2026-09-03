@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/browse"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/headhunter"
 )
@@ -325,3 +326,44 @@ func TestFetchVacancy(t *testing.T) {
 		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/777', got %q", job.PrimaryURL())
 	}
 }
+
+func TestSearchVacancies(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/search/vacancy") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sampleSearchHTML))
+			return
+		}
+		if r.URL.Path == "/vacancy/11223344" || r.URL.Path == "/vacancy/55667788" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sampleVacancyHTML))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	sess := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   ts.URL,
+		Cookies:   "hhtoken=test-token",
+		FastSleep: true,
+	})
+
+	fetcher := headhunter.NewFetcher(headhunter.Config{
+		BaseURL: ts.URL,
+		Session: sess,
+	})
+
+	postings, err := fetcher.SearchVacancies(context.Background(), "product manager", 10)
+	if err != nil {
+		t.Fatalf("SearchVacancies failed: %v", err)
+	}
+
+	if len(postings) != 2 {
+		t.Fatalf("expected 2 postings, got %d", len(postings))
+	}
+	if postings[0].VacancyID != "11223344" {
+		t.Errorf("expected VacancyID 11223344, got %q", postings[0].VacancyID)
+	}
+}
+

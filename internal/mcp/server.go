@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"jobstack/internal/browse"
 	"jobstack/internal/db"
+	"jobstack/internal/fetch/headhunter"
 )
 
 const (
@@ -22,11 +24,27 @@ const (
 // Server implements a Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio.
 type Server struct {
 	st *db.Store
+	hh *headhunter.Fetcher
 }
 
 // NewServer creates a new MCP Server instance.
 func NewServer(st *db.Store) *Server {
-	return &Server{st: st}
+	var sess *browse.HumanSession
+	if st != nil {
+		cookies, _ := st.GetSetting(context.Background(), "hh_cookies")
+		if strings.TrimSpace(cookies) != "" {
+			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
+		}
+	}
+	return NewServerWithFetcher(st, headhunter.NewFetcher(headhunter.Config{Session: sess}))
+}
+
+// NewServerWithFetcher creates a new MCP Server instance with a custom HeadHunter fetcher.
+func NewServerWithFetcher(st *db.Store, hh *headhunter.Fetcher) *Server {
+	return &Server{
+		st: st,
+		hh: hh,
+	}
 }
 
 // JSON-RPC 2.0 message schemas
@@ -304,6 +322,25 @@ func (s *Server) listTools() toolsListResult {
 					Type: "object",
 				},
 			},
+			{
+				Name:        "search_hh",
+				Description: "Search HeadHunter directly for live vacancies using the configured applicant session and human emulation, without writing results to the database.",
+				InputSchema: toolJSONSchema{
+					Type: "object",
+					Properties: map[string]toolPropSchema{
+						"query": {
+							Type:        "string",
+							Description: "Search query text (e.g. 'Руководитель проекта', 'Project Director', 'Product Manager').",
+						},
+						"limit": {
+							Type:        "integer",
+							Description: "Maximum number of vacancies to return (default 20, max 100).",
+							Default:     20,
+						},
+					},
+					Required: []string{"query"},
+				},
+			},
 		},
 	}
 }
@@ -316,6 +353,8 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		return s.handleGetJob(ctx, rawArgs)
 	case "get_last_digest":
 		return s.handleGetLastDigest(ctx)
+	case "search_hh":
+		return s.handleSearchHH(ctx, rawArgs)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -484,3 +523,64 @@ func (s *Server) handleGetLastDigest(ctx context.Context) (*toolCallResult, erro
 		},
 	}, nil
 }
+
+type searchHHArgs struct {
+	Query string `json:"query"`
+	Limit int    `json:"limit"`
+}
+
+func (s *Server) handleSearchHH(ctx context.Context, rawArgs json.RawMessage) (*toolCallResult, error) {
+	var args searchHHArgs
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return nil, fmt.Errorf("invalid arguments for search_hh: %w", err)
+	}
+
+	if strings.TrimSpace(args.Query) == "" {
+		return nil, fmt.Errorf("query cannot be empty")
+	}
+
+	if args.Limit <= 0 {
+		args.Limit = 20
+	}
+	if args.Limit > 100 {
+		args.Limit = 100
+	}
+
+	if s.hh == nil {
+		return nil, fmt.Errorf("headhunter fetcher not configured")
+	}
+
+	postings, err := s.hh.SearchVacancies(ctx, args.Query, args.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("search headhunter: %w", err)
+	}
+
+	items := make([]JobItem, 0, len(postings))
+	for _, p := range postings {
+		job := headhunter.JobPostingToJob(p)
+		items = append(items, JobItem{
+			ID:          job.AdsID,
+			Title:       job.Title,
+			Company:     job.Employer,
+			Location:    job.Location,
+			Salary:      job.Salary,
+			URL:         p.URL,
+			Description: p.Description,
+		})
+	}
+
+	resBytes, err := json.MarshalIndent(items, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal search results: %w", err)
+	}
+
+	return &toolCallResult{
+		Content: []contentItem{
+			{
+				Type: "text",
+				Text: string(resBytes),
+			},
+		},
+	}, nil
+}
+

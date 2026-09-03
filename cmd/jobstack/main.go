@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,11 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"jobstack/internal/browse"
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/mcp"
 	"jobstack/internal/server"
 )
@@ -26,6 +30,7 @@ func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
 	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
+	searchHHFlag := flag.String("search-hh", "", "Search HeadHunter live vacancies, print JSON results to stdout and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 
 	// Support subcommand syntax: jobstack mcp
@@ -80,6 +85,37 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+
+	if *searchHHFlag != "" {
+		cookies, _ := st.GetSetting(ctx, "hh_cookies")
+		var sess *browse.HumanSession
+		if strings.TrimSpace(cookies) != "" {
+			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
+		}
+		fetcher := headhunter.NewFetcher(headhunter.Config{Session: sess})
+		postings, err := fetcher.SearchVacancies(ctx, *searchHHFlag, 20)
+		if err != nil {
+			slog.Error("search failed", "error", err)
+			os.Exit(1)
+		}
+		var items []mcp.JobItem
+		for _, p := range postings {
+			job := headhunter.JobPostingToJob(p)
+			items = append(items, mcp.JobItem{
+				ID:          job.AdsID,
+				Title:       job.Title,
+				Company:     job.Employer,
+				Location:    job.Location,
+				Salary:      job.Salary,
+				URL:         p.URL,
+				Description: p.Description,
+			})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(items)
+		return
+	}
 
 	if isMCPMode {
 		slog.Info("starting MCP stdio server")

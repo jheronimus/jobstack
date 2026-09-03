@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"jobstack/internal/browse"
 	"jobstack/internal/db"
 )
 
@@ -21,6 +22,7 @@ const (
 // Fetcher handles HTTP retrieval of HeadHunter search pages and vacancy details.
 type Fetcher struct {
 	client    *http.Client
+	session   *browse.HumanSession
 	baseURL   string
 	userAgent string
 	area      string
@@ -34,6 +36,7 @@ type Config struct {
 	Area      string
 	Timeout   time.Duration
 	Delay     time.Duration
+	Session   *browse.HumanSession
 }
 
 // NewFetcher creates a new HeadHunter fetcher client.
@@ -63,6 +66,7 @@ func NewFetcher(cfg Config) *Fetcher {
 		client: &http.Client{
 			Timeout: timeout,
 		},
+		session:   cfg.Session,
 		baseURL:   baseURL,
 		userAgent: ua,
 		area:      area,
@@ -70,8 +74,12 @@ func NewFetcher(cfg Config) *Fetcher {
 	}
 }
 
-// FetchSearchQuery executes paginated search for a query and saves new vacancies into the database.
-func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query string, limit int) (int, error) {
+// SearchVacancies executes paginated search for a query and returns extracted JobPostings without persisting to database.
+func (f *Fetcher) SearchVacancies(ctx context.Context, query string, limit int) ([]*JobPosting, error) {
+	return f.searchVacancies(ctx, query, limit, nil)
+}
+
+func (f *Fetcher) searchVacancies(ctx context.Context, query string, limit int, skipCheck func(id string) bool) ([]*JobPosting, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -87,7 +95,7 @@ func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query stri
 
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return nil, ctx.Err()
 		default:
 		}
 
@@ -116,20 +124,18 @@ func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query stri
 			}
 		}
 
-		time.Sleep(f.delay)
+		f.sleep(ctx)
 	}
 
-	totalSaved := 0
+	var postings []*JobPosting
 	for _, vid := range vacancyIDs {
 		select {
 		case <-ctx.Done():
-			return totalSaved, ctx.Err()
+			return postings, ctx.Err()
 		default:
 		}
 
-		// Fast check if vacancy already stored
-		existing, _ := st.GetRawAd(ctx, "hh:"+vid)
-		if existing != nil {
+		if skipCheck != nil && skipCheck(vid) {
 			continue
 		}
 
@@ -145,15 +151,29 @@ func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query stri
 			continue
 		}
 
-		saved, err := IngestVacancies(ctx, st, []*JobPosting{posting}, query)
-		if err == nil {
-			totalSaved += saved
-		}
-
-		time.Sleep(f.delay)
+		postings = append(postings, posting)
+		f.sleep(ctx)
 	}
 
-	return totalSaved, nil
+	return postings, nil
+}
+
+// FetchSearchQuery executes paginated search for a query and saves new vacancies into the database.
+func (f *Fetcher) FetchSearchQuery(ctx context.Context, st *db.Store, query string, limit int) (int, error) {
+	skipCheck := func(vid string) bool {
+		if st == nil {
+			return false
+		}
+		existing, _ := st.GetRawAd(ctx, "hh:"+vid)
+		return existing != nil
+	}
+
+	postings, err := f.searchVacancies(ctx, query, limit, skipCheck)
+	if err != nil {
+		return 0, err
+	}
+
+	return IngestVacancies(ctx, st, postings, query)
 }
 
 // FetchVacancy fetches and parses a single HeadHunter vacancy by its ID, verifying HTTP 200 OK.
@@ -187,7 +207,24 @@ func (f *Fetcher) FetchAllQueries(ctx context.Context, st *db.Store, queries []s
 	return total, nil
 }
 
+func (f *Fetcher) sleep(ctx context.Context) {
+	if f.session != nil {
+		f.session.Dwell(1.0, 2.5)
+		return
+	}
+	if f.delay > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(f.delay):
+		}
+	}
+}
+
 func (f *Fetcher) getHTML(ctx context.Context, reqURL string) (string, error) {
+	if f.session != nil {
+		return f.session.Get(ctx, reqURL, f.baseURL+"/")
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)

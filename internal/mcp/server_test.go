@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"jobstack/internal/db"
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/mcp"
 )
 
@@ -80,8 +83,8 @@ func TestToolsList(t *testing.T) {
 	}
 
 	tools, ok := res["tools"].([]any)
-	if !ok || len(tools) != 3 {
-		t.Fatalf("expected 3 tools, got %d", len(tools))
+	if !ok || len(tools) != 4 {
+		t.Fatalf("expected 4 tools, got %d", len(tools))
 	}
 
 	toolNames := make(map[string]bool)
@@ -90,7 +93,7 @@ func TestToolsList(t *testing.T) {
 		toolNames[tMap["name"].(string)] = true
 	}
 
-	if !toolNames["get_jobs"] || !toolNames["get_job"] || !toolNames["get_last_digest"] {
+	if !toolNames["get_jobs"] || !toolNames["get_job"] || !toolNames["get_last_digest"] || !toolNames["search_hh"] {
 		t.Errorf("missing expected tools in list: %v", toolNames)
 	}
 }
@@ -253,3 +256,85 @@ func TestUnknownMethod(t *testing.T) {
 		t.Errorf("expected error code -32601, got %v", errObj["code"])
 	}
 }
+
+func TestSearchHH(t *testing.T) {
+	sampleSearchHTML := `
+	<!DOCTYPE html><html><body>
+	<div class="vacancy-card"><a href="/vacancy/998877">Staff PM</a></div>
+	</body></html>`
+
+	sampleVacancyHTML := `
+	<!DOCTYPE html><html><head>
+	<script type="application/ld+json">
+	{
+		"@context": "https://schema.org",
+		"@type": "JobPosting",
+		"title": "Staff PM",
+		"description": "Awesome role",
+		"hiringOrganization": {"@type": "Organization", "name": "BigCorp"},
+		"baseSalary": {"@type": "MonetaryAmount", "currency": "RUR", "value": {"@type": "QuantitativeValue", "minValue": 400000}}
+	}
+	</script></head><body></body></html>`
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/search/vacancy") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sampleSearchHTML))
+			return
+		}
+		if r.URL.Path == "/vacancy/998877" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(sampleVacancyHTML))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	st := setupTestStore(t)
+	hh := headhunter.NewFetcher(headhunter.Config{
+		BaseURL: ts.URL,
+	})
+	srv := mcp.NewServerWithFetcher(st, hh)
+
+	req := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"search_hh","arguments":{"query":"Staff PM","limit":5}}}`
+	resp := runRPC(t, srv, req)
+
+	res, ok := resp["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected result object, got %v", resp["result"])
+	}
+	if isErr, _ := res["isError"].(bool); isErr {
+		t.Fatalf("unexpected isError=true in result: %v", res)
+	}
+
+	content, ok := res["content"].([]any)
+	if !ok || len(content) == 0 {
+		t.Fatalf("expected content array, got %v", res["content"])
+	}
+
+	first := content[0].(map[string]any)
+	text := first["text"].(string)
+
+	var items []mcp.JobItem
+	if err := json.Unmarshal([]byte(text), &items); err != nil {
+		t.Fatalf("failed to unmarshal JobItems from response: %v", err)
+	}
+
+	if len(items) != 1 {
+		t.Fatalf("expected 1 JobItem, got %d", len(items))
+	}
+	if items[0].Title != "Staff PM" {
+		t.Errorf("expected Title 'Staff PM', got %q", items[0].Title)
+	}
+	if items[0].Company != "BigCorp" {
+		t.Errorf("expected Company 'BigCorp', got %q", items[0].Company)
+	}
+
+	// Verify database was NOT touched
+	count, _ := st.CountJobs(context.Background())
+	if count != 0 {
+		t.Errorf("expected 0 jobs in DB, got %d", count)
+	}
+}
+
