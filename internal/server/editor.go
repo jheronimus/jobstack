@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"jobstack/internal/db"
@@ -172,11 +173,13 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 
 	case "ai":
 		providers, _ := s.st.GetActiveProviders(ctx)
+		pID := int64(0)
 		pName := "OpenCode Go"
 		pModel := "ox-alpha-free"
 		pEndpoint := "https://opencode.ai/zen/go/v1"
 		pKey := ""
 		if len(providers) > 0 {
+			pID = providers[0].ID
 			pName = providers[0].Name
 			pModel = providers[0].Model
 			pEndpoint = providers[0].Endpoint
@@ -186,6 +189,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `
 		<div class="editor-box" id="editor-ai">
 			<form hx-post="api/providers/save" hx-target="#action-banner">
+				<input type="hidden" name="id" value="%d">
 				<h4>Настройки AI-провайдера</h4>
 				<div class="form-row">
 					<label>Имя провайдера</label>
@@ -209,7 +213,7 @@ func (s *Server) handleGetEditor(w http.ResponseWriter, r *http.Request) {
 				</div>
 			</form>
 		</div>
-		`, template.HTMLEscapeString(pName), template.HTMLEscapeString(pEndpoint), template.HTMLEscapeString(pModel), template.HTMLEscapeString(pKey))
+		`, pID, template.HTMLEscapeString(pName), template.HTMLEscapeString(pEndpoint), template.HTMLEscapeString(pModel), template.HTMLEscapeString(pKey))
 
 	case "schedule":
 		sched, _ := s.st.GetSetting(ctx, "schedule")
@@ -333,7 +337,13 @@ func (s *Server) handleProviderSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var providerID int64
+	if idStr := strings.TrimSpace(r.FormValue("id")); idStr != "" {
+		providerID, _ = strconv.ParseInt(idStr, 10, 64)
+	}
+
 	p := db.Provider{
+		ID:       providerID,
 		Name:     name,
 		Endpoint: endpoint,
 		Model:    model,

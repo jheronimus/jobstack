@@ -64,41 +64,48 @@ func (s *Store) SaveProvider(ctx context.Context, p Provider) error {
 		isActive = 0
 	}
 
+	var targetID int64
 	if p.ID > 0 {
-		const query = `
-		UPDATE providers SET name = ?, endpoint = ?, model = ?, api_key = ?, priority = ?, is_active = ?, updated_at = ?
-		WHERE id = ?;
-		`
-		_, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now, p.ID)
-		if err != nil {
-			return fmt.Errorf("update provider by id: %w", err)
-		}
-		return nil
+		targetID = p.ID
 	}
 
 	// Check if a provider with this name already exists
 	var existingID int64
 	err := s.db.QueryRowContext(ctx, "SELECT id FROM providers WHERE name = ?", p.Name).Scan(&existingID)
 	if err == nil && existingID > 0 {
-		const query = `
-		UPDATE providers SET endpoint = ?, model = ?, api_key = ?, priority = ?, is_active = ?, updated_at = ?
-		WHERE id = ?;
-		`
-		_, err = s.db.ExecContext(ctx, query, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now, existingID)
-		if err != nil {
-			return fmt.Errorf("update existing provider: %w", err)
-		}
-		return nil
+		targetID = existingID
 	}
 
-	const query = `
-	INSERT INTO providers (name, endpoint, model, api_key, priority, is_active, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?);
-	`
-	_, err = s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now)
-	if err != nil {
-		return fmt.Errorf("insert provider: %w", err)
+	if targetID > 0 {
+		const query = `
+		UPDATE providers SET name = ?, endpoint = ?, model = ?, api_key = ?, priority = ?, is_active = ?, updated_at = ?
+		WHERE id = ?;
+		`
+		_, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now, targetID)
+		if err != nil {
+			return fmt.Errorf("update provider: %w", err)
+		}
+	} else {
+		const query = `
+		INSERT INTO providers (name, endpoint, model, api_key, priority, is_active, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?);
+		`
+		res, err := s.db.ExecContext(ctx, query, p.Name, p.Endpoint, p.Model, p.APIKey, p.Priority, isActive, now)
+		if err != nil {
+			return fmt.Errorf("insert provider: %w", err)
+		}
+		targetID, _ = res.LastInsertId()
 	}
+
+	// If saving an active provider with priority 1 (primary), demote other active providers that have priority <= 1
+	if p.IsActive && p.Priority == 1 && targetID > 0 {
+		const demoteQuery = `
+		UPDATE providers SET priority = priority + 1, updated_at = ?
+		WHERE id != ? AND priority <= 1 AND is_active = 1;
+		`
+		_, _ = s.db.ExecContext(ctx, demoteQuery, now, targetID)
+	}
+
 	return nil
 }
 
@@ -108,7 +115,7 @@ func (s *Store) GetActiveProviders(ctx context.Context) ([]Provider, error) {
 	SELECT id, name, endpoint, model, api_key, priority, is_active, updated_at
 	FROM providers
 	WHERE is_active = 1
-	ORDER BY priority ASC;
+	ORDER BY priority ASC, updated_at DESC, id DESC;
 	`
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {

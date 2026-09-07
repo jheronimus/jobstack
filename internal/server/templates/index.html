@@ -393,6 +393,7 @@
         Загрузка статуса модели...
       </div>
       <form hx-post="api/providers/save" hx-target="#action-banner">
+        <input type="hidden" name="id" value="{{ .AIProviderID }}">
         <div class="form-row">
           <label>Имя провайдера</label>
           <input type="text" name="name" value="{{ .AIProvider }}" placeholder="OpenCode Go">

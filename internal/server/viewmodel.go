@@ -37,6 +37,7 @@ type ReportViewData struct {
 	AIStatusBadgeText      string
 	AIStatusMessage        string
 	AIModel                string
+	AIProviderID           int64
 	AIProvider             string
 	AIEndpoint             string
 	AIAPIKey               string
@@ -207,6 +208,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	// AI Provider
 	providers, _ := s.st.GetActiveProviders(ctx)
+	var providerID int64
 	providerName := "OpenCode Go"
 	modelName := "hy3"
 	endpoint := "https://opencode.ai/zen/go/v1"
@@ -215,6 +217,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	var aiHealth llm.HealthStatus
 
 	if len(providers) > 0 {
+		providerID = providers[0].ID
 		providerName = providers[0].Name
 		modelName = providers[0].Model
 		endpoint = providers[0].Endpoint
@@ -314,6 +317,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AIStatusBadgeText:      aiBadgeText,
 		AIStatusMessage:        aiHealth.Message,
 		AIModel:                modelName,
+		AIProviderID:           providerID,
 		AIProvider:             providerName,
 		AIEndpoint:             endpoint,
 		AIAPIKey:               apiKey,

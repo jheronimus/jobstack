@@ -343,6 +343,13 @@ func TestProviderSave(t *testing.T) {
 	if !strings.Contains(postRec.Body.String(), "Custom AI") {
 		t.Errorf("expected success banner with provider name, got: %s", postRec.Body.String())
 	}
+
+	dashReq := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	dashRec := httptest.NewRecorder()
+	srv.ServeHTTP(dashRec, dashReq)
+	if !strings.Contains(dashRec.Body.String(), "Custom AI") {
+		t.Errorf("expected dashboard tab to show newly saved provider 'Custom AI', got: %s", dashRec.Body.String())
+	}
 }
 
 func TestTriggerEndpoints(t *testing.T) {
