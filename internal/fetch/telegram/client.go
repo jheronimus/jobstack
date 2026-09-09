@@ -3,12 +3,14 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"jobstack/internal/db"
 )
 
@@ -186,6 +188,8 @@ func (f *Fetcher) FetchAllFolders(ctx context.Context, st *db.Store, limitPerCha
 			return fmt.Errorf("get dialog filters: %w", err)
 		}
 
+		seenInBatch := make(map[int64]bool)
+
 		for _, filterClass := range filtersRes.Filters {
 			var (
 				folderTitle  string
@@ -221,20 +225,45 @@ func (f *Fetcher) FetchAllFolders(ctx context.Context, st *db.Store, limitPerCha
 					inputPeer = peer
 				}
 
-				if channelID == 0 {
+				if channelID == 0 || seenInBatch[channelID] {
 					continue
 				}
+				seenInBatch[channelID] = true
 
 				sinceMsgID, _ := st.GetLatestMessageID(ctx, channelID)
 
-				history, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
-					Peer:      inputPeer,
-					MinID:     int(sinceMsgID),
-					Limit:     limitPerChannel,
-					OffsetID:  0,
-					AddOffset: 0,
-				})
-				if err != nil {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(200 * time.Millisecond):
+				}
+
+				var (
+					history tg.MessagesMessagesClass
+					fetchErr error
+				)
+				for attempt := 0; attempt < 3; attempt++ {
+					history, fetchErr = api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+						Peer:      inputPeer,
+						MinID:     int(sinceMsgID),
+						Limit:     limitPerChannel,
+						OffsetID:  0,
+						AddOffset: 0,
+					})
+					if fetchErr == nil {
+						break
+					}
+					if waited, waitErr := tgerr.FloodWait(ctx, fetchErr); waited {
+						slog.Info("telegram flood wait applied, retrying", "channel_id", channelID, "attempt", attempt+1)
+						continue
+					} else if waitErr != nil {
+						slog.Warn("telegram flood wait error", "error", waitErr)
+						break
+					}
+					slog.Warn("get channel history failed", "channel_id", channelID, "error", fetchErr)
+					break
+				}
+				if fetchErr != nil {
 					continue
 				}
 
