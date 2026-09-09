@@ -280,6 +280,19 @@ body {
 .action.no { color: var(--accent-no); }
 .action.yes { color: var(--accent-yes); }
 .action.bug { font-size: 1.2rem; }
+.action.undo {
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: 1.1rem;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.03);
+}
+.action:disabled {
+  opacity: 0.3;
+  cursor: default;
+  transform: none;
+}
+.action:disabled:active { transform: none; }
 
 /* Buttons */
 .btn {

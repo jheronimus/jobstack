@@ -160,6 +160,68 @@ func TestSwipe_EmptyIDRejected(t *testing.T) {
 	}
 }
 
+func TestUndo_VerdictAndBug(t *testing.T) {
+	swp, store := setup(t)
+	ctx := context.Background()
+	fixed := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+
+	seedJob(t, store, "undovote", fixed)
+	seedJob(t, store, "undobug", fixed)
+
+	if err := swp.Swipe(ctx, "undovote", true); err != nil {
+		t.Fatalf("Swipe failed: %v", err)
+	}
+	if err := swp.ReportBug(ctx, "undobug", "salary lost"); err != nil {
+		t.Fatalf("ReportBug failed: %v", err)
+	}
+
+	// Both ads must be excluded from the deck while reviewed.
+	deck, err := swp.Deck(ctx, 10)
+	if err != nil {
+		t.Fatalf("Deck failed: %v", err)
+	}
+	if len(deck.Cards) != 0 {
+		t.Fatalf("expected empty deck after reviews, got %+v", deck.Cards)
+	}
+
+	// Undo the verdict first.
+	if err := swp.Undo(ctx, "undovote", swiper.ActionVerdict); err != nil {
+		t.Fatalf("Undo verdict failed: %v", err)
+	}
+	if v, err := store.GetLeaderboardVerdict(ctx, "undovote"); err != nil || v != nil {
+		t.Fatalf("verdict row should be gone: %v (err: %v)", v, err)
+	}
+
+	// Undo the bug.
+	if err := swp.Undo(ctx, "undobug", swiper.ActionBug); err != nil {
+		t.Fatalf("Undo bug failed: %v", err)
+	}
+	if b, err := store.BugReportByAdsID(ctx, "undobug"); err != nil || b != nil {
+		t.Fatalf("bug row should be gone: %v (err: %v)", b, err)
+	}
+
+	// Both ads are servable again.
+	deck, err = swp.Deck(ctx, 10)
+	if err != nil {
+		t.Fatalf("Deck failed: %v", err)
+	}
+	if len(deck.Cards) != 2 {
+		t.Fatalf("expected 2 cards after undo, got %d: %+v", len(deck.Cards), deck.Cards)
+	}
+}
+
+func TestUndo_ValidatesInput(t *testing.T) {
+	swp, _ := setup(t)
+	ctx := context.Background()
+
+	if err := swp.Undo(ctx, "  ", swiper.ActionVerdict); err == nil {
+		t.Fatal("expected error for empty ads_id")
+	}
+	if err := swp.Undo(ctx, "some:id", "bogus"); err == nil {
+		t.Fatal("expected error for unknown action")
+	}
+}
+
 func TestReportBug_RequiresNote(t *testing.T) {
 	swp, store := setup(t)
 	ctx := context.Background()

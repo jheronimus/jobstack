@@ -28,6 +28,11 @@ type bugRequest struct {
 	Note  string `json:"note"`
 }
 
+type undoRequest struct {
+	AdsID  string `json:"ads_id"`
+	Action string `json:"action"`
+}
+
 func (s *Server) handleSwiper(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/swiper" {
 		http.Redirect(w, r, "/swiper/", http.StatusPermanentRedirect)
@@ -97,6 +102,30 @@ func (s *Server) handleSwiperBug(w http.ResponseWriter, r *http.Request) {
 		}
 		slog.Error("swiper bug error", "ads_id", req.AdsID, "error", err)
 		writeJSONError(w, http.StatusBadRequest, "failed to report bug")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSwiperUndo(w http.ResponseWriter, r *http.Request) {
+	var req undoRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.AdsID == "" {
+		writeJSONError(w, http.StatusBadRequest, "ads_id is required")
+		return
+	}
+	if req.Action != swiper.ActionVerdict && req.Action != swiper.ActionBug {
+		writeJSONError(w, http.StatusBadRequest, "action must be 'verdict' or 'bug'")
+		return
+	}
+
+	sw := swiper.New(s.st, nil)
+	if err := sw.Undo(r.Context(), req.AdsID, req.Action); err != nil {
+		slog.Error("swiper undo error", "ads_id", req.AdsID, "action", req.Action, "error", err)
+		writeJSONError(w, http.StatusBadRequest, "failed to undo")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

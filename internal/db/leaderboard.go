@@ -36,6 +36,15 @@ func (s *Store) AddVerdict(ctx context.Context, verdict LeaderboardVerdict) erro
 	return nil
 }
 
+// DeleteVerdict removes a recorded verdict for an ad so it becomes servable again.
+func (s *Store) DeleteVerdict(ctx context.Context, adsID string) error {
+	const query = `DELETE FROM leaderboard WHERE ads_id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, adsID); err != nil {
+		return fmt.Errorf("delete verdict for %q: %w", adsID, err)
+	}
+	return nil
+}
+
 // ReportBug records a normalization issue note for an ad, upserting on conflict.
 func (s *Store) ReportBug(ctx context.Context, bug BugReport) error {
 	const query = `
@@ -48,6 +57,15 @@ func (s *Store) ReportBug(ctx context.Context, bug BugReport) error {
 	_, err := s.db.ExecContext(ctx, query, bug.AdsID, bug.Note, bug.FiledAt.UTC().Format(time.RFC3339))
 	if err != nil {
 		return fmt.Errorf("report bug for %q: %w", bug.AdsID, err)
+	}
+	return nil
+}
+
+// DeleteBug removes a recorded bug note for an ad so it becomes servable again.
+func (s *Store) DeleteBug(ctx context.Context, adsID string) error {
+	const query = `DELETE FROM bugs WHERE ads_id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, adsID); err != nil {
+		return fmt.Errorf("delete bug for %q: %w", adsID, err)
 	}
 	return nil
 }

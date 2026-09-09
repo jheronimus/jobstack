@@ -206,6 +206,65 @@ func TestSwiperBugEndpoint(t *testing.T) {
 	}
 }
 
+func TestSwiperUndoEndpoint(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	post := func(path, payload string) int {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	// Seed a verdict and a bug.
+	if code := post("/swiper/api/verdict", `{"ads_id":"tg:-100123456789:451","verdict":true}`); code != http.StatusOK {
+		t.Fatalf("verdict seed: expected 200, got %d", code)
+	}
+	if code := post("/swiper/api/bug", `{"ads_id":"tg:-100123456789:452","note":"broken"}`); code != http.StatusOK {
+		t.Fatalf("bug seed: expected 200, got %d", code)
+	}
+
+	// Undo the bug.
+	if code := post("/swiper/api/undo", `{"ads_id":"tg:-100123456789:452","action":"bug"}`); code != http.StatusOK {
+		t.Fatalf("undo bug: expected 200, got %d", code)
+	}
+	if b, err := st.BugReportByAdsID(context.Background(), "tg:-100123456789:452"); err != nil || b != nil {
+		t.Fatalf("bug row should be gone: %v (err: %v)", b, err)
+	}
+
+	// Undo the verdict.
+	if code := post("/swiper/api/undo", `{"ads_id":"tg:-100123456789:451","action":"verdict"}`); code != http.StatusOK {
+		t.Fatalf("undo verdict: expected 200, got %d", code)
+	}
+	if v, err := st.GetLeaderboardVerdict(context.Background(), "tg:-100123456789:451"); err != nil || v != nil {
+		t.Fatalf("verdict row should be gone: %v (err: %v)", v, err)
+	}
+
+	// Both ads are back in the deck.
+	req := httptest.NewRequest(http.MethodGet, "/swiper/api/deck", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	var resp struct {
+		Cards []swiper.Card `json:"cards"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("bad deck JSON: %v", err)
+	}
+	if len(resp.Cards) != 2 {
+		t.Errorf("expected 2 cards after undo, got %d: %+v", len(resp.Cards), resp.Cards)
+	}
+
+	// Validation: bad action and missing ads_id.
+	if code := post("/swiper/api/undo", `{"ads_id":"tg:-100123456789:451","action":"bogus"}`); code != http.StatusBadRequest {
+		t.Errorf("expected 400 for bad action, got %d", code)
+	}
+	if code := post("/swiper/api/undo", `{"action":"verdict"}`); code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing ads_id, got %d", code)
+	}
+}
+
 func TestSwiperDeck_ExcludesSearchedAndSwiped(t *testing.T) {
 	st := setupSwiperStore(t)
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})

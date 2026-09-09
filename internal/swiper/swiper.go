@@ -19,12 +19,20 @@ var Location = time.FixedZone("GMT+3", 3*60*60)
 // ErrEmptyNote is returned when a bug report is submitted without a note.
 var ErrEmptyNote = errors.New("bug note is required")
 
+// Action identifiers for Undo.
+const (
+	ActionVerdict = "verdict"
+	ActionBug     = "bug"
+)
+
 // Store is the persistence interface swiper depends on.
 type Store interface {
 	GetServableJobs(ctx context.Context, since time.Time, limit int) ([]db.CandidateJob, error)
 	CountServableJobs(ctx context.Context, since time.Time) (int, error)
 	AddVerdict(ctx context.Context, verdict db.LeaderboardVerdict) error
+	DeleteVerdict(ctx context.Context, adsID string) error
 	ReportBug(ctx context.Context, bug db.BugReport) error
+	DeleteBug(ctx context.Context, adsID string) error
 }
 
 // Card is one normalized job rendered for the user to swipe.
@@ -111,6 +119,22 @@ func (s *Swiper) ReportBug(ctx context.Context, adsID, note string) error {
 		Note:    strings.TrimSpace(note),
 		FiledAt: s.now().UTC(),
 	})
+}
+
+// Undo reverts the latest swiper action for an ad: it removes the recorded
+// verdict or bug note so the ad becomes servable again.
+func (s *Swiper) Undo(ctx context.Context, adsID, action string) error {
+	if strings.TrimSpace(adsID) == "" {
+		return fmt.Errorf("ads_id is required")
+	}
+	switch action {
+	case ActionVerdict:
+		return s.st.DeleteVerdict(ctx, adsID)
+	case ActionBug:
+		return s.st.DeleteBug(ctx, adsID)
+	default:
+		return fmt.Errorf("unknown action %q", action)
+	}
 }
 
 func startOfToday(t time.Time) time.Time {

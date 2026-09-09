@@ -4,6 +4,7 @@
   const DECK_ENDPOINT = "api/deck";
   const VERDICT_ENDPOINT = "api/verdict";
   const BUG_ENDPOINT = "api/bug";
+  const UNDO_ENDPOINT = "api/undo";
   const SWIPE_THRESHOLD = 80;
   const VELOCITY_THRESHOLD = 0.6;
 
@@ -21,10 +22,12 @@
   const btnNope = document.getElementById("btn-nope");
   const btnLike = document.getElementById("btn-like");
   const btnBug = document.getElementById("btn-bug");
+  const btnUndo = document.getElementById("btn-undo");
 
   let cards = [];        // deck data
   let remainingToday = 0;
   let busy = false;      // in-flight request / animation
+  let undoStack = [];    // last actions: { action, card }
 
   function esc(s) {
     return String(s == null ? "" : s)
@@ -285,6 +288,8 @@
       await postVerdict(card.ads_id, direction === "yes");
       await flyOff(direction);
       cards.pop();
+      undoStack.push({ action: "verdict", card });
+      updateUndo();
       promote();
     } catch (err) {
       springBack();
@@ -317,6 +322,8 @@
       hideNotePanel();
       await flyOff("no");
       cards.pop();
+      undoStack.push({ action: "bug", card });
+      updateUndo();
       promote();
     } catch (err) {
       showError(err.message);
@@ -335,6 +342,8 @@
       const data = await res.json();
       cards = (data.cards || []).slice().reverse();
       remainingToday = data.remaining_today || 0;
+      undoStack = [];
+      updateUndo();
       renderDeck();
     } catch (err) {
       showError(err.message);
@@ -344,6 +353,36 @@
     } finally {
       busy = false;
       refreshBtn.disabled = false;
+    }
+  }
+
+  function updateUndo() {
+    btnUndo.disabled = undoStack.length === 0;
+  }
+
+  async function undo() {
+    if (busy || undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    busy = true;
+    btnUndo.disabled = true;
+    try {
+      const res = await fetch(UNDO_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ads_id: entry.card.ads_id, action: entry.action }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Ошибка отмены");
+      }
+      undoStack.pop();
+      cards.push(entry.card);
+      renderDeck();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      busy = false;
+      updateUndo();
     }
   }
 
@@ -367,12 +406,18 @@
   btnNope.addEventListener("click", () => commit("no"));
   btnLike.addEventListener("click", () => commit("yes"));
   btnBug.addEventListener("click", showNotePanel);
+  btnUndo.addEventListener("click", undo);
   noteCancelBtn.addEventListener("click", hideNotePanel);
   noteFormEl.addEventListener("submit", (e) => { e.preventDefault(); reportBug(); });
   refreshBtn.addEventListener("click", loadDeck);
 
   document.addEventListener("keydown", (e) => {
     if (notePanelEl.hidden === false) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undo();
+      return;
+    }
     if (e.key === "ArrowLeft") commit("no");
     if (e.key === "ArrowRight") commit("yes");
   });
