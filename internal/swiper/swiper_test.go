@@ -26,7 +26,7 @@ func seedJob(t *testing.T, store *db.Store, id string, processedAt time.Time) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	if _, err := store.SaveRawAds(ctx, []db.RawAd{
-		{ID: id, Fingerprint: "fp:" + id, Source: "headhunter", Payload: "{}", PublishedAt: now},
+		{ID: id, Fingerprint: "fp:" + id, Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds %s failed: %v", id, err)
 	}

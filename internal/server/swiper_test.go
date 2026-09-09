@@ -25,17 +25,17 @@ func setupSwiperStore(t *testing.T) *db.Store {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	if _, err := st.SaveRawAds(ctx, []db.RawAd{
-		{ID: "hh:swipe1", Fingerprint: "fp:swipe1", Source: "headhunter", Payload: "{}", PublishedAt: now},
-		{ID: "hh:swipe2", Fingerprint: "fp:swipe2", Source: "headhunter", Payload: "{}", PublishedAt: now},
+		{ID: "tg:-100123456789:451", Fingerprint: "fp:swipe1", Source: "telegram", Payload: "{}", PublishedAt: now},
+		{ID: "tg:-100123456789:452", Fingerprint: "fp:swipe2", Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
-	if err := st.MarkAdsProcessed(ctx, []string{"hh:swipe1", "hh:swipe2"}); err != nil {
+	if err := st.MarkAdsProcessed(ctx, []string{"tg:-100123456789:451", "tg:-100123456789:452"}); err != nil {
 		t.Fatalf("MarkAdsProcessed failed: %v", err)
 	}
 	if _, err := st.SaveJobs(ctx, []db.Job{
-		{AdsID: "hh:swipe1", Title: "Growth Lead", Employer: "Acme", Location: "Moscow", WorkMode: "hybrid", Salary: "250k", Body: "Lead growth"},
-		{AdsID: "hh:swipe2", Title: "PM", Employer: "Beta", Location: "Remote", WorkMode: "remote", Salary: "300k", Body: "Run product"},
+		{AdsID: "tg:-100123456789:451", Title: "Growth Lead", Employer: "Acme", Location: "Moscow", WorkMode: "hybrid", Salary: "250k", Body: "Lead growth"},
+		{AdsID: "tg:-100123456789:452", Title: "PM", Employer: "Beta", Location: "Remote", WorkMode: "remote", Salary: "300k", Body: "Run product"},
 	}); err != nil {
 		t.Fatalf("SaveJobs failed: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestSwiperVerdictEndpoint(t *testing.T) {
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
 
 	// 1. Valid verdict -> 200, persisted
-	body := `{"ads_id":"hh:swipe1","verdict":true}`
+	body := `{"ads_id":"tg:-100123456789:451","verdict":true}`
 	req := httptest.NewRequest(http.MethodPost, "/swiper/api/verdict", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestSwiperVerdictEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	v, err := st.GetLeaderboardVerdict(context.Background(), "hh:swipe1")
+	v, err := st.GetLeaderboardVerdict(context.Background(), "tg:-100123456789:451")
 	if err != nil || v == nil || !v.Verdict {
 		t.Fatalf("verdict not persisted: %v (err: %v)", v, err)
 	}
@@ -183,7 +183,7 @@ func TestSwiperBugEndpoint(t *testing.T) {
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
 
 	// 1. Valid bug with note -> 200, persisted
-	body := `{"ads_id":"hh:swipe1","note":"salary parse broken"}`
+	body := `{"ads_id":"tg:-100123456789:451","note":"salary parse broken"}`
 	req := httptest.NewRequest(http.MethodPost, "/swiper/api/bug", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -191,13 +191,13 @@ func TestSwiperBugEndpoint(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
 	}
-	b, err := st.BugReportByAdsID(context.Background(), "hh:swipe1")
+	b, err := st.BugReportByAdsID(context.Background(), "tg:-100123456789:451")
 	if err != nil || b == nil || b.Note != "salary parse broken" {
 		t.Fatalf("bug not persisted: %v (err: %v)", b, err)
 	}
 
 	// 2. Empty note -> 400
-	req2 := httptest.NewRequest(http.MethodPost, "/swiper/api/bug", strings.NewReader(`{"ads_id":"hh:swipe2","note":"  "}`))
+	req2 := httptest.NewRequest(http.MethodPost, "/swiper/api/bug", strings.NewReader(`{"ads_id":"tg:-100123456789:452","note":"  "}`))
 	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
@@ -211,10 +211,10 @@ func TestSwiperDeck_ExcludesSearchedAndSwiped(t *testing.T) {
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
 
 	// Swipe one, bug the other.
-	if err := st.AddVerdict(context.Background(), db.LeaderboardVerdict{AdsID: "hh:swipe1", Verdict: true, ReviewedAt: time.Now().UTC()}); err != nil {
+	if err := st.AddVerdict(context.Background(), db.LeaderboardVerdict{AdsID: "tg:-100123456789:451", Verdict: true, ReviewedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
-	if err := st.ReportBug(context.Background(), db.BugReport{AdsID: "hh:swipe2", Note: "nope", FiledAt: time.Now().UTC()}); err != nil {
+	if err := st.ReportBug(context.Background(), db.BugReport{AdsID: "tg:-100123456789:452", Note: "nope", FiledAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("ReportBug failed: %v", err)
 	}
 

@@ -119,29 +119,36 @@ func TestBug_PrunedWithAd(t *testing.T) {
 	}
 }
 
-// setupServableFixture creates n fresh processed ads+normalized jobs published
-// today, plus one unprocessed ad. Returns the ads IDs.
+// setupServableFixture creates n fresh processed Telegram ads+normalized jobs
+// plus one processed HeadHunter ad+job that must never be served. Returns the
+// Telegram ads IDs.
 func setupServableFixture(t *testing.T, st *db.Store, n int) []string {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	ads := make([]db.RawAd, 0, n)
-	jobs := make([]db.Job, 0, n)
+	ads := make([]db.RawAd, 0, n+1)
+	jobs := make([]db.Job, 0, n+1)
 	ids := make([]string, 0, n)
 	for i := 0; i < n; i++ {
-		id := "hh:servable:" + string(rune('a'+i))
+		id := "tg:servable:" + string(rune('a'+i))
 		ids = append(ids, id)
 		ads = append(ads, db.RawAd{
-			ID: id, Fingerprint: "fp:" + id, Source: "headhunter",
+			ID: id, Fingerprint: "fp:" + id, Source: "telegram",
 			Payload: "{}", PublishedAt: now,
 		})
 		jobs = append(jobs, db.Job{AdsID: id, Title: "Job " + id, Employer: "Co", Body: "body"})
 	}
+	ads = append(ads, db.RawAd{
+		ID: "hh:servable:sidecar", Fingerprint: "fp:hh", Source: "headhunter",
+		Payload: "{}", PublishedAt: now,
+	})
+	jobs = append(jobs, db.Job{AdsID: "hh:servable:sidecar", Title: "HH Job", Employer: "Co", Body: "raw"})
+	allIDs := append(append([]string{}, ids...), "hh:servable:sidecar")
 	if _, err := st.SaveRawAds(ctx, ads); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
-	if err := st.MarkAdsProcessed(ctx, ids); err != nil {
+	if err := st.MarkAdsProcessed(ctx, allIDs); err != nil {
 		t.Fatalf("MarkAdsProcessed failed: %v", err)
 	}
 	if _, err := st.SaveJobs(ctx, jobs); err != nil {
@@ -159,7 +166,7 @@ func TestGetServableJobs_ExcludesReviewedAndUnprocessed(t *testing.T) {
 
 	ids := setupServableFixture(t, st, 4)
 
-	// hh:...:a => verdict (match), hh:...:b => bug: both should disappear.
+	// tg:...:a => verdict (match), tg:...:b => bug: both should disappear.
 	if err := st.AddVerdict(ctx, db.LeaderboardVerdict{AdsID: ids[0], Verdict: true, ReviewedAt: now}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
@@ -169,11 +176,11 @@ func TestGetServableJobs_ExcludesReviewedAndUnprocessed(t *testing.T) {
 
 	// An ad that was never processed must not appear even if it has a job row.
 	if _, err := st.SaveRawAds(ctx, []db.RawAd{
-		{ID: "hh:rawonly", Fingerprint: "fp:rawonly", Source: "headhunter", Payload: "{}", PublishedAt: now},
+		{ID: "tg:rawonly", Fingerprint: "fp:rawonly", Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds rawonly failed: %v", err)
 	}
-	if _, err := st.SaveJobs(ctx, []db.Job{{AdsID: "hh:rawonly", Title: "RawOnly", Employer: "Co", Body: "b"}}); err != nil {
+	if _, err := st.SaveJobs(ctx, []db.Job{{AdsID: "tg:rawonly", Title: "RawOnly", Employer: "Co", Body: "b"}}); err != nil {
 		t.Fatalf("SaveJobs rawonly failed: %v", err)
 	}
 
