@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"jobstack/internal/db"
+	"jobstack/internal/fetch"
 	"jobstack/internal/filter"
-	"jobstack/internal/hhauto"
-	"jobstack/internal/ingest"
+	"jobstack/internal/hh"
 	"jobstack/internal/pipeline"
 )
 
@@ -211,7 +211,7 @@ func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 // RunFetchOnce triggers an on-demand feed fetch across Telegram channels and HeadHunter searches.
 func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	slog.Info("starting on-demand feed ingestion")
-	ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
+	ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
 	now := time.Now().UTC()
 
 	tgCtx, cancelTG := context.WithTimeout(ctx, 3*time.Minute)
@@ -249,7 +249,7 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 
 // RunHHRaiseOnce executes the HeadHunter resume auto-raise action.
 func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 
 	raiseCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -275,7 +275,7 @@ func (s *Scheduler) RunHHRefreshOnce(ctx context.Context) error {
 		spreadMinutes = 15
 	}
 
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 
 	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()

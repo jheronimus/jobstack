@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
+	"jobstack/internal/fetch"
 	tgfetch "jobstack/internal/fetch/telegram"
-	"jobstack/internal/hhauto"
-	"jobstack/internal/ingest"
+	"jobstack/internal/hh"
 	"jobstack/internal/llm"
 )
 
@@ -42,7 +42,7 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
@@ -88,8 +88,8 @@ func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request
 // tgClientConfig resolves the Telegram app credentials and session path from
 // the environment and settings for the auth flows.
 func (s *Server) tgClientConfig(ctx context.Context) tgfetch.ClientConfig {
-	appID, appHash := ingest.ResolveAppCredentials(ctx, s.st)
-	sessionPath := ingest.ResolveSessionFile(s.cfg.ConfigDir)
+	appID, appHash := fetch.ResolveAppCredentials(ctx, s.st)
+	sessionPath := fetch.ResolveSessionFile(s.cfg.ConfigDir)
 	if sessionPath == "" {
 		sessionPath = s.cfg.ConfigDir + "/telegram.session"
 	}

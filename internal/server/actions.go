@@ -8,16 +8,16 @@ import (
 	"net/http"
 	"time"
 
+	"jobstack/internal/fetch"
 	"jobstack/internal/filter"
-	"jobstack/internal/hhauto"
-	"jobstack/internal/ingest"
+	"jobstack/internal/hh"
 	"jobstack/internal/pipeline"
 	"jobstack/internal/rank"
 )
 
 func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 
 	res, err := automator.Raise(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -35,7 +35,7 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 
 	res, err := automator.Refresh(ctx, 1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -56,7 +56,7 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
-		ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
+		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
 		count, err := ing.FetchTelegram(fetchCtx, 50)
 		now := time.Now().UTC()
 		if err != nil {
@@ -80,7 +80,7 @@ func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 
-		ing := ingest.New(s.st, ingest.Config{ConfigDir: s.cfg.ConfigDir})
+		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
 		count, err := ing.FetchHeadhunter(fetchCtx, 20)
 		now := time.Now().UTC()
 		if err != nil {

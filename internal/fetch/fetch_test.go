@@ -1,14 +1,14 @@
-package ingest_test
+package fetch_test
 
 import (
 	"reflect"
 	"testing"
 
-	"jobstack/internal/ingest"
+	"jobstack/internal/fetch"
 )
 
 func TestParseQueriesJSONArray(t *testing.T) {
-	got := ingest.ParseQueries(`["product manager", "маркетолог"]`)
+	got := fetch.ParseQueries(`["product manager", "маркетолог"]`)
 	want := []string{"product manager", "маркетолог"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("expected %v, got %v", want, got)
@@ -16,7 +16,7 @@ func TestParseQueriesJSONArray(t *testing.T) {
 }
 
 func TestParseQueriesNewlineSeparated(t *testing.T) {
-	got := ingest.ParseQueries("product manager\nмаркетолог\n\nCPO")
+	got := fetch.ParseQueries("product manager\nмаркетолог\n\nCPO")
 	want := []string{"product manager", "маркетолог", "CPO"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("expected %v, got %v", want, got)
@@ -24,7 +24,7 @@ func TestParseQueriesNewlineSeparated(t *testing.T) {
 }
 
 func TestParseQueriesCommaSeparated(t *testing.T) {
-	got := ingest.ParseQueries("product manager, маркетолог")
+	got := fetch.ParseQueries("product manager, маркетолог")
 	want := []string{"product manager", "маркетолог"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("expected %v, got %v", want, got)
@@ -32,7 +32,7 @@ func TestParseQueriesCommaSeparated(t *testing.T) {
 }
 
 func TestParseQueriesEmpty(t *testing.T) {
-	if got := ingest.ParseQueries(""); got != nil {
+	if got := fetch.ParseQueries(""); got != nil {
 		t.Errorf("expected nil for empty input, got %v", got)
 	}
 }
