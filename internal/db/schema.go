@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS schedule (
     last_count INTEGER DEFAULT 0,
     is_enabled INTEGER NOT NULL DEFAULT 1
 );
+
+CREATE TABLE IF NOT EXISTS leaderboard (
+    ads_id TEXT PRIMARY KEY REFERENCES ads(id) ON DELETE CASCADE,
+    verdict INTEGER NOT NULL,
+    reviewed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bugs (
+    ads_id TEXT PRIMARY KEY REFERENCES ads(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    filed_at TEXT NOT NULL
+);
 `
 
 func initSchema(ctx context.Context, db *sql.DB) error {
@@ -162,4 +174,3 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 
 	return nil
 }
-

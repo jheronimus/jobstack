@@ -59,6 +59,7 @@ func New(st *db.Store, cfg Config) *Server {
 
 func (s *Server) registerRoutes() {
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", s.static))
+	s.mux.Handle("GET /swiper/static/", http.StripPrefix("/swiper/static/", s.static))
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /status", s.handleStatus)
 	s.mux.HandleFunc("GET /", s.handleDashboard)
@@ -66,6 +67,11 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /settings/prompt", s.handleGetPrompt)
 	s.mux.HandleFunc("POST /settings/prompt", s.handlePostPrompt)
 	s.mux.HandleFunc("POST /settings/save", s.handleSettingsSave)
+	s.mux.HandleFunc("GET /swiper", s.handleSwiper)
+	s.mux.HandleFunc("GET /swiper/", s.handleSwiper)
+	s.mux.HandleFunc("GET /swiper/api/deck", s.handleSwiperDeck)
+	s.mux.HandleFunc("POST /swiper/api/verdict", s.handleSwiperVerdict)
+	s.mux.HandleFunc("POST /swiper/api/bug", s.handleSwiperBug)
 	s.mux.HandleFunc("POST /api/providers/save", s.handleProviderSave)
 	s.mux.HandleFunc("POST /api/fetch-telegram", s.handleFetchTelegram)
 	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)

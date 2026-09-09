@@ -124,6 +124,19 @@ type JobRanking struct {
 	RankedAt  time.Time `json:"ranked_at"`
 }
 
+// LeaderboardVerdict is the human swipe judgment stored in the leaderboard table.
+type LeaderboardVerdict struct {
+	AdsID      string    `json:"ads_id"`
+	Verdict    bool      `json:"verdict"`
+	ReviewedAt time.Time `json:"reviewed_at"`
+}
+
+// BugReport captures a normalization issue reported by the user for an ad.
+type BugReport struct {
+	AdsID   string    `json:"ads_id"`
+	Note    string    `json:"note"`
+	FiledAt time.Time `json:"filed_at"`
+}
 
 // Digest represents a delivered Telegram digest history record.
 type Digest struct {

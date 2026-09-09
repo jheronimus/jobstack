@@ -1,0 +1,224 @@
+package server_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"jobstack/internal/db"
+	"jobstack/internal/server"
+	"jobstack/internal/swiper"
+)
+
+func setupSwiperStore(t *testing.T) *db.Store {
+	t.Helper()
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+		{ID: "hh:swipe1", Fingerprint: "fp:swipe1", Source: "headhunter", Payload: "{}", PublishedAt: now},
+		{ID: "hh:swipe2", Fingerprint: "fp:swipe2", Source: "headhunter", Payload: "{}", PublishedAt: now},
+	}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+	if err := st.MarkAdsProcessed(ctx, []string{"hh:swipe1", "hh:swipe2"}); err != nil {
+		t.Fatalf("MarkAdsProcessed failed: %v", err)
+	}
+	if _, err := st.SaveJobs(ctx, []db.Job{
+		{AdsID: "hh:swipe1", Title: "Growth Lead", Employer: "Acme", Location: "Moscow", WorkMode: "hybrid", Salary: "250k", Body: "Lead growth"},
+		{AdsID: "hh:swipe2", Title: "PM", Employer: "Beta", Location: "Remote", WorkMode: "remote", Salary: "300k", Body: "Run product"},
+	}); err != nil {
+		t.Fatalf("SaveJobs failed: %v", err)
+	}
+	return st
+}
+
+func TestSwiperPage_HTTPServe(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	for _, path := range []string{"/swiper", "/swiper/"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d", path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, frag := range []string{"swiper.css", "swiper.js"} {
+			if !strings.Contains(body, frag) {
+				t.Errorf("expected page %s to reference %q", path, frag)
+			}
+		}
+	}
+}
+
+func TestSwiperPage_Subpath404(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	req := httptest.NewRequest(http.MethodGet, "/swiper/not-a-route", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", rec.Code)
+	}
+}
+
+func TestSwiperStaticAssets(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	for _, asset := range []string{"/swiper/static/swiper.css", "/swiper/static/swiper.js"} {
+		req := httptest.NewRequest(http.MethodGet, asset, nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("expected 200 on %s, got %d", asset, rec.Code)
+		}
+	}
+}
+
+func TestSwiperDeckEndpoint(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	req := httptest.NewRequest(http.MethodGet, "/swiper/api/deck", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+
+	var resp struct {
+		Cards []struct {
+			AdsID       string `json:"ads_id"`
+			Title       string `json:"title"`
+			Employer    string `json:"employer"`
+			URL         string `json:"url"`
+			RetrievedAt string `json:"retrieved_at"`
+		} `json:"cards"`
+		RemainingToday int `json:"remaining_today"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	if len(resp.Cards) != 2 {
+		t.Fatalf("expected 2 cards, got %d", len(resp.Cards))
+	}
+	first := resp.Cards[0]
+	if first.AdsID == "" || first.Title == "" {
+		t.Errorf("expected populated card, got %+v", first)
+	}
+	if first.URL == "" {
+		t.Errorf("expected primary URL to be resolved, got %q", first.URL)
+	}
+	if first.RetrievedAt == "" {
+		t.Errorf("expected retrieved_at timestamp, got empty")
+	}
+	if resp.RemainingToday != 0 {
+		t.Errorf("expected remaining_today 0 with a full deck, got %d", resp.RemainingToday)
+	}
+}
+
+func TestSwiperVerdictEndpoint(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	// 1. Valid verdict -> 200, persisted
+	body := `{"ads_id":"hh:swipe1","verdict":true}`
+	req := httptest.NewRequest(http.MethodPost, "/swiper/api/verdict", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	v, err := st.GetLeaderboardVerdict(context.Background(), "hh:swipe1")
+	if err != nil || v == nil || !v.Verdict {
+		t.Fatalf("verdict not persisted: %v (err: %v)", v, err)
+	}
+
+	// 2. Missing ads_id -> 400
+	req2 := httptest.NewRequest(http.MethodPost, "/swiper/api/verdict", strings.NewReader(`{"verdict":true}`))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing ads_id, got %d", rec2.Code)
+	}
+
+	// 3. Malformed JSON -> 400
+	req3 := httptest.NewRequest(http.MethodPost, "/swiper/api/verdict", strings.NewReader(`not json`))
+	req3.Header.Set("Content-Type", "application/json")
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for malformed JSON, got %d", rec3.Code)
+	}
+}
+
+func TestSwiperBugEndpoint(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	// 1. Valid bug with note -> 200, persisted
+	body := `{"ads_id":"hh:swipe1","note":"salary parse broken"}`
+	req := httptest.NewRequest(http.MethodPost, "/swiper/api/bug", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	b, err := st.BugReportByAdsID(context.Background(), "hh:swipe1")
+	if err != nil || b == nil || b.Note != "salary parse broken" {
+		t.Fatalf("bug not persisted: %v (err: %v)", b, err)
+	}
+
+	// 2. Empty note -> 400
+	req2 := httptest.NewRequest(http.MethodPost, "/swiper/api/bug", strings.NewReader(`{"ads_id":"hh:swipe2","note":"  "}`))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for empty note, got %d", rec2.Code)
+	}
+}
+
+func TestSwiperDeck_ExcludesSearchedAndSwiped(t *testing.T) {
+	st := setupSwiperStore(t)
+	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
+
+	// Swipe one, bug the other.
+	if err := st.AddVerdict(context.Background(), db.LeaderboardVerdict{AdsID: "hh:swipe1", Verdict: true, ReviewedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("AddVerdict failed: %v", err)
+	}
+	if err := st.ReportBug(context.Background(), db.BugReport{AdsID: "hh:swipe2", Note: "nope", FiledAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("ReportBug failed: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/swiper/api/deck", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	var resp struct {
+		Cards          []swiper.Card `json:"cards"`
+		RemainingToday int           `json:"remaining_today"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	if len(resp.Cards) != 0 {
+		t.Errorf("expected empty deck after reviewing all, got %+v", resp.Cards)
+	}
+}

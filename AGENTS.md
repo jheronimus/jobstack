@@ -31,6 +31,7 @@ live in a unified local SQLite store.
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
 | `internal/llm` | Shared OpenAI-compatible LLM adapter with provider failover and JSON decode |
 | `internal/pipeline` | Deep Filter → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
+| `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
 | `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |

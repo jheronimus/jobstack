@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <title>Свайпер вакансий</title>
+  <link rel="stylesheet" href="static/swiper.css">
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">Свайпер</span>
+    <span id="counter" class="counter"></span>
+  </header>
+
+  <main id="stage" class="stage">
+    <div id="deck" class="deck" role="group" aria-label="Свайпайте карточки вправо если подходит, влево если нет"></div>
+
+    <div id="empty" class="empty" hidden>
+      <div class="empty-card">
+        <h2>Новых вакансий нет</h2>
+        <p id="empty-note">Загляните позже — новые объявления появятся в течение дня.</p>
+        <button id="refresh-btn" class="btn primary" type="button">Обновить</button>
+      </div>
+    </div>
+
+    <div id="note-panel" class="note-panel" hidden>
+      <form id="note-form">
+        <label for="note-text">Что сломалось в этой карточке?</label>
+        <textarea id="note-text" rows="3" maxlength="2000" required placeholder="Например: потеряна зарплата, кривое оформление, не объявление…"></textarea>
+        <div class="note-actions">
+          <button type="button" id="note-cancel" class="btn">Отмена</button>
+          <button type="submit" id="note-submit" class="btn primary">Сообщить</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="error-banner" class="error-banner" hidden></div>
+  </main>
+
+  <footer id="controls" class="controls">
+    <button id="btn-nope" class="action no" type="button" aria-label="Не подходит">✕</button>
+    <button id="btn-bug" class="action bug" type="button" aria-label="Проблема с нормализацией">🐞</button>
+    <button id="btn-like" class="action yes" type="button" aria-label="Подходит">✓</button>
+  </footer>
+
+  <script src="static/swiper.js"></script>
+</body>
+</html>

@@ -212,6 +212,16 @@ func (s *Store) MarkAdsProcessed(ctx context.Context, ids []string) error {
 	return nil
 }
 
+// SetAdProcessedAt overrides the processed_at timestamp for a single ad. Used
+// to replay deterministic retrieve timestamps in tests.
+func (s *Store) SetAdProcessedAt(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE ads SET processed_at = ? WHERE id = ?;", at.UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("set processed_at for %q: %w", id, err)
+	}
+	return nil
+}
+
 // PruneOldAds deletes raw ads published before the given cutoff timestamp.
 func (s *Store) PruneOldAds(ctx context.Context, olderThan time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, "DELETE FROM ads WHERE published_at < ?;", olderThan.UTC().Format(time.RFC3339))
