@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"jobstack/internal/db"
@@ -192,88 +193,129 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		Text              string `json:"text"`
 	}
 
-	// Process valid ads in micro-batches of up to 5 ads for fast LLM throughput
-	chunkSize := 5
-
+	// Process valid ads with bounded worker concurrency
+	chunkSize := 1
+	var chunks [][]db.RawAd
 	for i := 0; i < len(validAds); i += chunkSize {
 		end := i + chunkSize
 		if end > len(validAds) {
 			end = len(validAds)
 		}
-		chunk := validAds[i:end]
-
-		var inputItems []promptInputItem
-		for _, ad := range chunk {
-			inputItems = append(inputItems, promptInputItem{
-				SourceFingerprint: ad.Fingerprint,
-				Category:          ad.Category,
-				Text:              extractRawText(ad),
-			})
-		}
-
-		userPromptBytes, err := json.Marshal(inputItems)
-		if err != nil {
-			slog.Error("marshal chunk prompt error", "error", err)
-			continue
-		}
-
-		llmResp, err := CallLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
-		if err != nil {
-			slog.Error("chunk filter LLM call failed", "error", err)
-			continue
-		}
-
-		var jobsToSave []db.Job
-		for _, item := range llmResp.Items {
-			adID, ok := fpToAdID[item.SourceFingerprint]
-			if !ok && len(chunk) == 1 {
-				adID = chunk[0].ID
-			}
-			if adID == "" {
-				continue
-			}
-
-			employer := item.Employer
-			if employer == "" {
-				employer = item.Company
-			}
-
-			salaryStr := FormatSalaryString(item.Salary.FromAmount, item.Salary.ToAmount, item.Salary.Currency)
-			if salaryStr == "" {
-				salaryStr = ExtractSalaryHeuristic(item.Responsibilities)
-			}
-
-			workMode := item.WorkMode
-			if workMode == "" || workMode == "unclear" {
-				workMode = ExtractWorkModeHeuristic(item.Responsibilities)
-			}
-
-			jobsToSave = append(jobsToSave, db.Job{
-				AdsID:    adID,
-				Title:    strings.TrimSpace(item.Title),
-				Employer: strings.TrimSpace(employer),
-				Location: strings.TrimSpace(item.Location),
-				WorkMode: strings.TrimSpace(workMode),
-				Salary:   strings.TrimSpace(salaryStr),
-				Body:     strings.TrimSpace(item.Responsibilities),
-			})
-		}
-
-		saved, err := e.st.SaveJobs(ctx, jobsToSave)
-		if err != nil {
-			slog.Error("failed to save filtered jobs chunk", "error", err)
-		} else {
-			totalSavedJobs += saved
-		}
-
-		var chunkIDs []string
-		for _, ad := range chunk {
-			chunkIDs = append(chunkIDs, ad.ID)
-		}
-		if err := e.st.MarkAdsProcessed(ctx, chunkIDs); err != nil {
-			slog.Warn("failed to mark chunk ads processed", "error", err)
-		}
+		chunks = append(chunks, validAds[i:end])
 	}
+
+	numWorkers := 8
+	if len(chunks) < numWorkers {
+		numWorkers = len(chunks)
+	}
+
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	chunkChan := make(chan []db.RawAd, len(chunks))
+	for _, ch := range chunks {
+		chunkChan <- ch
+	}
+	close(chunkChan)
+
+	for w := 0; w < numWorkers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for chunk := range chunkChan {
+				select {
+				case <-ctx.Done():
+					return
+				default:
+				}
+
+				var inputItems []promptInputItem
+				for _, ad := range chunk {
+					inputItems = append(inputItems, promptInputItem{
+						SourceFingerprint: ad.Fingerprint,
+						Category:          ad.Category,
+						Text:              extractRawText(ad),
+					})
+				}
+
+				userPromptBytes, err := json.Marshal(inputItems)
+				if err != nil {
+					slog.Error("marshal chunk prompt error", "error", err)
+					continue
+				}
+
+				llmResp, err := CallLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
+				if err != nil {
+					slog.Error("chunk filter LLM call failed", "error", err)
+					var chunkIDs []string
+					for _, ad := range chunk {
+						chunkIDs = append(chunkIDs, ad.ID)
+					}
+					mu.Lock()
+					_ = e.st.MarkAdsProcessed(ctx, chunkIDs)
+					mu.Unlock()
+					continue
+				}
+
+				var jobsToSave []db.Job
+				for _, item := range llmResp.Items {
+					adID, ok := fpToAdID[item.SourceFingerprint]
+					if !ok && len(chunk) == 1 {
+						adID = chunk[0].ID
+					}
+					if adID == "" {
+						continue
+					}
+
+					employer := item.Employer
+					if employer == "" {
+						employer = item.Company
+					}
+
+					salaryStr := FormatSalaryString(item.Salary.FromAmount, item.Salary.ToAmount, item.Salary.Currency)
+					if salaryStr == "" {
+						salaryStr = ExtractSalaryHeuristic(item.Responsibilities)
+					}
+
+					workMode := item.WorkMode
+					if workMode == "" || workMode == "unclear" {
+						workMode = ExtractWorkModeHeuristic(item.Responsibilities)
+					}
+
+					jobsToSave = append(jobsToSave, db.Job{
+						AdsID:    adID,
+						Title:    strings.TrimSpace(item.Title),
+						Employer: strings.TrimSpace(employer),
+						Location: strings.TrimSpace(item.Location),
+						WorkMode: strings.TrimSpace(workMode),
+						Salary:   strings.TrimSpace(salaryStr),
+						Body:     strings.TrimSpace(item.Responsibilities),
+					})
+				}
+
+				var chunkIDs []string
+				for _, ad := range chunk {
+					chunkIDs = append(chunkIDs, ad.ID)
+				}
+
+				mu.Lock()
+				if len(jobsToSave) > 0 {
+					saved, err := e.st.SaveJobs(ctx, jobsToSave)
+					if err != nil {
+						slog.Error("failed to save filtered jobs chunk", "error", err)
+					} else {
+						totalSavedJobs += saved
+					}
+				}
+				if err := e.st.MarkAdsProcessed(ctx, chunkIDs); err != nil {
+					slog.Warn("failed to mark chunk ads processed", "error", err)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 
 	totalProcessed := len(toDropIDs) + len(validAds)
 	slog.Info("completed filter batch", "total_processed", totalProcessed, "jobs_created", totalSavedJobs)

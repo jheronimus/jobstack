@@ -74,16 +74,14 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 	}
 
 	type inputJobItem struct {
-		Fingerprint      string `json:"fingerprint"`
-		AdsID            string `json:"ads_id"`
-		Title            string `json:"title"`
-		Employer         string `json:"employer"`
-		Company          string `json:"company"`
-		Location         string `json:"location"`
-		WorkMode         string `json:"work_mode"`
-		Salary           string `json:"salary"`
-		Responsibilities string `json:"responsibilities"`
-		Body             string `json:"body"`
+		Fingerprint string `json:"fingerprint"`
+		AdsID       string `json:"ads_id"`
+		Title       string `json:"title"`
+		Employer    string `json:"employer"`
+		Location    string `json:"location"`
+		WorkMode    string `json:"work_mode"`
+		Salary      string `json:"salary"`
+		Body        string `json:"body"`
 	}
 
 	var (
@@ -92,7 +90,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 	)
 
 	// Bounded concurrency pool for chunk evaluation
-	numWorkers := 4
+	numWorkers := 8
 	if len(chunks) < numWorkers {
 		numWorkers = len(chunks)
 	}
@@ -116,16 +114,14 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 				var inputJobs []inputJobItem
 				for _, j := range chunk {
 					inputJobs = append(inputJobs, inputJobItem{
-						Fingerprint:      j.AdsID,
-						AdsID:            j.AdsID,
-						Title:            j.Title,
-						Employer:         j.Employer,
-						Company:          j.Employer,
-						Location:         j.Location,
-						WorkMode:         j.WorkMode,
-						Salary:           j.Salary,
-						Responsibilities: j.Body,
-						Body:             j.Body,
+						Fingerprint: j.AdsID,
+						AdsID:       j.AdsID,
+						Title:       j.Title,
+						Employer:    j.Employer,
+						Location:    j.Location,
+						WorkMode:    j.WorkMode,
+						Salary:      j.Salary,
+						Body:        j.Body,
 					})
 				}
 
