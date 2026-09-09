@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -570,6 +571,108 @@ func TestSaveProvider_PriorityAndDemotion(t *testing.T) {
 	}
 	if active[0].Name != "OpenCode Zen" || active[0].Model != "glm-5.3-flash" {
 		t.Errorf("expected updated model 'glm-5.3-flash', got %q", active[0].Model)
+	}
+}
+
+func TestDeduplicateJobs_MergesAndDeletesDuplicates(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Create ads
+	ads := []db.RawAd{
+		{ID: "tg:1:1", Fingerprint: "fp1", Source: "telegram", PublishedAt: now.Add(-2 * time.Hour), Payload: "{}"},
+		{ID: "tg:2:2", Fingerprint: "fp2", Source: "telegram", PublishedAt: now.Add(-1 * time.Hour), Payload: "{}"},
+		{ID: "hh:303", Fingerprint: "fp3", Source: "headhunter", HHID: "303", PublishedAt: now, Payload: "{}"},
+		{ID: "tg:4:4", Fingerprint: "fp4", Source: "telegram", PublishedAt: now, Payload: "{}"},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	score90 := 90
+	jobs := []db.Job{
+		{AdsID: "tg:1:1", Title: "Head of Content", Employer: "SmartSix", Body: "duties 1", Score: &score90},
+		{AdsID: "tg:2:2", Title: "Head of Content", Employer: "SmartSix", Body: "duties 2"},
+		{AdsID: "hh:303", Title: "Head of Content", Employer: "SmartSix", Body: "duties 3", HHID: "303"},
+		{AdsID: "tg:4:4", Title: "Lead Product Manager", Employer: "VK", Body: "duties pm"},
+	}
+	if _, err := st.SaveJobs(ctx, jobs); err != nil {
+		t.Fatalf("SaveJobs failed: %v", err)
+	}
+
+	deleted, err := st.DeduplicateJobs(ctx, 14)
+	if err != nil {
+		t.Fatalf("DeduplicateJobs failed: %v", err)
+	}
+	if deleted != 2 {
+		t.Errorf("expected 2 deleted duplicates, got %d", deleted)
+	}
+
+	// Verify retained primary job (should be tg:1:1 because it has score 90)
+	primary, err := st.GetJobByAdsID(ctx, "tg:1:1")
+	if err != nil || primary == nil {
+		t.Fatalf("expected primary job tg:1:1 retained, got %v", primary)
+	}
+	extraURLs := primary.ExtraURLList()
+	if len(extraURLs) < 2 {
+		t.Errorf("expected at least 2 extra URLs merged, got %v", extraURLs)
+	}
+
+	// Verify duplicates were deleted from jobs table
+	dup1, _ := st.GetJobByAdsID(ctx, "tg:2:2")
+	if dup1 != nil {
+		t.Errorf("expected dup1 deleted from jobs, but found: %+v", dup1)
+	}
+	dup2, _ := st.GetJobByAdsID(ctx, "hh:303")
+	if dup2 != nil {
+		t.Errorf("expected dup2 deleted from jobs, but found: %+v", dup2)
+	}
+
+	// Distinct job tg:4:4 must remain
+	distinct, _ := st.GetJobByAdsID(ctx, "tg:4:4")
+	if distinct == nil {
+		t.Errorf("expected distinct job tg:4:4 retained")
+	}
+}
+
+func TestCleanAndShortenJobBodies(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+		{ID: "hh:101", Fingerprint: "fp101", Source: "headhunter", HHID: "101", PublishedAt: now, Payload: "{}"},
+	}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	longBody := strings.Repeat("Очень длинный текст обязанностей вакансии. ", 30) // ~1200 chars
+	if err := st.SaveJob(ctx, db.Job{
+		AdsID:    "hh:101",
+		Title:    "Product Analyst",
+		Employer: "Yandex",
+		Body:     longBody,
+		HHID:     "101",
+	}); err != nil {
+		t.Fatalf("SaveJob failed: %v", err)
+	}
+
+	shortener := func(b string) string {
+		return "- Короткий пункт 1\n- Короткий пункт 2"
+	}
+
+	updated, err := st.CleanAndShortenJobBodies(ctx, 14, shortener)
+	if err != nil {
+		t.Fatalf("CleanAndShortenJobBodies failed: %v", err)
+	}
+	if updated != 1 {
+		t.Errorf("expected 1 updated job, got %d", updated)
+	}
+
+	j, _ := st.GetJobByAdsID(ctx, "hh:101")
+	if j == nil || j.Body != "- Короткий пункт 1\n- Короткий пункт 2" {
+		t.Errorf("expected shortened body, got %q", j.Body)
 	}
 }
 

@@ -213,7 +213,79 @@ func IngestVacancies(ctx context.Context, st *db.Store, postings []*JobPosting, 
 	return st.SaveRawAds(ctx, rawAds)
 }
 
-// JobPostingToJob converts a structured JobPosting into a normalized db.Job.
+var (
+	dutySectionRegex   = regexp.MustCompile(`(?is)(?:обязанност|задач|предстоит|делать|ждем|ожидаем|требован)[^:\n]{0,30}:\s*(.+)`)
+	cutoffSectionRegex = regexp.MustCompile(`(?is)(?:услови|предлагаем|мы предлагаем|плюшки|бонусы|о компании)[^:\n]{0,30}:.*`)
+	splitBulletRegex   = regexp.MustCompile(`[\n;•·]+|(?:^|\s)[-–—]\s+`)
+	stripBulletPrefix  = regexp.MustCompile(`^[-–—\s•·\*\d\.)]+`)
+	fluffBulletRegex   = regexp.MustCompile(`(?i)^(?:график|оформление|дмс|печеньки|мы|наш|офис|локация)`)
+	htmlBreakRegex     = regexp.MustCompile(`(?i)<(?:li|p|br|div)[^>]*>`)
+)
+
+// ExtractBulletPoints parses duties and requirements into concise bullet points (<= 500 chars).
+func ExtractBulletPoints(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+
+	// 1. Convert HTML list items and paragraphs to clean newlines with bullet dashes
+	cleaned := htmlBreakRegex.ReplaceAllString(raw, "\n- ")
+	cleaned = htmlTagRegex.ReplaceAllString(cleaned, " ")
+	cleaned = html.UnescapeString(cleaned)
+
+	// 2. Locate duties/requirements section if present
+	targetText := cleaned
+	if sm := dutySectionRegex.FindStringSubmatch(cleaned); len(sm) >= 2 {
+		targetText = sm[1]
+	}
+
+	// 3. Cut off conditions/offers/company boilerplate
+	targetText = cutoffSectionRegex.ReplaceAllString(targetText, "")
+
+	// 4. Split by bullets, newlines, semicolons
+	rawLines := splitBulletRegex.Split(targetText, -1)
+
+	var bullets []string
+	totalLen := 0
+	const maxChars = 500
+	const maxBullets = 6
+
+	for _, line := range rawLines {
+		line = stripBulletPrefix.ReplaceAllString(line, "")
+		line = strings.TrimSpace(whitespaceRegex.ReplaceAllString(line, " "))
+		runes := []rune(line)
+		if len(runes) < 15 || len(runes) > 200 {
+			continue
+		}
+		if fluffBulletRegex.MatchString(line) {
+			continue
+		}
+		bLine := "- " + line
+		lineRunes := len([]rune(bLine))
+		if totalLen+lineRunes+1 > maxChars || len(bullets) >= maxBullets {
+			break
+		}
+		bullets = append(bullets, bLine)
+		totalLen += lineRunes + 1
+	}
+
+	if len(bullets) == 0 {
+		// Fallback: take clean chunk up to 400 chars
+		plain := strings.TrimSpace(whitespaceRegex.ReplaceAllString(CleanHTMLDescription(raw), " "))
+		runes := []rune(plain)
+		if len(runes) > 400 {
+			plain = string(runes[:400]) + "..."
+		}
+		if plain != "" {
+			return "- " + plain
+		}
+		return ""
+	}
+
+	return strings.Join(bullets, "\n")
+}
+
+// JobPostingToJob converts a structured JobPosting into a normalized db.Job with concise bullets.
 func JobPostingToJob(p *JobPosting) db.Job {
 	salStr := ""
 	if p.SalaryMin > 0 || p.SalaryMax > 0 {
@@ -238,6 +310,11 @@ func JobPostingToJob(p *JobPosting) db.Job {
 		}
 	}
 
+	body := ExtractBulletPoints(p.Description)
+	if body == "" {
+		body = p.Description
+	}
+
 	return db.Job{
 		AdsID:    "hh:" + p.VacancyID,
 		Title:    p.Title,
@@ -245,7 +322,7 @@ func JobPostingToJob(p *JobPosting) db.Job {
 		Location: p.Location,
 		WorkMode: "",
 		Salary:   salStr,
-		Body:     p.Description,
+		Body:     body,
 		HHID:     p.VacancyID,
 		Source:   "headhunter",
 	}

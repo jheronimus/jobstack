@@ -367,3 +367,32 @@ func TestSearchVacancies(t *testing.T) {
 	}
 }
 
+func TestExtractBulletPoints(t *testing.T) {
+	html := `
+	<div>
+		<p>О компании: Мы классная компания лидеров.</p>
+		<p>Обязанности:</p>
+		<ul>
+			<li>Разработка и реализация контентной стратегии</li>
+			<li>Управление распределенной редакцией и авторами</li>
+			<li>Анализ продуктовых метрик и конверсии</li>
+		</ul>
+		<p>Мы предлагаем: ДМС, печеньки, офис в центре.</p>
+	</div>
+	`
+	bullets := headhunter.ExtractBulletPoints(html)
+	if !strings.Contains(bullets, "- Разработка и реализация контентной стратегии") {
+		t.Errorf("expected duties bullet, got:\n%s", bullets)
+	}
+	if !strings.Contains(bullets, "- Управление распределенной редакцией и авторами") {
+		t.Errorf("expected editorial bullet, got:\n%s", bullets)
+	}
+	if strings.Contains(bullets, "ДМС") {
+		t.Errorf("expected perks stripped out, but found DMS:\n%s", bullets)
+	}
+	if len([]rune(bullets)) > 500 {
+		t.Errorf("expected bullets <= 500 chars, got %d", len([]rune(bullets)))
+	}
+}
+
+

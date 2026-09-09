@@ -20,6 +20,12 @@ type DigestViewModel struct {
 	Omitted int
 }
 
+// LinkItem represents a named hyperlink in the digest.
+type LinkItem struct {
+	Label string
+	URL   string
+}
+
 // DigestItem represents a single formatted job entry in the template.
 type DigestItem struct {
 	AdsID            string
@@ -32,13 +38,14 @@ type DigestItem struct {
 	Concerns         string
 	OriginURL        string
 	SourceTGURL      string
+	ExtraLinks       []LinkItem
 	Score            int
 }
 
 // DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
 const DefaultDigestTemplate = `{{- if .Items }}
 {{- range .Items }}
-<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
+<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
 {{ if .FitReason }}<i>{{ .FitReason }}</i>{{ end }}
 
 {{- end }}
@@ -82,7 +89,7 @@ func FormatChunks(jobs []rank.ScoredJob) []string {
 		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
 	}
 
-	tmpl := template.Must(template.New("item").Parse(`<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}{{ if .FitReason }}
+	tmpl := template.Must(template.New("item").Parse(`<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}{{ if .FitReason }}
 <i>{{ .FitReason }}</i>{{ end }}`))
 
 	var chunks []string
@@ -179,6 +186,32 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		originURL = j.Job.PrimaryURL()
 	}
 
+	var extraLinks []LinkItem
+	tgCount := 1
+	if sourceTGURL != "" {
+		tgCount = 2
+	}
+	for _, u := range j.Job.ExtraURLList() {
+		if u == originURL || u == sourceTGURL {
+			continue
+		}
+		label := "Link"
+		if strings.Contains(u, "hh.ru") {
+			label = "HH"
+		} else if strings.Contains(u, "t.me") {
+			if tgCount == 1 && sourceTGURL == "" {
+				label = "TG"
+			} else {
+				label = fmt.Sprintf("TG%d", tgCount)
+			}
+			tgCount++
+		}
+		extraLinks = append(extraLinks, LinkItem{
+			Label: label,
+			URL:   u,
+		})
+	}
+
 	return DigestItem{
 		AdsID:            j.Job.AdsID,
 		Title:            title,
@@ -190,6 +223,7 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		Concerns:         html.EscapeString(j.Concerns),
 		OriginURL:        originURL,
 		SourceTGURL:      sourceTGURL,
+		ExtraLinks:       extraLinks,
 		Score:            j.Score,
 	}
 }

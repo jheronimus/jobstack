@@ -10,6 +10,7 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
+	"jobstack/internal/fetch/headhunter"
 	"jobstack/internal/filter"
 	"jobstack/internal/rank"
 	tgbot "jobstack/internal/telegram"
@@ -61,6 +62,14 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	res.SavedJobs = saved
 
 	// 2. Ranking phase
+	// Clean cross-channel duplicates and shorten long bodies before candidate selection
+	if deleted, err := p.st.DeduplicateJobs(ctx, 14); err == nil && deleted > 0 {
+		slog.Info("pre-ranking deduplication cleaned jobs", "deleted_duplicates", deleted)
+	}
+	if shortened, err := p.st.CleanAndShortenJobBodies(ctx, 14, headhunter.ExtractBulletPoints); err == nil && shortened > 0 {
+		slog.Info("pre-ranking shortened long job bodies", "shortened_jobs", shortened)
+	}
+
 	var since *time.Time
 	if schedItem, err := p.st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
 		since = schedItem.LastRunAt

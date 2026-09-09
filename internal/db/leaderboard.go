@@ -116,11 +116,10 @@ func (s *Store) BugReportByAdsID(ctx context.Context, adsID string) (*BugReport,
 	return &BugReport{AdsID: adsIDOut, Note: note, FiledAt: t}, nil
 }
 
-// GetServableJobs retrieves normalized jobs from Telegram ads whose ads were
+// GetServableJobs retrieves normalized jobs whose ads were
 // processed at or after since, excluding any ad already present in the
-// leaderboard or bugs tables, ordered new-processed-first. HeadHunter jobs are
-// intentionally excluded: their descriptions are not LLM-normalized, so they
-// are not suitable for human review.
+// leaderboard or bugs tables, ordered new-processed-first.
+// Serves both Telegram and HeadHunter vacancies.
 func (s *Store) GetServableJobs(ctx context.Context, since time.Time, limit int) ([]CandidateJob, error) {
 	if limit <= 0 {
 		limit = 10
@@ -132,7 +131,6 @@ func (s *Store) GetServableJobs(ctx context.Context, since time.Time, limit int)
 	JOIN ads a ON j.ads_id = a.id
 	WHERE a.processed_at IS NOT NULL
 	  AND a.processed_at >= ?
-	  AND a.source = 'telegram'
 	  AND NOT EXISTS (SELECT 1 FROM leaderboard l WHERE l.ads_id = j.ads_id)
 	  AND NOT EXISTS (SELECT 1 FROM bugs b WHERE b.ads_id = j.ads_id)
 	ORDER BY a.processed_at DESC
@@ -156,7 +154,7 @@ func (s *Store) GetServableJobs(ctx context.Context, since time.Time, limit int)
 	return candidates, rows.Err()
 }
 
-// CountServableJobs returns how many normalized Telegram jobs are still awaiting
+// CountServableJobs returns how many normalized jobs are still awaiting
 // review since the given cutoff, excluding leaderboard and bugs entries.
 func (s *Store) CountServableJobs(ctx context.Context, since time.Time) (int, error) {
 	const query = `
@@ -165,7 +163,6 @@ func (s *Store) CountServableJobs(ctx context.Context, since time.Time) (int, er
 	JOIN ads a ON j.ads_id = a.id
 	WHERE a.processed_at IS NOT NULL
 	  AND a.processed_at >= ?
-	  AND a.source = 'telegram'
 	  AND NOT EXISTS (SELECT 1 FROM leaderboard l WHERE l.ads_id = j.ads_id)
 	  AND NOT EXISTS (SELECT 1 FROM bugs b WHERE b.ads_id = j.ads_id);
 	`

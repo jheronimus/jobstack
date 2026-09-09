@@ -89,6 +89,22 @@ type Job struct {
 	HHID      string     `json:"hh_id,omitempty"`
 	TGID      string     `json:"tg_id,omitempty"`
 	Source    string     `json:"source,omitempty"`
+	ExtraURLs string     `json:"extra_urls,omitempty"`
+}
+
+// ExtraURLList returns cleaned slice of secondary/duplicate URLs associated with this job.
+func (j *Job) ExtraURLList() []string {
+	if strings.TrimSpace(j.ExtraURLs) == "" {
+		return nil
+	}
+	var res []string
+	for _, u := range strings.Split(j.ExtraURLs, ",") {
+		u = strings.TrimSpace(u)
+		if u != "" {
+			res = append(res, u)
+		}
+	}
+	return res
 }
 
 // PrimaryURL returns the main web link for the job (HeadHunter vacancy if available, otherwise Telegram post).

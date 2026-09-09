@@ -2,12 +2,13 @@
 
 ## Problem
 
-Layered and fragmented pipeline abstractions waste LLM tokens, make error recovery difficult,
-and introduce points of failure where job postings can be silently dropped.
+Fragmented pipeline abstractions waste LLM tokens, repeat system prompts on micro-batches,
+fail to unfurl external links from Telegram, produce cross-channel duplicates, and dump massive
+unformatted HTML descriptions into HeadHunter jobs.
 
 ## Solution
 
-Jobstack executes a clean, sequential 4-stage pipeline orchestrated by a background scheduler:
+Jobstack executes an optimized 5-stage pipeline orchestrated by the background scheduler:
 
 ```
 [ Telegram / HH ]
@@ -16,53 +17,49 @@ Jobstack executes a clean, sequential 4-stage pipeline orchestrated by a backgro
    ┌───────┐
    │  ads  │ (Raw Payloads & Fingerprints)
    └───┬───┘
-       │ (2. Deterministic Filter + Normalization Prompt)
+       │ (2. Unfurl External Links + Deterministic Filter)
        ▼
    ┌───────┐
-   │ jobs  │ (Structured Vacancies)
+   │ Norm  │ (HH HTML Bullet Extractor + TG Batched LLM Normalization)
    └───┬───┘
-       │ (3. Classification Prompt)
+       │ (3. Pre-Ranking Deduplication & Source Merge)
+       ▼
+   ┌───────┐
+   │ jobs  │ (Unique Structured Vacancies, Body <= 500 chars)
+   └───┬───┘
+       │ (4. Batched LLM Ranking)
        ▼
  [ Scored Matches ]
-       │ (4. Go Template Rendering)
+       │ (5. Rendering)
        ▼
-   ┌─────────┐
-   │ digests │ (Delivered via Telegram Bot)
-   └─────────┘
+ ┌───────────┐
+ │ Delivery  │ (Daily Telegram Digest + Swiper WebUI)
+ └───────────┘
 ```
 
 ### Stage 1: Ingestion
 - Ingests raw posts from Telegram channels and HeadHunter search queries.
-- Computes SHA-256 fingerprint of cleaned raw text.
-- Inserts new rows into `ads` table with `ON CONFLICT(id) DO NOTHING` and `fingerprint` index check to drop duplicate reposts.
+- Computes SHA-256 fingerprint of cleaned raw text for exact repost deduplication.
+- Inserts new rows into `ads` table (`ON CONFLICT(id) DO NOTHING`).
 
-### Stage 2: Normalization
-- Applies cheap deterministic pre-filters (prunes spam, crypto, webinars, promo).
-- Executes the *Normalization Prompt* on pending raw ads to extract structured fields (title, employer, location, work mode, salary, clean body).
-- Persists structured records into the `jobs` table (`ads_id` 1:1 foreign key).
-- Marks raw record in `ads` as processed.
+### Stage 2: Link Unfurling & Normalization
+- Unfurls external vacancy URLs (Notion, Habr, Telegraph, company ATS) from Telegram posts using fast HTTP GET with fallback to headless Chromium.
+- For HeadHunter postings: extracts structured bullets (duties & requirements <= 500 chars) directly from JSON-LD / HTML without LLM tokens.
+- For Telegram ads: processes valid ads in batches of 6–8 items per prompt, reducing prompt repetition overhead by ~75%.
+- Persists structured records into `jobs`.
 
-### Stage 3: Classification
-- Loads unprocessed entries from `jobs`.
-- Executes the *Classification Prompt* with single-user criteria, target roles, and rubric.
-- Assigns relevance score and fit tier (`Рекомендую`, `Можно рассмотреть`, `На всякий случай`) with fit rationale.
+### Stage 3: Deduplication & Merge
+- Before ranking, checks normalized `(Title, Employer)` across a 14-day window.
+- When duplicates are found (cross-channel posts or multiple regional HH IDs for the same role):
+  - Retains the primary/scored job.
+  - Merges external links into `extra_urls`.
+  - Deletes redundant duplicate records from `jobs`.
 
-### Stage 4: Digest Assembly & Delivery
-- Renders matching vacancies into the daily summary using the Go text template.
-- Deterministically enforces Telegram character boundaries (max 4096 chars) and parse mode escaping.
-- Delivers the digest via Telegram Bot API to the configured Telegram chat.
-- Records the delivered message in the `digests` table.
+### Stage 4: Ranking
+- Evaluates only unique, unranked jobs in batches of 6–8.
+- Because descriptions are strictly compact (<= 500 chars), prompt size remains small and predictable.
+- Persists numerical score and fit rationale.
 
-## Examples
-
-- Hourly fetch task ingests new raw posts without triggering classification.
-- Daily digest task runs normalization and classification on pending ads, then delivers the formatted digest.
-
-## See Also
-
-- `internal/pipeline`
-- `internal/fetch`
-- `internal/filter` (Normalization stage)
-- `internal/rank` (Classification stage)
-- `internal/digest`
-- `internal/cron`
+### Stage 5: Delivery & Swiper
+- Renders scored jobs (score >= 70%) into the daily Telegram digest with clickable source links.
+- Serves both Telegram and HeadHunter jobs in the Swiper WebUI.

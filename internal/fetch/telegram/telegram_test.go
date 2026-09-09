@@ -2,9 +2,11 @@ package telegram_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gotd/td/tg"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/telegram"
 )
@@ -154,3 +156,22 @@ func TestSaveChannelMessagesToStore(t *testing.T) {
 		t.Errorf("expected 0 re-saved messages, got %d", reSaved)
 	}
 }
+
+func TestExtractMessageText(t *testing.T) {
+	msg := &tg.Message{
+		Message: "Описание вакансии на GeekJob.ru",
+		Entities: []tg.MessageEntityClass{
+			&tg.MessageEntityTextURL{
+				Offset: 0,
+				Length: 29,
+				URL:    "https://geekjob.ru/vacancy/123",
+			},
+		},
+	}
+
+	res := telegram.ExtractMessageText(msg)
+	if !strings.Contains(res, "https://geekjob.ru/vacancy/123") {
+		t.Fatalf("expected extracted URL in message text, got %q", res)
+	}
+}
+

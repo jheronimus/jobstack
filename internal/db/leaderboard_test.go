@@ -120,8 +120,7 @@ func TestBug_PrunedWithAd(t *testing.T) {
 }
 
 // setupServableFixture creates n fresh processed Telegram ads+normalized jobs
-// plus one processed HeadHunter ad+job that must never be served. Returns the
-// Telegram ads IDs.
+// plus one processed HeadHunter ad+job that are both servable. Returns all ads IDs.
 func setupServableFixture(t *testing.T, st *db.Store, n int) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -129,7 +128,7 @@ func setupServableFixture(t *testing.T, st *db.Store, n int) []string {
 
 	ads := make([]db.RawAd, 0, n+1)
 	jobs := make([]db.Job, 0, n+1)
-	ids := make([]string, 0, n)
+	ids := make([]string, 0, n+1)
 	for i := 0; i < n; i++ {
 		id := "tg:servable:" + string(rune('a'+i))
 		ids = append(ids, id)
@@ -139,16 +138,17 @@ func setupServableFixture(t *testing.T, st *db.Store, n int) []string {
 		})
 		jobs = append(jobs, db.Job{AdsID: id, Title: "Job " + id, Employer: "Co", Body: "body"})
 	}
+	hhID := "hh:servable:sidecar"
+	ids = append(ids, hhID)
 	ads = append(ads, db.RawAd{
-		ID: "hh:servable:sidecar", Fingerprint: "fp:hh", Source: "headhunter",
+		ID: hhID, Fingerprint: "fp:hh", Source: "headhunter",
 		Payload: "{}", PublishedAt: now,
 	})
-	jobs = append(jobs, db.Job{AdsID: "hh:servable:sidecar", Title: "HH Job", Employer: "Co", Body: "raw"})
-	allIDs := append(append([]string{}, ids...), "hh:servable:sidecar")
+	jobs = append(jobs, db.Job{AdsID: hhID, Title: "HH Job", Employer: "Co", Body: "- duty 1\n- duty 2"})
 	if _, err := st.SaveRawAds(ctx, ads); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
-	if err := st.MarkAdsProcessed(ctx, allIDs); err != nil {
+	if err := st.MarkAdsProcessed(ctx, ids); err != nil {
 		t.Fatalf("MarkAdsProcessed failed: %v", err)
 	}
 	if _, err := st.SaveJobs(ctx, jobs); err != nil {
@@ -189,7 +189,7 @@ func TestGetServableJobs_ExcludesReviewedAndUnprocessed(t *testing.T) {
 		t.Fatalf("GetServableJobs failed: %v", err)
 	}
 
-	want := map[string]bool{ids[2]: true, ids[3]: true}
+	want := map[string]bool{ids[2]: true, ids[3]: true, ids[4]: true}
 	if len(candidates) != len(want) {
 		t.Fatalf("expected %d candidates, got %d: %+v", len(want), len(candidates), candidates)
 	}
@@ -208,8 +208,8 @@ func TestGetServableJobs_ExcludesReviewedAndUnprocessed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountServableJobs failed: %v", err)
 	}
-	if remaining != 2 {
-		t.Errorf("expected 2 remaining, got %d", remaining)
+	if remaining != 3 {
+		t.Errorf("expected 3 remaining, got %d", remaining)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestGetServableJobs_ProcessedWindow(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ids := setupServableFixture(t, st, 2)
+	ids := setupServableFixture(t, st, 2) // 2 tg + 1 hh = 3 total
 
 	// A since far in the future excludes everything processed today.
 	futureSince := now.Add(24 * time.Hour)
@@ -230,14 +230,14 @@ func TestGetServableJobs_ProcessedWindow(t *testing.T) {
 		t.Errorf("expected 0 candidates with future since, got %d", len(candidates))
 	}
 
-	// A since far in the past includes both.
+	// A since far in the past includes all 3.
 	pastSince := now.Add(-7 * 24 * time.Hour)
 	candidates, err = st.GetServableJobs(ctx, pastSince, 10)
 	if err != nil {
 		t.Fatalf("GetServableJobs past since failed: %v", err)
 	}
-	if len(candidates) != 2 {
-		t.Errorf("expected 2 candidates with past since, got %d", len(candidates))
+	if len(candidates) != 3 {
+		t.Errorf("expected 3 candidates with past since, got %d", len(candidates))
 	}
 
 	// Marking one as processed earlier via a verdict removes it from count.
@@ -248,7 +248,7 @@ func TestGetServableJobs_ProcessedWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountServableJobs failed: %v", err)
 	}
-	if remaining != 1 {
-		t.Errorf("expected 1 remaining, got %d", remaining)
+	if remaining != 2 {
+		t.Errorf("expected 2 remaining, got %d", remaining)
 	}
 }

@@ -465,3 +465,27 @@ func TestInterceptTelegramAdWithHHLink(t *testing.T) {
 		t.Errorf("expected 1 processed & 0 newly saved on duplicate HH link, got proc=%d saved=%d", proc2, saved2)
 	}
 }
+
+func TestExtractFallbackBody(t *testing.T) {
+	raw := `#brand
+Бренд-менеджер / Коммерческий представитель в ENERGON
+Компания занимается продажей промышленных аккумуляторов.
+Опыт работы от 2 лет в B2B продажах.
+Откликнуться: https://finder.work/vacancies/12345
+Бесплатный бот помощник @bot`
+
+	body := filter.ExtractFallbackBody(raw)
+	if body == "" {
+		t.Fatal("expected non-empty fallback body")
+	}
+	if strings.Contains(body, "#brand") {
+		t.Errorf("expected hashtags stripped, got %q", body)
+	}
+	if strings.Contains(body, "finder.work") {
+		t.Errorf("expected link stripped, got %q", body)
+	}
+	if !strings.Contains(body, "Бренд-менеджер") {
+		t.Errorf("expected job title in fallback body, got %q", body)
+	}
+}
+

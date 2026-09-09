@@ -131,7 +131,7 @@ func (f *Fetcher) FetchChannelMessages(ctx context.Context, target ChannelTarget
 				ChannelUsername: target.Username,
 				Category:        target.Category,
 				MessageID:       int64(msg.ID),
-				Text:            msg.Message,
+				Text:            ExtractMessageText(msg),
 				Date:            time.Unix(int64(msg.Date), 0).UTC(),
 				Views:           msg.Views,
 				Forwards:        msg.Forwards,
@@ -287,7 +287,7 @@ func (f *Fetcher) FetchAllFolders(ctx context.Context, st *db.Store, limitPerCha
 						ChannelID: channelID,
 						Category:  folderTitle,
 						MessageID: int64(msg.ID),
-						Text:      msg.Message,
+						Text:      ExtractMessageText(msg),
 						Date:      time.Unix(int64(msg.Date), 0).UTC(),
 						Views:     msg.Views,
 						Forwards:  msg.Forwards,
@@ -328,3 +328,18 @@ func (f *Fetcher) buildSessionStorage(ctx context.Context) (session.Storage, err
 	}
 	return &session.FileStorage{Path: f.cfg.SessionPath}, nil
 }
+
+// ExtractMessageText extracts the message text and appends any external URLs
+// contained in text URL entities (e.g. [hyperlinks](https://...)) so they are not lost.
+func ExtractMessageText(msg *tg.Message) string {
+	text := msg.Message
+	for _, ent := range msg.Entities {
+		if textURL, ok := ent.(*tg.MessageEntityTextURL); ok && textURL.URL != "" {
+			if !strings.Contains(text, textURL.URL) {
+				text += "\n" + textURL.URL
+			}
+		}
+	}
+	return text
+}
+
