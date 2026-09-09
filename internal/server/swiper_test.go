@@ -46,7 +46,18 @@ func TestSwiperPage_HTTPServe(t *testing.T) {
 	st := setupSwiperStore(t)
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
 
-	for _, path := range []string{"/swiper", "/swiper/"} {
+	// /swiper redirects to /swiper/ so relative asset/api URLs resolve.
+	req := httptest.NewRequest(http.MethodGet, "/swiper", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPermanentRedirect {
+		t.Fatalf("expected 308 on /swiper, got %d", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/swiper/" {
+		t.Errorf("expected Location /swiper/, got %s", loc)
+	}
+
+	for _, path := range []string{"/swiper/"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)

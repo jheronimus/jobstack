@@ -29,7 +29,11 @@ type bugRequest struct {
 }
 
 func (s *Server) handleSwiper(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/swiper" && r.URL.Path != "/swiper/" {
+	if r.URL.Path == "/swiper" {
+		http.Redirect(w, r, "/swiper/", http.StatusPermanentRedirect)
+		return
+	}
+	if r.URL.Path != "/swiper/" {
 		http.NotFound(w, r)
 		return
 	}
