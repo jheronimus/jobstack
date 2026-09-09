@@ -54,6 +54,7 @@ func CheckHealth(ctx context.Context, p db.Provider) HealthStatus {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("HTTP-Referer", "https://jobstack.local")
 	req.Header.Set("X-Title", "Jobstack")
+	req.Header.Set("x-opencode-session", "jobstack")
 	if p.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.APIKey)
 	}
@@ -150,7 +151,7 @@ func CallJSON(ctx context.Context, providers []db.Provider, systemPrompt, userPr
 	}
 
 	httpClient := &http.Client{
-		Timeout: 120 * time.Second,
+		Timeout: 45 * time.Second,
 	}
 
 	var lastErr error
@@ -189,6 +190,7 @@ func CallJSON(ctx context.Context, providers []db.Provider, systemPrompt, userPr
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("HTTP-Referer", "https://jobstack.local")
 		req.Header.Set("X-Title", "Jobstack")
+		req.Header.Set("x-opencode-session", "jobstack")
 		if p.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+p.APIKey)
 		}
