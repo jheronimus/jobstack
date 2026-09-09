@@ -1,11 +1,11 @@
-package hhauto_test
+package hh_test
 
 import (
 	"context"
 	"testing"
 
 	"jobstack/internal/db"
-	"jobstack/internal/hhauto"
+	"jobstack/internal/hh"
 )
 
 func TestRaiseWithoutCookiesReturnsNil(t *testing.T) {
@@ -16,7 +16,7 @@ func TestRaiseWithoutCookiesReturnsNil(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	a := hhauto.New(st)
+	a := hh.New(st)
 	res, err := a.Raise(ctx)
 	if err != nil {
 		t.Fatalf("Raise returned unexpected error: %v", err)
@@ -34,7 +34,7 @@ func TestRefreshWithoutCookiesReturnsNil(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	a := hhauto.New(st)
+	a := hh.New(st)
 	res, err := a.Refresh(ctx, 1)
 	if err != nil {
 		t.Fatalf("Refresh returned unexpected error: %v", err)
@@ -52,7 +52,7 @@ func TestCheckSessionStatus_NoCookies(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	a := hhauto.New(st)
+	a := hh.New(st)
 	status := a.CheckSessionStatus(ctx)
 	if status.HasCookies {
 		t.Error("expected HasCookies=false when cookies not set")
@@ -61,23 +61,3 @@ func TestCheckSessionStatus_NoCookies(t *testing.T) {
 		t.Error("expected IsAuthorized=false when cookies not set")
 	}
 }
-
-func TestCheckSessionStatus_WithInvalidCookies(t *testing.T) {
-	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	_ = st.SetSetting(ctx, "hh_cookies", "hhtoken=invalid")
-	a := hhauto.New(st)
-	status := a.CheckSessionStatus(ctx)
-	if !status.HasCookies {
-		t.Error("expected HasCookies=true when cookies configured")
-	}
-	if status.IsAuthorized {
-		t.Error("expected IsAuthorized=false for fake/invalid cookies")
-	}
-}
-

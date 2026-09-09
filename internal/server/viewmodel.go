@@ -12,7 +12,7 @@ import (
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/filter"
-	"jobstack/internal/hhauto"
+	"jobstack/internal/hh"
 	"jobstack/internal/llm"
 	"jobstack/internal/rank"
 )
@@ -189,7 +189,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		hhRefreshTargetPercent = 90
 	}
 
-	automator := hhauto.New(s.st)
+	automator := hh.New(s.st)
 	hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
 	hhStatus := automator.CheckSessionStatus(hhCheckCtx)
 	cancelHHCheck()

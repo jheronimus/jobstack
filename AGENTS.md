@@ -23,10 +23,9 @@ live in a unified local SQLite store.
 | Package | Role |
 |---|---|
 | `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `providers`, `schedule`) |
-| `internal/fetch` | Raw ad ingestion adapters (Telegram MTProto channels + HeadHunter search parser) |
-| `internal/ingest` | Feed ingestion coordination (credential resolution + Telegram/HeadHunter fetch) |
-| `internal/browse` | Headless browser automation (HH resume raise, activity refresh, session warmup) |
-| `internal/hhauto` | HeadHunter automation coordination (resume raise + activity refresh) |
+| `internal/fetch` | Raw ad ingestion adapters (Telegram MTProto + HeadHunter search) & feed coordination |
+| `internal/browse` | Headless browser automation (human session warmup, jitter, Chrome DevTools) |
+| `internal/hh` | HeadHunter applicant automation (resume raise, activity refresh, cookie auth) |
 | `internal/filter` | Rule-based filtering, heuristic extraction (salary, mode), LLM normalization |
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
 | `internal/llm` | Shared OpenAI-compatible LLM adapter with provider failover and JSON decode |

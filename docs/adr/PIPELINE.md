@@ -61,7 +61,7 @@ Jobstack executes a clean, sequential 4-stage pipeline orchestrated by a backgro
 ## See Also
 
 - `internal/pipeline`
-- `internal/fetch` / `internal/ingest`
+- `internal/fetch`
 - `internal/filter` (Normalization stage)
 - `internal/rank` (Classification stage)
 - `internal/digest`

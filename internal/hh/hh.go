@@ -1,4 +1,4 @@
-package hhauto
+package hh
 
 import (
 	"context"
