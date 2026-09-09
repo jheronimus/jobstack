@@ -356,6 +356,7 @@
 
   function showNotePanel() {
     noteTextEl.value = "";
+    noteSubmitBtn.disabled = false;
     notePanelEl.hidden = false;
     noteTextEl.focus();
   }
