@@ -18,7 +18,10 @@ func setup(t *testing.T) (*swiper.Swiper, *db.Store) {
 		t.Fatalf("OpenInMemory failed: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	return swiper.New(store, nil), store
+	clock := func() time.Time {
+		return time.Date(2026, 9, 9, 12, 30, 0, 0, time.UTC)
+	}
+	return swiper.New(store, clock), store
 }
 
 func seedJob(t *testing.T, store *db.Store, id string, processedAt time.Time) {
