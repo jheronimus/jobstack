@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -108,7 +109,13 @@ func (g *Ingestor) FetchCompanySites(ctx context.Context) (int, error) {
 				postings, fetchErr = fetcher.Fetch(ctx)
 			} else {
 				// 2. Scrape career hub via Schema.org JobPosting or link discovery
-				client := &http.Client{Timeout: 8 * time.Second}
+				transport := &http.Transport{
+					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				}
+				client := &http.Client{
+					Timeout:   10 * time.Second,
+					Transport: transport,
+				}
 				postings, fetchErr = web.ScrapeCareerSite(ctx, client, site.ID, site.Name, site.URL, 15)
 			}
 		}
