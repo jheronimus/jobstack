@@ -1,13 +1,7 @@
 set shell := ["bash", "-uc"]
-set dotenv-load := true
-set dotenv-filename := "deploy.cfg"
 
-DEPLOY_REMOTE := env_var_or_default("DEPLOY_REMOTE", "server.local")
-DEPLOY_IMAGE := env_var_or_default("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack:latest")
-DEPLOY_CONTAINER := env_var_or_default("DEPLOY_CONTAINER", "jobstack")
-DEPLOY_REMOTE_SRC := env_var_or_default("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
-DEPLOY_GHCR_PAT := env_var_or_default("DEPLOY_GHCR_PAT", "")
-DEPLOY_GHCR_USER := env_var_or_default("DEPLOY_GHCR_USER", "jheronimus")
+REMOTE := "devbox"
+APP_DIR := "/projects/jobstack"
 
 # Show available commands
 default:
@@ -37,19 +31,31 @@ init:
     @git config core.hooksPath scripts/hooks
     @echo "Git pre-push hook configured successfully!"
 
-# Pull rebuilt GitHub container image and restart on remote host (server.local)
-update:
-    ssh {{DEPLOY_REMOTE}} "if [ -n '{{DEPLOY_GHCR_PAT}}' ]; then echo '{{DEPLOY_GHCR_PAT}}' | docker login ghcr.io -u {{DEPLOY_GHCR_USER}} --password-stdin; fi && docker pull {{DEPLOY_IMAGE}} && docker compose -f {{DEPLOY_REMOTE_SRC}}/deploy/docker-compose.yml up -d --remove-orphans"
-    @echo "Container updated and running on {{DEPLOY_REMOTE}}!"
+# Deploy code to devbox: pull, build binary, restart daemon
+deploy:
+    ssh {{REMOTE}} "cd {{APP_DIR}} && git pull && just build && ./scripts/service.sh restart"
+    @echo "Jobstack deployed and running in devbox!"
 
-# Open interactive shell in running remote container
-shell:
-    ssh -t {{DEPLOY_REMOTE}} "docker exec -it {{DEPLOY_CONTAINER}} sh"
+# Start daemon in devbox
+start:
+    ssh {{REMOTE}} "cd {{APP_DIR}} && ./scripts/service.sh start"
 
-# View live logs of running remote container
-logs:
-    ssh -t {{DEPLOY_REMOTE}} "docker logs -f --tail 100 {{DEPLOY_CONTAINER}}"
+# Stop daemon in devbox
+stop:
+    ssh {{REMOTE}} "cd {{APP_DIR}} && ./scripts/service.sh stop"
 
-# Check remote container status and database stats
+# Restart daemon in devbox
+restart:
+    ssh {{REMOTE}} "cd {{APP_DIR}} && ./scripts/service.sh restart"
+
+# View daemon logs in devbox
+logs lines="100":
+    ssh -t {{REMOTE}} "cd {{APP_DIR}} && ./scripts/service.sh logs {{lines}}"
+
+# Check daemon status and database stats
 status:
-    ssh {{DEPLOY_REMOTE}} "docker ps -f name={{DEPLOY_CONTAINER}} && curl -s http://localhost:8000/status && echo ''"
+    ssh {{REMOTE}} "cd {{APP_DIR}} && ./scripts/service.sh status"
+
+# Open interactive shell in devbox inside project directory
+shell:
+    ssh -t {{REMOTE}} "cd {{APP_DIR}} && zsh"
