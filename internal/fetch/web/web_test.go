@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"jobstack/internal/fetch/web"
@@ -117,3 +118,105 @@ func TestYandexFetcher_Fetch(t *testing.T) {
 		t.Errorf("expected location 'Москва', got %q", jobs[0].Location)
 	}
 }
+
+func TestVKFetcher_Fetch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!DOCTYPE html>
+		<html>
+		<head>
+		<script id="__NEXT_DATA__" type="application/json">
+		{
+			"props": {
+				"pageProps": {
+					"initialVacancies": [
+						{
+							"id": 5555,
+							"title": "Senior Product Manager",
+							"work_format": "Гибридный",
+							"remote": true,
+							"prof_area": {"name": "Управление продуктом"},
+							"group": {"name": "VK Видео"},
+							"specialty": {"name": "Управление IT продуктом"},
+							"town": {"name": "Москва"},
+							"tags": [{"name": "product management"}, {"name": "mobile"}]
+						}
+					]
+				}
+			}
+		}
+		</script>
+		</head>
+		</html>`))
+	}))
+	defer ts.Close()
+
+	ctx := context.Background()
+	fetcher := web.NewVKFetcher(web.Config{APIURL: ts.URL})
+	jobs, err := fetcher.Fetch(ctx)
+	if err != nil {
+		t.Fatalf("VK fetch failed: %v", err)
+	}
+
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 job, got %d", len(jobs))
+	}
+	if jobs[0].Company != "VK (VK Видео)" {
+		t.Errorf("expected company 'VK (VK Видео)', got %q", jobs[0].Company)
+	}
+	if jobs[0].Title != "Senior Product Manager" {
+		t.Errorf("expected title 'Senior Product Manager', got %q", jobs[0].Title)
+	}
+	if !strings.Contains(jobs[0].Description, "product management") {
+		t.Errorf("expected tags in description, got %q", jobs[0].Description)
+	}
+}
+
+func TestScrapeSchemaOrg(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!DOCTYPE html>
+		<html>
+		<head>
+		<script type="application/ld+json">
+		{
+			"@context": "https://schema.org/",
+			"@type": "JobPosting",
+			"title": "Head of Marketing",
+			"description": "<p>Управление маркетингом и воронками</p>",
+			"datePosted": "2026-03-01",
+			"hiringOrganization": {
+				"@type": "Organization",
+				"name": "Авито"
+			},
+			"jobLocation": {
+				"@type": "Place",
+				"address": {
+					"@type": "PostalAddress",
+					"addressLocality": "Москва"
+				}
+			}
+		}
+		</script>
+		</head>
+		</html>`))
+	}))
+	defer ts.Close()
+
+	ctx := context.Background()
+	job, err := web.ScrapeSchemaOrg(ctx, http.DefaultClient, ts.URL, "Авито")
+	if err != nil {
+		t.Fatalf("ScrapeSchemaOrg failed: %v", err)
+	}
+
+	if job.Title != "Head of Marketing" {
+		t.Errorf("expected title 'Head of Marketing', got %q", job.Title)
+	}
+	if job.Company != "Авито" {
+		t.Errorf("expected company 'Авито', got %q", job.Company)
+	}
+	if job.Location != "Москва" {
+		t.Errorf("expected location 'Москва', got %q", job.Location)
+	}
+}
+

@@ -29,19 +29,32 @@ func NewYandexFetcher(cfg Config) *YandexFetcher {
 	}
 }
 
-type yandexResponse struct {
-	Publications []struct {
-		ID           any    `json:"id"`
-		Title        string `json:"title"`
-		Description  string `json:"description"`
-		Compensation string `json:"compensation,omitempty"`
-		Cities       []struct {
+type yandexPublication struct {
+	ID                 any    `json:"id"`
+	Title              string `json:"title"`
+	ShortSummary       string `json:"short_summary"`
+	Description        string `json:"description"`
+	Compensation       string `json:"compensation,omitempty"`
+	PublicationSlugURL string `json:"publication_slug_url,omitempty"`
+	Cities             []struct {
+		Name string `json:"name"`
+	} `json:"cities,omitempty"`
+	WorkFormats []struct {
+		Name string `json:"name"`
+	} `json:"work_formats,omitempty"`
+	Vacancy struct {
+		Cities []struct {
 			Name string `json:"name"`
 		} `json:"cities,omitempty"`
-		WorkFormats []struct {
+		WorkModes []struct {
 			Name string `json:"name"`
-		} `json:"work_formats,omitempty"`
-	} `json:"publications"`
+		} `json:"work_modes,omitempty"`
+	} `json:"vacancy,omitempty"`
+}
+
+type yandexResponse struct {
+	Results      []yandexPublication `json:"results"`
+	Publications []yandexPublication `json:"publications"` // fallback for legacy schema
 }
 
 // Fetch pulls vacancies from Yandex jobs API.
@@ -51,6 +64,22 @@ func (f *YandexFetcher) Fetch(ctx context.Context) ([]*JobPosting, error) {
 	if strings.Contains(reqURL, "yandex.ru") && !strings.Contains(reqURL, "?") {
 		q := url.Values{}
 		q.Set("page_size", "50")
+		// Target professions matching product, marketing, content, and analytics
+		targetProfessions := []string{
+			"product-manager",
+			"marketing-manager",
+			"analyst",
+			"editor",
+			"copywriter",
+			"content-manager",
+			"smm",
+			"product-marketing-manager",
+			"marketing-analyst",
+			"bis-dev-manager",
+		}
+		for _, p := range targetProfessions {
+			q.Add("professions", p)
+		}
 		reqURL = fmt.Sprintf("%s?%s", reqURL, q.Encode())
 	}
 
@@ -81,25 +110,42 @@ func (f *YandexFetcher) Fetch(ctx context.Context) ([]*JobPosting, error) {
 		return nil, fmt.Errorf("decode yandex response: %w", err)
 	}
 
+	pubs := data.Results
+	if len(pubs) == 0 && len(data.Publications) > 0 {
+		pubs = data.Publications
+	}
+
 	var postings []*JobPosting
-	for _, pub := range data.Publications {
+	for _, pub := range pubs {
 		idStr := fmt.Sprintf("%v", pub.ID)
 		if idStr == "" || pub.Title == "" {
 			continue
 		}
 
 		location := ""
-		if len(pub.Cities) > 0 {
+		if len(pub.Vacancy.Cities) > 0 {
+			location = pub.Vacancy.Cities[0].Name
+		} else if len(pub.Cities) > 0 {
 			location = pub.Cities[0].Name
 		}
 
 		workMode := ""
-		if len(pub.WorkFormats) > 0 {
+		if len(pub.Vacancy.WorkModes) > 0 {
+			workMode = pub.Vacancy.WorkModes[0].Name
+		} else if len(pub.WorkFormats) > 0 {
 			workMode = pub.WorkFormats[0].Name
 		}
 
-		cleanDesc := CleanHTML(pub.Description)
+		desc := pub.Description
+		if desc == "" {
+			desc = pub.ShortSummary
+		}
+		cleanDesc := CleanHTML(desc)
+
 		pubURL := fmt.Sprintf("https://yandex.ru/jobs/vacancies/%s", idStr)
+		if pub.PublicationSlugURL != "" {
+			pubURL = fmt.Sprintf("https://yandex.ru/jobs/vacancies/%s", pub.PublicationSlugURL)
+		}
 
 		postings = append(postings, &JobPosting{
 			ID:          fmt.Sprintf("web:yandex:%s", idStr),

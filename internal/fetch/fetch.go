@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/headhunter"
@@ -96,11 +98,18 @@ func (g *Ingestor) FetchCompanySites(ctx context.Context) (int, error) {
 		case "yandex":
 			fetcher := web.NewYandexFetcher(web.Config{APIURL: site.APIURL})
 			postings, fetchErr = fetcher.Fetch(ctx)
+		case "vk":
+			fetcher := web.NewVKFetcher(web.Config{APIURL: site.URL})
+			postings, fetchErr = fetcher.Fetch(ctx)
 		default:
-			// Fallback: If site has an explicit JSON API or Schema.org probe
+			// 1. If site has an explicit JSON API endpoint
 			if site.ParserType == "json_api" && site.APIURL != "" {
 				fetcher := web.NewYandexFetcher(web.Config{APIURL: site.APIURL})
 				postings, fetchErr = fetcher.Fetch(ctx)
+			} else {
+				// 2. Scrape career hub via Schema.org JobPosting or link discovery
+				client := &http.Client{Timeout: 8 * time.Second}
+				postings, fetchErr = web.ScrapeCareerSite(ctx, client, site.ID, site.Name, site.URL, 15)
 			}
 		}
 
