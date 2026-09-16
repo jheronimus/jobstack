@@ -6,9 +6,12 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"jobstack/internal/db"
 	"jobstack/internal/fetch"
+	"jobstack/internal/fetch/web"
 	"jobstack/internal/filter"
 	"jobstack/internal/hh"
 	"jobstack/internal/pipeline"
@@ -169,4 +172,116 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, `<div class="status-banner success-banner">Формирование и отправка дайджеста запущены в фоне!</div>`)
 }
+
+func (s *Server) handleFetchWeb(w http.ResponseWriter, r *http.Request) {
+	go func() {
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+
+		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
+		count, err := ing.FetchCompanySites(fetchCtx)
+		now := time.Now().UTC()
+		if err != nil {
+			slog.Warn("company sites on-demand fetch error", "error", err)
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_web", now, "error", err.Error(), 0)
+		} else {
+			status := "success"
+			if count == 0 {
+				status = "warning"
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_web", now, status, fmt.Sprintf("+%d вакансий", count), count)
+		}
+	}()
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<div class="status-banner success-banner">Сбор с сайтов компаний запущен в фоне!</div>`)
+}
+
+func (s *Server) handleCompanySiteToggle(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	siteID := strings.TrimSpace(r.FormValue("id"))
+	if siteID == "" {
+		http.Error(w, "site id required", http.StatusBadRequest)
+		return
+	}
+
+	enabled := r.FormValue("enabled") == "1" || r.FormValue("enabled") == "true"
+	if err := s.st.SetCompanySiteEnabled(r.Context(), siteID, enabled); err != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка обновления статуса сайта: %s</div>`, template.HTMLEscapeString(err.Error()))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	statusStr := "отключен"
+	if enabled {
+		statusStr = "включен"
+	}
+	fmt.Fprintf(w, `<div class="status-banner success-banner">Сайт %s %s</div>`, template.HTMLEscapeString(siteID), statusStr)
+}
+
+func (s *Server) handleCompanySiteAdd(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	rawURL := strings.TrimSpace(r.FormValue("url"))
+	name := strings.TrimSpace(r.FormValue("name"))
+
+	if rawURL == "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<div class="status-banner error-banner">Укажите URL карьерного сайта</div>`)
+		return
+	}
+
+	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+		rawURL = "https://" + rawURL
+	}
+
+	// Probe site endpoint
+	probeCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	probe, err := web.DetectEndpoint(probeCtx, rawURL)
+	cancel()
+
+	parserType := "html"
+	apiURL := ""
+	if err == nil && probe != nil {
+		parserType = probe.ParserType
+		apiURL = probe.APIURL
+	}
+
+	siteID := strings.ToLower(name)
+	siteID = strings.ReplaceAll(siteID, " ", "_")
+	siteID = strings.ReplaceAll(siteID, ".", "_")
+	if siteID == "" {
+		siteID = fmt.Sprintf("site_%d", time.Now().Unix())
+	}
+
+	cs := db.CompanySite{
+		ID:         siteID,
+		Name:       name,
+		URL:        rawURL,
+		APIURL:     apiURL,
+		ParserType: parserType,
+		IsEnabled:  true,
+	}
+	if cs.Name == "" {
+		cs.Name = rawURL
+	}
+
+	if err := s.st.SaveCompanySite(r.Context(), cs); err != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка добавления сайта: %s</div>`, template.HTMLEscapeString(err.Error()))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<div class="status-banner success-banner">Сайт "%s" добавлен (тип: %s)! Обновите страницу для просмотра.</div>`, template.HTMLEscapeString(cs.Name), template.HTMLEscapeString(parserType))
+}
+
 

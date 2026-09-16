@@ -244,6 +244,21 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 		slog.Info("headhunter feed ingestion completed", "new_vacancies", hhCount)
 	}
 
+	webCtx, cancelWeb := context.WithTimeout(ctx, 3*time.Minute)
+	webCount, webErr := ing.FetchCompanySites(webCtx)
+	cancelWeb()
+	if webErr != nil {
+		slog.Warn("company sites fetch error", "error", webErr)
+		_ = s.st.RecordTaskRun(ctx, "fetch_web", now, "error", webErr.Error(), 0)
+	} else {
+		status := "success"
+		if webCount == 0 {
+			status = "warning"
+		}
+		_ = s.st.RecordTaskRun(ctx, "fetch_web", now, status, fmt.Sprintf("+%d вакансий", webCount), webCount)
+		slog.Info("company sites ingestion completed", "new_vacancies", webCount)
+	}
+
 	return nil
 }
 

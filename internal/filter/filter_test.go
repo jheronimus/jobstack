@@ -489,3 +489,76 @@ func TestExtractFallbackBody(t *testing.T) {
 	}
 }
 
+func TestWebAdProcessing_Dedup(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	engine := filter.New(st)
+	now := time.Now().UTC()
+
+	// 1. First web ad -> should be saved as Job
+	webPayload1 := `{"id":"web:yandex:1","company":"Яндекс","title":"Product Manager Рекомендаций","url":"https://yandex.ru/jobs/1","description":"Leading recsys"}`
+	_, err = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "web:yandex:1",
+			Fingerprint: "fp_web_1",
+			Source:      "web",
+			Category:    "yandex",
+			Payload:     webPayload1,
+			PublishedAt: now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	proc, saved, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds failed: %v", err)
+	}
+	if proc != 1 || saved != 1 {
+		t.Errorf("expected 1 processed and 1 saved, got proc=%d saved=%d", proc, saved)
+	}
+
+	job, err := st.GetJobByAdsID(ctx, "web:yandex:1")
+	if err != nil || job == nil {
+		t.Fatalf("GetJobByAdsID failed: %v", err)
+	}
+	if job.Title != "Product Manager Рекомендаций" || job.Employer != "Яндекс" {
+		t.Errorf("unexpected job: %+v", job)
+	}
+
+	// 2. Second web ad with same (Company, Title) within 3 days -> must be DROPPED without saving
+	webPayload2 := `{"id":"web:yandex:2","company":"яндекс","title":"product manager рекомендаций","url":"https://yandex.ru/jobs/2","description":"Different description"}`
+	_, err = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "web:yandex:2",
+			Fingerprint: "fp_web_2",
+			Source:      "web",
+			Category:    "yandex",
+			Payload:     webPayload2,
+			PublishedAt: now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveRawAds 2 failed: %v", err)
+	}
+
+	proc2, saved2, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds 2 failed: %v", err)
+	}
+	if proc2 != 1 || saved2 != 0 {
+		t.Errorf("expected 1 processed and 0 saved on duplicate, got proc=%d saved=%d", proc2, saved2)
+	}
+
+	// Make sure web:yandex:2 was not saved in jobs
+	dupJob, _ := st.GetJobByAdsID(ctx, "web:yandex:2")
+	if dupJob != nil {
+		t.Errorf("duplicate job should not be saved in jobs table")
+	}
+}

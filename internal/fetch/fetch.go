@@ -3,6 +3,8 @@ package fetch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/headhunter"
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/fetch/web"
 )
 
 // Config holds runtime configuration for ingestion.
@@ -68,6 +71,68 @@ func (g *Ingestor) FetchHeadhunter(ctx context.Context, limitPerQuery int) (int,
 
 	fetcher := headhunter.NewFetcher(headhunter.Config{})
 	return fetcher.FetchAllQueries(ctx, g.st, queryList, limitPerQuery)
+}
+
+// FetchCompanySites iterates over all enabled company career sites, fetches vacancies,
+// and saves them into the raw_ads table.
+func (g *Ingestor) FetchCompanySites(ctx context.Context) (int, error) {
+	sites, err := g.st.ListCompanySites(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list company sites: %w", err)
+	}
+
+	totalSaved := 0
+	for _, site := range sites {
+		if !site.IsEnabled {
+			continue
+		}
+
+		var (
+			postings []*web.JobPosting
+			fetchErr error
+		)
+
+		switch site.ID {
+		case "yandex":
+			fetcher := web.NewYandexFetcher(web.Config{APIURL: site.APIURL})
+			postings, fetchErr = fetcher.Fetch(ctx)
+		default:
+			// Fallback: If site has an explicit JSON API or Schema.org probe
+			if site.ParserType == "json_api" && site.APIURL != "" {
+				fetcher := web.NewYandexFetcher(web.Config{APIURL: site.APIURL})
+				postings, fetchErr = fetcher.Fetch(ctx)
+			}
+		}
+
+		errStr := ""
+		if fetchErr != nil {
+			errStr = fetchErr.Error()
+			slog.Warn("failed to fetch company site", "site", site.ID, "error", fetchErr)
+		}
+
+		savedCount := 0
+		if len(postings) > 0 {
+			var rawAds []db.RawAd
+			for _, p := range postings {
+				ad, err := web.BuildRawAd(p)
+				if err != nil {
+					continue
+				}
+				rawAds = append(rawAds, *ad)
+			}
+			if len(rawAds) > 0 {
+				saved, err := g.st.SaveRawAds(ctx, rawAds)
+				if err == nil {
+					savedCount = saved
+					totalSaved += saved
+				}
+			}
+		}
+
+		_ = g.st.RecordCompanySiteRun(ctx, site.ID, savedCount, errStr)
+	}
+
+	return totalSaved, nil
 }
 
 // ParseQueries parses an hh_queries setting value, which may be a JSON array,

@@ -71,6 +71,19 @@ CREATE TABLE IF NOT EXISTS providers (
 
 CREATE INDEX IF NOT EXISTS idx_providers_priority ON providers(priority ASC) WHERE is_active = 1;
 
+CREATE TABLE IF NOT EXISTS company_sites (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    api_url TEXT,
+    parser_type TEXT NOT NULL DEFAULT 'html',
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at TEXT,
+    last_jobs_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS schedule (
     task_name TEXT PRIMARY KEY,
     period TEXT NOT NULL,
@@ -172,6 +185,44 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	`
 	if _, err := db.ExecContext(ctx, defaultSchedule); err != nil {
 		return fmt.Errorf("init default schedule: %w", err)
+	}
+
+	const seedCompanySites = `
+	INSERT INTO company_sites (id, name, url, api_url, parser_type, is_enabled, updated_at) VALUES
+		('yandex', 'Яндекс', 'https://yandex.ru/jobs', 'https://yandex.ru/jobs/api/publications', 'json_api', 1, datetime('now')),
+		('avito', 'Авито', 'https://career.avito.com', NULL, 'html', 1, datetime('now')),
+		('vk', 'VK', 'https://team.vk.company', 'https://team.vk.company/api/v1/vacancies/', 'json_api', 1, datetime('now')),
+		('lamoda', 'Lamoda', 'https://job.lamoda.ru', NULL, 'html', 1, datetime('now')),
+		('aviasales', 'Авиасейлс', 'https://www.aviasales.ru/about/vacancies', NULL, 'html', 1, datetime('now')),
+		('dodo', 'Додо', 'https://rabotavdodo.ru', NULL, 'html', 1, datetime('now')),
+		('x5tech', 'X5 Tech', 'https://x5tech.ru/vacancies', NULL, 'html', 1, datetime('now')),
+		('wildberries', 'Wildberries', 'https://career.wb.ru', NULL, 'html', 1, datetime('now')),
+		('tochka', 'Точка Банк', 'https://tochka.com/career', NULL, 'html', 1, datetime('now')),
+		('ostrovok', 'Островок', 'https://emergingtravel.com/jobs', NULL, 'html', 1, datetime('now')),
+		('goldapple', 'Золотое Яблоко', 'https://job.goldapple.ru', NULL, 'html', 1, datetime('now')),
+		('croc', 'КРОК', 'https://croc.ru/career', NULL, 'html', 1, datetime('now')),
+		('sibur', 'Сибур', 'https://career.sibur.ru', NULL, 'html', 1, datetime('now')),
+		('ozon', 'Ozon', 'https://job.ozon.ru', NULL, 'html', 1, datetime('now')),
+		('sber', 'Сбер', 'https://rabota.sber.ru', NULL, 'html', 1, datetime('now')),
+		('alfabank', 'Альфа-Банк', 'https://digital.alfabank.ru/career', NULL, 'html', 1, datetime('now')),
+		('kaspersky', 'Kaspersky', 'https://careers.kaspersky.ru', NULL, 'html', 1, datetime('now')),
+		('samokat', 'Самокат', 'https://career.samokat.ru', NULL, 'html', 1, datetime('now')),
+		('cian', 'Циан', 'https://cian.ru/career', NULL, 'html', 1, datetime('now')),
+		('skyeng', 'Skyeng', 'https://job.skyeng.ru', NULL, 'html', 1, datetime('now')),
+		('mts', 'МТС', 'https://job.mts.ru', NULL, 'html', 1, datetime('now')),
+		('t2', 'T2', 'https://msk.t2.ru/about/career', NULL, 'html', 1, datetime('now')),
+		('vkusvill', 'ВкусВилл', 'https://rabota.vkusvill.ru', NULL, 'html', 1, datetime('now')),
+		('mars', 'Mars', 'https://careers.mars.com/ru/ru', NULL, 'html', 1, datetime('now')),
+		('tbank', 'Т-Банк', 'https://tbank.ru/career', NULL, 'html', 1, datetime('now')),
+		('vtb', 'ВТБ', 'https://vtbcareer.ru', NULL, 'html', 1, datetime('now')),
+		('kontur', 'Контур', 'https://kontur.ru/career', NULL, 'html', 1, datetime('now')),
+		('2gis', '2ГИС', 'https://2gis.ru/career', NULL, 'html', 1, datetime('now')),
+		('magnittech', 'Магнит Tech', 'https://magnit.tech/vacancies', NULL, 'html', 1, datetime('now')),
+		('biocad', 'Биокад', 'https://biocad.ru/career', NULL, 'html', 1, datetime('now'))
+	ON CONFLICT(id) DO NOTHING;
+	`
+	if _, err := db.ExecContext(ctx, seedCompanySites); err != nil {
+		return fmt.Errorf("seed default company sites: %w", err)
 	}
 
 	return nil

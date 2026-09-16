@@ -284,6 +284,17 @@ header h1 {
   border-radius: 0.25rem;
 }
 
+.btn-outline {
+  background-color: transparent;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-color);
+}
+
+.btn-outline:hover {
+  color: var(--text-primary);
+  border-color: var(--text-secondary);
+}
+
 .btn-group {
   display: flex;
   gap: 0.5rem;

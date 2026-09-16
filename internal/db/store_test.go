@@ -676,5 +676,76 @@ func TestCleanAndShortenJobBodies(t *testing.T) {
 	}
 }
 
+func TestCompanySites_Operations(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
 
+	// 1. Check default seeded sites
+	sites, err := st.ListCompanySites(ctx)
+	if err != nil {
+		t.Fatalf("ListCompanySites failed: %v", err)
+	}
+	if len(sites) < 25 {
+		t.Errorf("expected at least 25 seeded company sites, got %d", len(sites))
+	}
+
+	// 2. Toggle enabled
+	yandex, err := st.GetCompanySite(ctx, "yandex")
+	if err != nil || yandex == nil {
+		t.Fatalf("GetCompanySite yandex failed: %v", err)
+	}
+	if !yandex.IsEnabled {
+		t.Errorf("expected yandex to be enabled by default")
+	}
+
+	if err := st.SetCompanySiteEnabled(ctx, "yandex", false); err != nil {
+		t.Fatalf("SetCompanySiteEnabled failed: %v", err)
+	}
+	yandexAfter, err := st.GetCompanySite(ctx, "yandex")
+	if err != nil || yandexAfter.IsEnabled {
+		t.Errorf("expected yandex to be disabled")
+	}
+
+	// 3. Record run
+	if err := st.RecordCompanySiteRun(ctx, "yandex", 42, ""); err != nil {
+		t.Fatalf("RecordCompanySiteRun failed: %v", err)
+	}
+	yandexRun, err := st.GetCompanySite(ctx, "yandex")
+	if err != nil || yandexRun.LastJobsCount != 42 || yandexRun.LastRunAt == nil {
+		t.Errorf("expected 42 jobs and last_run_at set, got: %+v", yandexRun)
+	}
+
+	// 4. Test HasRecentJob
+	now := time.Now().UTC()
+	ad := db.RawAd{
+		ID:          "web:yandex:123",
+		Fingerprint: "fp_yandex_123",
+		Source:      "web",
+		Category:    "product",
+		Payload:     `{"title":"Product Manager","employer":"Яндекс"}`,
+		PublishedAt: now,
+	}
+	if _, err := st.SaveRawAds(ctx, []db.RawAd{ad}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+	job := db.Job{
+		AdsID:    ad.ID,
+		Title:    "Product Manager",
+		Employer: "Яндекс",
+		Body:     "Lead product...",
+	}
+	if err := st.SaveJob(ctx, job); err != nil {
+		t.Fatalf("SaveJob failed: %v", err)
+	}
+
+	hasRecent, err := st.HasRecentJob(ctx, "яндекс", "product manager", 3)
+	if err != nil || !hasRecent {
+		t.Errorf("expected HasRecentJob to be true for existing job, got %v (err: %v)", hasRecent, err)
+	}
+
+	hasNonExistent, err := st.HasRecentJob(ctx, "Сбер", "Unknown Role", 3)
+	if err != nil || hasNonExistent {
+		t.Errorf("expected HasRecentJob to be false for unknown job, got %v (err: %v)", hasNonExistent, err)
+	}
+}
 

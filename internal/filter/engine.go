@@ -104,7 +104,46 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			}
 		}
 
-		// 2. Telegram ad containing HeadHunter vacancy links
+		// 2. Direct Web raw ad from company career sites (already structured)
+		if ad.Source == "web" {
+			var webJob struct {
+				ID          string `json:"id"`
+				Company     string `json:"company"`
+				Title       string `json:"title"`
+				URL         string `json:"url"`
+				Description string `json:"description"`
+				Location    string `json:"location"`
+				WorkMode    string `json:"work_mode"`
+				Salary      string `json:"salary"`
+			}
+			if err := json.Unmarshal([]byte(ad.Payload), &webJob); err == nil && webJob.Title != "" {
+				// Deduplication: if (Company, Title) was seen in the last 3 days -> drop!
+				recent, _ := e.st.HasRecentJob(ctx, webJob.Company, webJob.Title, 3)
+				if recent {
+					slog.Info("dropped duplicate web vacancy (seen within 3 days)", "company", webJob.Company, "title", webJob.Title)
+					toDropIDs = append(toDropIDs, ad.ID)
+					continue
+				}
+
+				job := db.Job{
+					AdsID:    ad.ID,
+					Title:    webJob.Title,
+					Employer: webJob.Company,
+					Location: webJob.Location,
+					WorkMode: webJob.WorkMode,
+					Salary:   webJob.Salary,
+					Body:     webJob.Description,
+					Source:   "web",
+				}
+				if err := e.st.SaveJob(ctx, job); err == nil {
+					totalSavedJobs++
+				}
+				toDropIDs = append(toDropIDs, ad.ID)
+				continue
+			}
+		}
+
+		// 3. Telegram ad containing HeadHunter vacancy links
 		if ad.Source == "telegram" {
 			hhLinks := headhunter.ExtractAllPotentialHHLinks(ctx, nil, rawText)
 			if len(hhLinks) > 0 {

@@ -606,6 +606,103 @@ func TestAIDashboard_StatusBadges(t *testing.T) {
 	}
 }
 
+func TestCompanySites_WebUI(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	// 1. Check Dashboard has «Сайты компаний» card & schedule entry
+	reqDash := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	recDash := httptest.NewRecorder()
+	srv.ServeHTTP(recDash, reqDash)
+	if recDash.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on dashboard, got %d", recDash.Code)
+	}
+	dashBody := recDash.Body.String()
+	if !strings.Contains(dashBody, "Сайты компаний") {
+		t.Errorf("expected dashboard to contain 'Сайты компаний' tab/card, got: %s", dashBody)
+	}
+	if !strings.Contains(dashBody, "Сбор с сайтов компаний") {
+		t.Errorf("expected dashboard to contain 'Сбор с сайтов компаний' schedule task")
+	}
+
+	// 2. Check «Сайты компаний» tab renders
+	reqWeb := httptest.NewRequest(http.MethodGet, "/?tab=web", nil)
+	recWeb := httptest.NewRecorder()
+	srv.ServeHTTP(recWeb, reqWeb)
+	if recWeb.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on web tab, got %d", recWeb.Code)
+	}
+	webBody := recWeb.Body.String()
+	if !strings.Contains(webBody, "Яндекс") {
+		t.Errorf("expected seeded company 'Яндекс' in web tab, got: %s", webBody)
+	}
+}
+
+func TestCompanySites_APIs(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	// 1. Toggle site state
+	formData := url.Values{
+		"id":      {"yandex"},
+		"enabled": {"0"},
+	}
+	reqToggle := httptest.NewRequest(http.MethodPost, "/api/company-sites/toggle", strings.NewReader(formData.Encode()))
+	reqToggle.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recToggle := httptest.NewRecorder()
+	srv.ServeHTTP(recToggle, reqToggle)
+
+	if recToggle.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on toggle, got %d", recToggle.Code)
+	}
+	if !strings.Contains(recToggle.Body.String(), "отключен") {
+		t.Errorf("expected site to be disabled, got %s", recToggle.Body.String())
+	}
+
+	// Check DB state
+	site, err := st.GetCompanySite(context.Background(), "yandex")
+	if err != nil || site.IsEnabled {
+		t.Errorf("expected site yandex to be disabled in DB, got %+v, err=%v", site, err)
+	}
+
+	// 2. Add new site
+	addForm := url.Values{
+		"name": {"Тестовая Компания"},
+		"url":  {"https://career.example.com/jobs"},
+	}
+	reqAdd := httptest.NewRequest(http.MethodPost, "/api/company-sites/add", strings.NewReader(addForm.Encode()))
+	reqAdd.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recAdd := httptest.NewRecorder()
+	srv.ServeHTTP(recAdd, reqAdd)
+
+	if recAdd.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on add site, got %d", recAdd.Code)
+	}
+	if !strings.Contains(recAdd.Body.String(), "Тестовая Компания") {
+		t.Errorf("expected success banner with company name, got %s", recAdd.Body.String())
+	}
+
+	// 3. Trigger manual fetch
+	reqFetch := httptest.NewRequest(http.MethodPost, "/api/fetch-web", nil)
+	recFetch := httptest.NewRecorder()
+	srv.ServeHTTP(recFetch, reqFetch)
+	if recFetch.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on fetch-web, got %d", recFetch.Code)
+	}
+	if !strings.Contains(recFetch.Body.String(), "запущен в фоне") {
+		t.Errorf("expected fetch web success banner, got %s", recFetch.Body.String())
+	}
+}
+
+
 
 
 

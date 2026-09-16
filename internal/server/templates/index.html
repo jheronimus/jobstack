@@ -23,6 +23,7 @@
       <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Дайджест</a>
       <a href="?tab=telegram" class="tab-btn {{ if eq .ActiveTab "telegram" }}active{{ end }}">Telegram</a>
       <a href="?tab=headhunter" class="tab-btn {{ if eq .ActiveTab "headhunter" }}active{{ end }}">HeadHunter</a>
+      <a href="?tab=web" class="tab-btn {{ if eq .ActiveTab "web" }}active{{ end }}">Сайты компаний</a>
       <a href="?tab=settings" class="tab-btn {{ if eq .ActiveTab "settings" }}active{{ end }}">Настройки AI</a>
     </nav>
 
@@ -74,6 +75,20 @@
             Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
           </div>
         </div>
+
+        <!-- Company Sites Card -->
+        <div class="status-card">
+          <div class="status-header">
+            <span class="status-title">Сайты компаний</span>
+            <span class="status-badge {{ if gt .ActiveCompanySitesCount 0 }}ok{{ else }}warn{{ end }}">
+              {{ if gt .ActiveCompanySitesCount 0 }}Активно {{ .ActiveCompanySitesCount }}{{ else }}Выкл{{ end }}
+            </span>
+          </div>
+          <div class="status-message">
+            Мониторинг: <strong>{{ .ActiveCompanySitesCount }} из {{ .TotalCompanySitesCount }} сайтов</strong><br>
+            Авто-сбор: <strong>Включен (каждые 3 ч.)</strong>
+          </div>
+        </div>
       </div>
 
       <h2 class="section-title">Расписание</h2>
@@ -117,6 +132,22 @@
                   <span class="status-badge error">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
                 {{ else }}
                   <span class="status-badge ok">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
+                {{ end }}
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Сбор с сайтов компаний</strong></td>
+              <td>Каждые 3 часа</td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-web" hx-target="#action-banner">▶</button>
+              </td>
+              <td>
+                {{ if .TaskWeb.NeverRan }}
+                  <span class="status-badge error">еще не запускался</span>
+                {{ else if .TaskWeb.IsOverdueOrZero }}
+                  <span class="status-badge error">{{ .TaskWeb.LastRunAgo }}: {{ .TaskWeb.LastResult }}</span>
+                {{ else }}
+                  <span class="status-badge ok">{{ .TaskWeb.LastRunAgo }}: {{ .TaskWeb.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -362,7 +393,101 @@
       </form>
     </div>
 
-    <!-- TAB 5: AI SETTINGS -->
+    <!-- TAB 5: COMPANY SITES -->
+    <div id="web-tab" class="tab-content {{ if eq .ActiveTab "web" }}active{{ end }}">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+        <div>
+          <h2 class="section-title" style="margin: 0;">Сайты компаний (Careerspace)</h2>
+          <span class="form-hint">Мониторинг прямых карьерных сайтов компаний с низким и средним покрытием на HH.ru</span>
+        </div>
+        <div>
+          <button type="button" class="btn btn-secondary" hx-post="api/fetch-web" hx-target="#action-banner">Собрать вакансии сейчас</button>
+        </div>
+      </div>
+
+      <!-- Add site form -->
+      <div class="status-card" style="margin-bottom: 2rem;">
+        <h3 style="font-size: 1.05rem; margin-bottom: 0.75rem; color: var(--text-primary);">Добавить карьерный сайт</h3>
+        <span class="form-hint" style="margin-bottom: 1rem; display: block;">Система автоматически проверит наличие REST API или микроразметки Schema.org JobPosting при сохранении.</span>
+        <form hx-post="api/company-sites/add" hx-target="#action-banner" style="display: flex; flex-direction: column; gap: 1rem;">
+          <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 200px;">
+              <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">Название компании</label>
+              <input type="text" name="name" placeholder="Например, Тинькофф или Ozon" style="width: 100%; padding: 0.6rem; border-radius: 0.4rem; border: 1px solid var(--border-color); background-color: var(--bg-color); color: var(--text-primary);">
+            </div>
+            <div style="flex: 2; min-width: 280px;">
+              <label style="font-size: 0.85rem; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">URL карьерного раздела</label>
+              <input type="text" name="url" placeholder="https://job.company.ru/vacancies" required style="width: 100%; padding: 0.6rem; border-radius: 0.4rem; border: 1px solid var(--border-color); background-color: var(--bg-color); color: var(--text-primary);">
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="btn btn-sm">Проверить и добавить сайт</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Company sites table -->
+      <div class="table-responsive">
+        <table class="run-log-table">
+          <thead>
+            <tr>
+              <th>Компания</th>
+              <th>Карьерный сайт</th>
+              <th>Тип источника</th>
+              <th>Последний сбор</th>
+              <th style="text-align: center;">Статус</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{ range .CompanySites }}
+            <tr>
+              <td><strong>{{ .Name }}</strong></td>
+              <td>
+                <a href="{{ .URL }}" target="_blank" rel="noopener noreferrer" style="color: var(--accent-blue); text-decoration: none; word-break: break-all; font-size: 0.85rem;">{{ .URL }}</a>
+                {{ if .APIURL }}
+                  <div style="font-size: 0.75rem; color: var(--text-muted);">API: {{ .APIURL }}</div>
+                {{ end }}
+              </td>
+              <td>
+                {{ if eq .ParserType "json_api" }}
+                  <span class="status-badge ok">JSON API</span>
+                {{ else if eq .ParserType "schema_ld" }}
+                  <span class="status-badge checking">Schema.org</span>
+                {{ else }}
+                  <span class="status-badge warn">HTML</span>
+                {{ end }}
+              </td>
+              <td style="font-size: 0.85rem;">
+                {{ if .LastRunAt }}
+                  {{ .LastJobsCount }} вак.
+                  {{ if .LastError }}
+                    <span style="color: var(--danger-color);" title="{{ .LastError }}">⚠️ ошибка</span>
+                  {{ end }}
+                {{ else }}
+                  <span style="color: var(--text-muted);">еще не запускался</span>
+                {{ end }}
+              </td>
+              <td style="text-align: center;">
+                <form hx-post="api/company-sites/toggle" hx-target="#action-banner" style="display: inline-block;">
+                  <input type="hidden" name="id" value="{{ .ID }}">
+                  <input type="hidden" name="enabled" value="{{ if .IsEnabled }}0{{ else }}1{{ end }}">
+                  <button type="submit" class="btn btn-sm {{ if .IsEnabled }}btn-secondary{{ else }}btn-outline{{ end }}" style="padding: 0.2rem 0.6rem; font-size: 0.75rem;">
+                    {{ if .IsEnabled }}Активен{{ else }}Выкл{{ end }}
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {{ else }}
+            <tr>
+              <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 2rem;">Нет добавленных сайтов компаний.</td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 6: AI SETTINGS -->
     <div id="settings-tab" class="tab-content {{ if eq .ActiveTab "settings" }}active{{ end }}">
       <h2 class="section-title">Промпты AI</h2>
 

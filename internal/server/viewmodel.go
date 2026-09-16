@@ -63,11 +63,17 @@ type ReportViewData struct {
 	// Task Statuses for Расписание
 	TaskTelegram   TaskStatusItem
 	TaskHeadhunter TaskStatusItem
+	TaskWeb        TaskStatusItem
 	TaskFilter     TaskStatusItem
 	TaskRank       TaskStatusItem
 	TaskDigest     TaskStatusItem
 	TaskHHRaise    TaskStatusItem
 	TaskHHRefresh  TaskStatusItem
+
+	// Company Sites Tab
+	CompanySites            []db.CompanySite
+	ActiveCompanySitesCount int
+	TotalCompanySitesCount  int
 
 	// Digest Tab
 	HasDigest        bool
@@ -274,13 +280,24 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
 	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
+	webCount, _ := s.st.CountAdsBySourceSince(ctx, "web", lastDigestCreated)
 	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
+
+	// Company career sites
+	companySites, _ := s.st.ListCompanySites(ctx)
+	activeSitesCount := 0
+	for _, cs := range companySites {
+		if cs.IsEnabled {
+			activeSitesCount++
+		}
+	}
 
 	// Fetch all schedule task records
 	tasksMap, _ := s.st.GetAllScheduleTasks(ctx)
 
 	schedTG := tasksMap["fetch_telegram"]
 	schedHH := tasksMap["fetch_headhunter"]
+	schedWeb := tasksMap["fetch_web"]
 	schedFilter := tasksMap["filter"]
 	schedRank := tasksMap["rank"]
 	schedDigest := tasksMap["digest"]
@@ -298,6 +315,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), 75*time.Minute, now)
 	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), 75*time.Minute, now)
+	taskWeb := buildTaskStatus(schedWeb, nil, fmt.Sprintf("+%d вакансий", webCount), 75*time.Minute, now)
 	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), 10*time.Minute, now)
 	taskRank := buildTaskStatus(schedRank, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), 26*time.Hour, now)
 	var lastDigestCreatedPtr *time.Time
@@ -342,11 +360,16 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 		TaskTelegram:   taskTG,
 		TaskHeadhunter: taskHH,
+		TaskWeb:        taskWeb,
 		TaskFilter:     taskFilter,
 		TaskRank:       taskRank,
 		TaskDigest:     taskDigest,
 		TaskHHRaise:    taskHHRaise,
 		TaskHHRefresh:  taskHHRefresh,
+
+		CompanySites:            companySites,
+		ActiveCompanySitesCount: activeSitesCount,
+		TotalCompanySitesCount:  len(companySites),
 
 		HasDigest:        hasDigest || totalDigestJobs > 0,
 		LastDigestTime:   lastDigestTime,
