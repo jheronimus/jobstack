@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,7 +101,11 @@ func (g *Ingestor) FetchCompanySites(ctx context.Context) (int, error) {
 			fetcher := web.NewYandexFetcher(web.Config{APIURL: site.APIURL})
 			postings, fetchErr = fetcher.Fetch(ctx)
 		case "vk":
-			fetcher := web.NewVKFetcher(web.Config{APIURL: site.URL})
+			vkURL := site.URL
+			if !strings.Contains(vkURL, "/vacancy") {
+				vkURL = "https://team.vk.company/vacancy/"
+			}
+			fetcher := web.NewVKFetcher(web.Config{APIURL: vkURL})
 			postings, fetchErr = fetcher.Fetch(ctx)
 		default:
 			// 1. If site has an explicit JSON API endpoint
@@ -112,9 +117,11 @@ func (g *Ingestor) FetchCompanySites(ctx context.Context) (int, error) {
 				transport := &http.Transport{
 					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 				}
+				jar, _ := cookiejar.New(nil)
 				client := &http.Client{
-					Timeout:   10 * time.Second,
+					Timeout:   15 * time.Second,
 					Transport: transport,
+					Jar:       jar,
 				}
 				postings, fetchErr = web.ScrapeCareerSite(ctx, client, site.ID, site.Name, site.URL, 15)
 			}
