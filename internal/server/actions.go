@@ -165,7 +165,7 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 			if !res.Delivered || res.ScoredJobs == 0 {
 				status = "warning"
 			}
-			_ = s.st.RecordTaskRun(context.Background(), "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
+			_ = s.st.RecordTaskRun(context.Background(), "digest", now, status, fmt.Sprintf("отправлено %d вакансий", res.ScoredJobs), res.ScoredJobs)
 		}
 	}()
 

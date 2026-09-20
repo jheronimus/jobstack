@@ -205,6 +205,39 @@ func TestRenderDigestTab(t *testing.T) {
 	}
 }
 
+func TestRenderDigestTab_NoMatchingJobs(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	ctx := context.Background()
+	_, _ = st.SaveDigest(ctx, "Нет подходящих вакансий (с оценкой 70%+).", "delivered")
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=digest", nil)
+	rec := httptest.NewRecorder()
+
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on /?tab=digest, got %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+
+	if !strings.Contains(body, "Всего отобрано вакансий: <strong>0</strong>") {
+		t.Errorf("expected count 0 in digest summary, body: %s", body)
+	}
+	if !strings.Contains(body, "В дайджесте нет подходящих вакансий") {
+		t.Errorf("expected empty state message in digest tab, body: %s", body)
+	}
+	if strings.Contains(body, "Head of Product") {
+		t.Errorf("expected no job cards rendered when digest has 0 jobs")
+	}
+}
+
 func TestRenderSettingsTabs(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()

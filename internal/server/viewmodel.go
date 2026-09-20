@@ -159,12 +159,44 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		rawDigestText = lastDigest.DigestText
 	}
 
-	// Ranked jobs for Digest view
-	rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
-	scored := digest.JobsToScoredJobs(rankedJobs)
-	digestVM := digest.BuildViewModel(scored)
+	// Fetch all schedule task records
+	tasksMap, _ := s.st.GetAllScheduleTasks(ctx)
+	schedDigest := tasksMap["digest"]
 
-	totalDigestJobs := len(digestVM.Items)
+	// Ranked jobs for Digest view
+	var (
+		totalDigestJobs int
+		digestItems     []digest.DigestItem
+	)
+	if hasDigest {
+		if strings.Contains(rawDigestText, "Нет подходящих вакансий") {
+			totalDigestJobs = 0
+		} else {
+			count := digest.CountJobsInDigest(rawDigestText)
+			if count > 0 {
+				totalDigestJobs = count
+			} else if schedDigest.LastCount > 0 {
+				totalDigestJobs = schedDigest.LastCount
+			} else {
+				// Fallback if digest text doesn't use standard template markup
+				rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
+				totalDigestJobs = len(rankedJobs)
+			}
+			if totalDigestJobs > 0 {
+				rankedJobs, _ := s.st.GetRankedJobs(ctx, totalDigestJobs)
+				scored := digest.JobsToScoredJobs(rankedJobs)
+				digestVM := digest.BuildViewModel(scored)
+				digestItems = digestVM.Items
+			}
+		}
+	} else {
+		// Fallback if no digest was ever generated yet: preview top ranked vacancies
+		rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
+		scored := digest.JobsToScoredJobs(rankedJobs)
+		digestVM := digest.BuildViewModel(scored)
+		digestItems = digestVM.Items
+		totalDigestJobs = len(digestVM.Items)
+	}
 
 	// Telegram status
 	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
@@ -292,15 +324,11 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		}
 	}
 
-	// Fetch all schedule task records
-	tasksMap, _ := s.st.GetAllScheduleTasks(ctx)
-
 	schedTG := tasksMap["fetch_telegram"]
 	schedHH := tasksMap["fetch_headhunter"]
 	schedWeb := tasksMap["fetch_web"]
 	schedFilter := tasksMap["filter"]
 	schedRank := tasksMap["rank"]
-	schedDigest := tasksMap["digest"]
 	schedHHRaise := tasksMap["hh_raise"]
 	schedHHRefresh := tasksMap["hh_refresh"]
 
@@ -376,7 +404,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		LastDigestAgo:    lastDigestAgo,
 		LastDigestStatus: lastDigestStatus,
 		TotalDigestJobs:  totalDigestJobs,
-		DigestJobs:       digestVM.Items,
+		DigestJobs:       digestItems,
 		RawDigestText:    rawDigestText,
 
 		TgChannelsRaw: tgChannelsRaw,

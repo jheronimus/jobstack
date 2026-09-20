@@ -188,3 +188,47 @@ func TestFormatHTMLDocument(t *testing.T) {
 		t.Errorf("expected body content in html document, got: %s", doc)
 	}
 }
+
+func TestCountJobsInDigest(t *testing.T) {
+	tests := []struct {
+		name     string
+		text     string
+		expected int
+	}{
+		{
+			name:     "empty text",
+			text:     "",
+			expected: 0,
+		},
+		{
+			name:     "no matching jobs text",
+			text:     "Нет подходящих вакансий (с оценкой 70%+).",
+			expected: 0,
+		},
+		{
+			name:     "single job with score",
+			text:     `<b><a href="https://hh.ru/vacancy/123">Product Manager (85%)</a></b> · Acme Corp`,
+			expected: 1,
+		},
+		{
+			name: "multiple jobs",
+			text: "<b><a href=\"https://hh.ru/vacancy/1\">PM (90%)</a></b>\n<b><a href=\"https://hh.ru/vacancy/2\">Marketing (75%)</a></b>",
+			expected: 2,
+		},
+		{
+			name:     "rendered formatted jobs",
+			text:     digest.Format(sampleJobs()[:2]),
+			expected: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := digest.CountJobsInDigest(tc.text)
+			if got != tc.expected {
+				t.Errorf("CountJobsInDigest(%q) = %d; want %d", tc.text, got, tc.expected)
+			}
+		})
+	}
+}
+

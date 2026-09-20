@@ -52,7 +52,7 @@ start() {
     export JOBSTACK_HOST="${HOST}"
     export TZ="Etc/GMT-3"
 
-    nohup "${BIN}" >> "${LOG_FILE}" 2>&1 &
+    setsid "${BIN}" < /dev/null >> "${LOG_FILE}" 2>&1 &
     local new_pid=$!
     echo "${new_pid}" > "${PID_FILE}"
 

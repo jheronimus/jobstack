@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"text/template"
@@ -309,3 +310,21 @@ func FormatHTMLDocument(title, bodyHTML string) string {
 </html>
 `, html.EscapeString(title), html.EscapeString(title), bodyHTML)
 }
+
+var (
+	digestJobScoreRe  = regexp.MustCompile(`(?i)<b><a\s+[^>]*>.*?\((\d+)%\)</a></b>`)
+	digestJobHeaderRe = regexp.MustCompile(`(?i)<b>\s*<a\s+href=`)
+)
+
+// CountJobsInDigest returns the number of vacancy entries present in the rendered digest text.
+func CountJobsInDigest(text string) int {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.Contains(trimmed, "Нет подходящих вакансий") {
+		return 0
+	}
+	if matches := digestJobScoreRe.FindAllString(trimmed, -1); len(matches) > 0 {
+		return len(matches)
+	}
+	return len(digestJobHeaderRe.FindAllString(trimmed, -1))
+}
+

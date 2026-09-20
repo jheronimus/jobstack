@@ -74,6 +74,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	signal.Ignore(syscall.SIGHUP)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

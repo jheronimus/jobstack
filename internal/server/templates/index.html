@@ -287,6 +287,11 @@
               </div>
             {{ end }}
           </div>
+        {{ else }}
+          <div class="empty-state" style="margin-bottom: 2rem;">
+            <h3>В дайджесте нет подходящих вакансий</h3>
+            <p>Ни одна вакансия не набрала более 70% соответствия критериям.</p>
+          </div>
         {{ end }}
 
         <!-- Raw Text View -->

@@ -146,8 +146,6 @@ func (s *Scheduler) Start(ctx context.Context) {
 				slog.Info("triggering scheduled daily digest pipeline", "target_time", scheduleTime)
 				if err := s.RunPipelineOnce(ctx); err != nil {
 					slog.Error("scheduled digest pipeline failed", "error", err)
-				} else {
-					_ = s.st.UpdateScheduleLastRun(ctx, "digest", now.UTC())
 				}
 			}
 		}
@@ -204,7 +202,7 @@ func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	if !res.Delivered || res.ScoredJobs == 0 {
 		status = "warning"
 	}
-	_ = s.st.RecordTaskRun(ctx, "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
+	_ = s.st.RecordTaskRun(ctx, "digest", now, status, fmt.Sprintf("отправлено %d вакансий", res.ScoredJobs), res.ScoredJobs)
 	return nil
 }
 
