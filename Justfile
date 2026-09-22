@@ -2,12 +2,10 @@ set shell := ["bash", "-uc"]
 set dotenv-load := true
 set dotenv-filename := "deploy.cfg"
 
-DEPLOY_REMOTE := env_var_or_default("DEPLOY_REMOTE", "server.local")
-DEPLOY_IMAGE := env_var_or_default("DEPLOY_IMAGE", "ghcr.io/jheronimus/jobstack:latest")
-DEPLOY_CONTAINER := env_var_or_default("DEPLOY_CONTAINER", "jobstack")
-DEPLOY_REMOTE_SRC := env_var_or_default("DEPLOY_REMOTE_SRC", "/home/user/.local/src/jobstack")
-DEPLOY_GHCR_PAT := env_var_or_default("DEPLOY_GHCR_PAT", "")
-DEPLOY_GHCR_USER := env_var_or_default("DEPLOY_GHCR_USER", "jheronimus")
+DEPLOY_REMOTE   := env_var_or_default("DEPLOY_REMOTE",   "server.local")
+DEPLOY_DEVBOX   := env_var_or_default("DEPLOY_DEVBOX",   "projects")
+DEPLOY_APP_DIR  := env_var_or_default("DEPLOY_APP_DIR",  "/projects/jobstack")
+DEPLOY_LOG_FILE := env_var_or_default("DEPLOY_LOG_FILE", "/home/user/.local/share/jobstack/jobstack.log")
 
 # Show available commands
 default:
@@ -37,19 +35,19 @@ init:
     @git config core.hooksPath scripts/hooks
     @echo "Git pre-push hook configured successfully!"
 
-# Pull rebuilt GitHub container image and restart on remote host (server.local)
+# Pull latest main, rebuild, and hot-restart inside devbox on server.local
 update:
-    ssh {{DEPLOY_REMOTE}} "if [ -n '{{DEPLOY_GHCR_PAT}}' ]; then echo '{{DEPLOY_GHCR_PAT}}' | docker login ghcr.io -u {{DEPLOY_GHCR_USER}} --password-stdin; fi && docker pull {{DEPLOY_IMAGE}} && docker compose -f {{DEPLOY_REMOTE_SRC}}/deploy/docker-compose.yml up -d --remove-orphans"
-    @echo "Container updated and running on {{DEPLOY_REMOTE}}!"
+    ssh {{DEPLOY_REMOTE}} "docker exec {{DEPLOY_DEVBOX}} bash -c 'set -e; cd {{DEPLOY_APP_DIR}} && git pull && just build && pkill -x jobstack; nohup ./bin/jobstack >>{{DEPLOY_LOG_FILE}} 2>&1 </dev/null &'"
+    @echo "Jobstack updated and restarted in devbox on {{DEPLOY_REMOTE}}!"
 
-# Open interactive shell in running remote container
+# Open interactive shell inside devbox in the project directory
 shell:
-    ssh -t {{DEPLOY_REMOTE}} "docker exec -it {{DEPLOY_CONTAINER}} sh"
+    ssh -t {{DEPLOY_REMOTE}} "docker exec -it {{DEPLOY_DEVBOX}} bash -c 'cd {{DEPLOY_APP_DIR}} && exec bash'"
 
-# View live logs of running remote container
-logs:
-    ssh -t {{DEPLOY_REMOTE}} "docker logs -f --tail 100 {{DEPLOY_CONTAINER}}"
+# View live logs of the running daemon
+logs lines="100":
+    ssh -t {{DEPLOY_REMOTE}} "docker exec {{DEPLOY_DEVBOX}} tail -f -n {{lines}} {{DEPLOY_LOG_FILE}}"
 
-# Check remote container status and database stats
+# Check daemon status and service health
 status:
-    ssh {{DEPLOY_REMOTE}} "docker ps -f name={{DEPLOY_CONTAINER}} && curl -s http://localhost:8000/status && echo ''"
+    ssh {{DEPLOY_REMOTE}} "docker ps -f name={{DEPLOY_DEVBOX}} && docker exec {{DEPLOY_DEVBOX}} bash -c 'pgrep -a jobstack | grep -v defunct || echo \"WARN: no jobstack process\"' && curl -s http://localhost:8000/status && echo ''"
