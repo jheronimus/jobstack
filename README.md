@@ -38,10 +38,18 @@ Set deployment and service variables in `deploy.cfg`:
 All deployment and maintenance tasks use `just`:
 
 ```sh
-just update    # Pull latest container image and restart on remote host
-just status    # Check container status and DB stats on remote host
-just logs      # Tail live container logs
-just shell     # Open interactive shell in running container
+# Local macOS daemon (launchd)
+just install   # Install and load local LaunchAgent
+just status    # Check daemon PID, DB stats, and HTTP health
+just logs      # Tail live daemon logs
+just restart   # Rebuild binary and reload LaunchAgent
+just stop      # Stop daemon (launchctl unload)
+just start     # Start daemon (launchctl load)
+
+# Remote server (server.local devbox)
+just remote-update  # Pull latest code and restart in devbox
+just remote-status  # Check remote status
+just remote-logs    # Tail remote logs
 ```
 
 ## Development

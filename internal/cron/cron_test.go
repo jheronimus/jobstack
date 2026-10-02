@@ -14,29 +14,45 @@ import (
 
 func TestOrchestrator_ScheduleMatching(t *testing.T) {
 	// 08:00 UTC == 11:00 GMT+3
-	now := time.Date(2026, 8, 20, 8, 0, 15, 0, time.UTC)
+	atSchedule := time.Date(2026, 8, 20, 8, 0, 15, 0, time.UTC)
 	yesterday := time.Date(2026, 8, 19, 8, 0, 0, 0, time.UTC)
-	earlierToday := time.Date(2026, 8, 20, 8, 0, 1, 0, time.UTC)
+	earlierToday := time.Date(2026, 8, 20, 8, 5, 0, 0, time.UTC)
+	beforeSchedule := time.Date(2026, 8, 20, 6, 30, 0, 0, time.UTC) // 09:30 GMT+3
+	afterSchedule := time.Date(2026, 8, 20, 11, 30, 0, 0, time.UTC)  // 14:30 GMT+3
 
 	// Case 1: Matching 11:00 GMT+3, last scheduled run yesterday -> Should run
-	if !cron.IsTimeToRunDigest(now, "11:00", &yesterday) {
+	if !cron.IsTimeToRunDigest(atSchedule, "11:00", &yesterday) {
 		t.Error("expected digest to trigger at 11:00 GMT+3 when last scheduled run was yesterday")
 	}
 
 	// Case 2: Matching 11:00 GMT+3, but already ran scheduled digest today -> Should NOT run
-	if cron.IsTimeToRunDigest(now, "11:00", &earlierToday) {
+	if cron.IsTimeToRunDigest(atSchedule, "11:00", &earlierToday) {
 		t.Error("expected digest to NOT trigger if scheduled digest already ran today")
 	}
 
-	// Case 3: Different time -> Should NOT run
-	otherTime := time.Date(2026, 8, 20, 11, 30, 0, 0, time.UTC) // 14:30 GMT+3
-	if cron.IsTimeToRunDigest(otherTime, "11:00", &yesterday) {
-		t.Error("expected digest to NOT trigger at 14:30 GMT+3 when scheduled for 11:00")
+	// Case 3: Before scheduled time -> Should NOT run
+	if cron.IsTimeToRunDigest(beforeSchedule, "11:00", &yesterday) {
+		t.Error("expected digest to NOT trigger at 09:30 GMT+3 before 11:00 schedule")
 	}
 
-	// Case 4: No previous scheduled run (nil) -> Should run
-	if !cron.IsTimeToRunDigest(now, "11:00", nil) {
+	// Case 4: After scheduled time, woke up late (catch-up) -> Should run
+	if !cron.IsTimeToRunDigest(afterSchedule, "11:00", &yesterday) {
+		t.Error("expected digest to catch up and trigger at 14:30 GMT+3 if not run yet today")
+	}
+
+	// Case 5: After scheduled time, but already ran earlier today -> Should NOT run
+	if cron.IsTimeToRunDigest(afterSchedule, "11:00", &earlierToday) {
+		t.Error("expected digest to NOT trigger at 14:30 GMT+3 if already ran today")
+	}
+
+	// Case 6: No previous scheduled run (nil) at or after schedule -> Should run
+	if !cron.IsTimeToRunDigest(atSchedule, "11:00", nil) {
 		t.Error("expected digest to trigger at 11:00 GMT+3 when last scheduled run is nil")
+	}
+
+	// Case 7: No previous scheduled run (nil) before schedule -> Should NOT run
+	if cron.IsTimeToRunDigest(beforeSchedule, "11:00", nil) {
+		t.Error("expected digest to NOT trigger before scheduled time even if last run is nil")
 	}
 }
 

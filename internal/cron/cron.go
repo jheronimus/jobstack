@@ -163,7 +163,7 @@ func (s *Scheduler) isDue(now time.Time, targetHHMM string, lastScheduledRunAt *
 	return IsTimeToRunDigest(now, targetHHMM, lastScheduledRunAt)
 }
 
-// IsTimeToRunDigest tests whether the current GMT+3 time matches targetHHMM and hasn't already run today.
+// IsTimeToRunDigest tests whether the current GMT+3 time is at or past targetHHMM and hasn't already run today.
 func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *time.Time) bool {
 	parts := strings.Split(targetHHMM, ":")
 	if len(parts) != 2 {
@@ -176,7 +176,8 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 	}
 
 	nowLocal := now.In(AppLocation)
-	if nowLocal.Hour() != targetHour || nowLocal.Minute() != targetMin {
+	targetToday := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), targetHour, targetMin, 0, 0, AppLocation)
+	if nowLocal.Before(targetToday) {
 		return false
 	}
 

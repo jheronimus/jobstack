@@ -28,6 +28,10 @@ func FindBrowserBinary() string {
 		"/usr/local/bin/chrome-headless-shell",
 		"/opt/chrome-headless-shell-linux64/chrome-headless-shell",
 		"/opt/chrome-headless-shell-linux-arm64/chrome-headless-shell",
+		"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+		"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 		"chromium",
 		"chromium-browser",
 		"google-chrome",
@@ -37,10 +41,24 @@ func FindBrowserBinary() string {
 	}
 
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates,
+			filepath.Join(home, "Applications/Chromium.app/Contents/MacOS/Chromium"),
+			filepath.Join(home, "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+			filepath.Join(home, "Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+		)
 		if matches, err := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/*/chrome-headless-shell-linux64/chrome-headless-shell")); err == nil {
 			candidates = append(candidates, matches...)
 		}
+		if matches, err := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/*/chrome-headless-shell-mac-arm64/chrome-headless-shell")); err == nil {
+			candidates = append(candidates, matches...)
+		}
+		if matches, err := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/*/chrome-headless-shell-mac-x64/chrome-headless-shell")); err == nil {
+			candidates = append(candidates, matches...)
+		}
 		if matches, err := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/*/chrome-linux64/chrome")); err == nil {
+			candidates = append(candidates, matches...)
+		}
+		if matches, err := filepath.Glob(filepath.Join(home, ".cache/ms-playwright/*/chrome-mac/Chromium.app/Contents/MacOS/Chromium")); err == nil {
 			candidates = append(candidates, matches...)
 		}
 	}
