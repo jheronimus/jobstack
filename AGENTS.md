@@ -50,9 +50,9 @@ Use specialized skills to drive quality and alignment:
 ### Validation gate
 Before proposing commits or reporting tasks as done, always run:
 ```sh
-just validate
+task validate
 ```
-Enforces `go test ./...` and `go vet ./...`. Wired locally to `pre-push` hook via `just init`.
+Enforces `go test ./...` and `go vet ./...`. Wired locally to `pre-push` hook via `task init`.
 
 ### Document size limit
 **No markdown file (`docs/*.md`, `AGENTS.md`) may exceed 5 KB.** If a document crosses that threshold, stop, notify the user, and plan a split before adding content.

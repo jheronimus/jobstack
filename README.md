@@ -16,7 +16,7 @@ Strictly **single-user**: all user preferences, rubrics, and channels live in a 
 
 ### 1. Requirements
 
-- Local: `mise` (Go 1.27), `just`.
+- Local: `mise` (Go 1.27), `task`.
 - Remote host: Docker, SSH access (alias in `~/.ssh/config`).
 
 ### 2. Configuration
@@ -35,31 +35,31 @@ Set deployment and service variables in `deploy.cfg`:
 
 ### 3. Deploy & Operate
 
-All deployment and maintenance tasks use `just`:
+All deployment and maintenance tasks use `task`:
 
 ```sh
 # Local macOS daemon (launchd)
-just install   # Install and load local LaunchAgent
-just status    # Check daemon PID, DB stats, and HTTP health
-just logs      # Tail live daemon logs
-just restart   # Rebuild binary and reload LaunchAgent
-just stop      # Stop daemon (launchctl unload)
-just start     # Start daemon (launchctl load)
+task install   # Install and load local LaunchAgent
+task status    # Check daemon PID, DB stats, and HTTP health
+task logs      # Tail live daemon logs
+task restart   # Rebuild binary and reload LaunchAgent
+task stop      # Stop daemon (launchctl unload)
+task start     # Start daemon (launchctl load)
 
 # Remote server (server.local devbox)
-just remote-update  # Pull latest code and restart in devbox
-just remote-status  # Check remote status
-just remote-logs    # Tail remote logs
+task remote-update  # Pull latest code and restart in devbox
+task remote-status  # Check remote status
+task remote-logs    # Tail remote logs
 ```
 
 ## Development
 
 ```sh
-just init      # Configure pre-push git hook
-just test      # Run test suite
-just lint      # Run go vet
-just validate  # Run full quality gate (tests + vet)
-just build     # Build binary to bin/jobstack
+task init      # Configure pre-push git hook
+task test      # Run test suite
+task lint      # Run go vet
+task validate  # Run full quality gate (tests + vet)
+task build     # Build binary to bin/jobstack
 ```
 
 Detailed ADRs and domain design are documented in `docs/adr/`.
