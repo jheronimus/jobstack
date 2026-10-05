@@ -269,7 +269,7 @@ func (s *HumanSession) applyHumanHeaders(req *http.Request, referer string) {
 	req.Header.Set("sec-fetch-user", "?1")
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
 
-	if s.rawCookieHeader != "" {
+	if (s.client == nil || s.client.Jar == nil) && s.rawCookieHeader != "" {
 		req.Header.Set("Cookie", s.rawCookieHeader)
 	}
 
