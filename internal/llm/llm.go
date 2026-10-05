@@ -55,6 +55,7 @@ func CheckHealth(ctx context.Context, p db.Provider) HealthStatus {
 	req.Header.Set("HTTP-Referer", "https://jobstack.local")
 	req.Header.Set("X-Title", "Jobstack")
 	req.Header.Set("x-opencode-session", "jobstack")
+	req.Header.Set("User-Agent", "Jobstack/1.0")
 	if p.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+p.APIKey)
 	}
@@ -191,6 +192,7 @@ func CallJSON(ctx context.Context, providers []db.Provider, systemPrompt, userPr
 		req.Header.Set("HTTP-Referer", "https://jobstack.local")
 		req.Header.Set("X-Title", "Jobstack")
 		req.Header.Set("x-opencode-session", "jobstack")
+		req.Header.Set("User-Agent", "Jobstack/1.0")
 		if p.APIKey != "" {
 			req.Header.Set("Authorization", "Bearer "+p.APIKey)
 		}
