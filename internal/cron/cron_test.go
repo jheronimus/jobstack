@@ -3,8 +3,10 @@ package cron_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,32 +66,41 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	// 1. Mock LLM server (normalizer + classifier)
+	// 1. Mock LLM server (llmd daemon)
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		resp := map[string]any{
-			"choices": []map[string]any{
-				{
-					"message": map[string]any{
-						"content": `{
-							"items": [
-								{
-									"source_fingerprint": "fp_orch_1",
-									"fingerprint": "fp_orch_1",
-									"title": "Lead PM",
-									"company": "TestCo",
-									"responsibilities": "- Lead product",
-									"work_mode": "remote",
-									"score": 95,
-									"fit_reason": "Great match"
-								}
-							]
-						}`,
-					},
+		if r.URL.Path == "/decide" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"answer": true, "confidence": 0.95},
 				},
-			},
+			})
+			return
 		}
-		_ = json.NewEncoder(w).Encode(resp)
+		if r.URL.Path == "/generate" {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), "evaluations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"text": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text": `{
+					"title": "Lead PM",
+					"company": "TestCo",
+					"salary_from": 300000,
+					"salary_to": 400000,
+					"currency": "RUB",
+					"work_mode": "remote",
+					"summary": "- Lead product",
+					"score": 95,
+					"fit_reason": "Great match"
+				}`,
+			})
+			return
+		}
+		http.NotFound(w, r)
 	}))
 	defer mockLLM.Close()
 
@@ -100,18 +111,11 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	}))
 	defer mockBot.Close()
 
-	// 3. Setup settings & provider in store
+	// 3. Setup settings in store
 	_ = st.SetSetting(ctx, "schedule", "11:00")
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "mock-llm",
-		Endpoint: mockLLM.URL + "/v1",
-		Model:    "mock-model",
-		APIKey:   "k",
-		Priority: 1,
-		IsActive: true,
-	})
+	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
 
 	// 4. Save sample raw ad
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{

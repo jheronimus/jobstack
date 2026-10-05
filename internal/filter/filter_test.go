@@ -155,49 +155,46 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 		t.Fatalf("save raw ads: %v", err)
 	}
 
-	// 2. Mock OpenAI chat completions server
+	// 2. Mock llmd server
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		resp := map[string]any{
-			"choices": []map[string]any{
-				{
-					"message": map[string]any{
-						"content": `{
-							"items": [
-								{
-									"source_fingerprint": "fp_pm_1",
-									"title": "Senior Product Manager",
-									"company": "Fintech Corp",
-									"responsibilities": "- Drive product roadmap\n- Lead cross-functional team",
-									"url": "https://t.me/tg_jobs/1",
-									"location": "Москва",
-									"work_mode": "remote",
-									"salary": {
-										"from_amount": 300000,
-										"to_amount": 400000,
-										"currency": "RUR"
-									}
-								}
-							]
-						}`,
+		if r.URL.Path == "/decide" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{
+						"answer":     true,
+						"confidence": 0.95,
+						"act_cost":   0.0,
+						"escalated":  false,
 					},
 				},
-			},
+				"duration_ms": 10,
+			})
+			return
 		}
-		_ = json.NewEncoder(w).Encode(resp)
+		if r.URL.Path == "/generate" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text": `{
+					"title": "Senior Product Manager",
+					"company": "Fintech Corp",
+					"salary_from": 300000,
+					"salary_to": 400000,
+					"currency": "RUB",
+					"work_mode": "remote",
+					"summary": "- Drive product roadmap\n- Lead cross-functional team",
+					"score": 85,
+					"fit_reason": "Matches target role"
+				}`,
+				"duration_ms": 150,
+			})
+			return
+		}
+		http.NotFound(w, r)
 	}))
 	defer mockServer.Close()
 
-	// 3. Configure store with provider and prompt
-	_ = st.SetSetting(ctx, "normalization_prompt", "Extract structured vacancy fields into JSON")
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "mock-primary",
-		Endpoint: mockServer.URL + "/v1",
-		Model:    "mock-model",
-		APIKey:   "test-key",
-		Priority: 1,
-		IsActive: true,
-	})
+	// 3. Configure store with llmd_endpoint
+	_ = st.SetSetting(ctx, "llmd_endpoint", mockServer.URL)
 
 	// 4. Run Normalizer Pipeline Stage
 	norm := filter.New(st)
@@ -238,7 +235,7 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 	}
 }
 
-func TestNormalizer_ProviderFailover(t *testing.T) {
+func TestNormalizer_DaemonErrorHandling(t *testing.T) {
 	ctx := context.Background()
 	st, err := db.OpenInMemory(ctx)
 	if err != nil {
@@ -258,67 +255,25 @@ func TestNormalizer_ProviderFailover(t *testing.T) {
 		},
 	})
 
-	// Server 1: failing with 500
+	// Server returning 500 error
 	failServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "Provider internal error", http.StatusInternalServerError)
+		http.Error(w, "Daemon internal error", http.StatusInternalServerError)
 	}))
 	defer failServer.Close()
 
-	// Server 2: working
-	successServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		resp := map[string]any{
-			"choices": []map[string]any{
-				{
-					"message": map[string]any{
-						"content": `{
-							"items": [
-								{
-									"source_fingerprint": "fp_failover_1",
-									"title": "Head of Marketing",
-									"company": "ScaleUp Ltd",
-									"responsibilities": "- Lead global marketing",
-									"work_mode": "remote"
-								}
-							]
-						}`,
-					},
-				},
-			},
-		}
-		_ = json.NewEncoder(w).Encode(resp)
-	}))
-	defer successServer.Close()
-
-	_ = st.SetSetting(ctx, "normalization_prompt", "Extract fields")
-	// Priority 1 -> failing
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "failing-provider",
-		Endpoint: failServer.URL + "/v1",
-		Model:    "bad-model",
-		APIKey:   "k1",
-		Priority: 1,
-		IsActive: true,
-	})
-	// Priority 2 -> success
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "backup-provider",
-		Endpoint: successServer.URL + "/v1",
-		Model:    "good-model",
-		APIKey:   "k2",
-		Priority: 2,
-		IsActive: true,
-	})
+	_ = st.SetSetting(ctx, "llmd_endpoint", failServer.URL)
 
 	norm := filter.New(st)
 	processed, saved, err := norm.ProcessPendingAds(ctx, 10)
 	if err != nil {
-		t.Fatalf("failover failed: %v", err)
+		t.Fatalf("unexpected fatal error: %v", err)
 	}
 
-	if processed != 1 || saved != 1 {
-		t.Errorf("expected 1 processed & 1 saved via failover, got processed=%d saved=%d", processed, saved)
+	// Should not crash, ad remains pending if generation failed
+	if saved != 0 {
+		t.Errorf("expected 0 saved on daemon error, got %d", saved)
 	}
+	_ = processed
 }
 
 func TestInterceptTelegramAdWithHHLink(t *testing.T) {

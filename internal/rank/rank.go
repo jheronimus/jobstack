@@ -3,7 +3,6 @@ package rank
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -35,65 +34,51 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 		return nil, nil
 	}
 
-	providers, err := c.st.GetActiveProviders(ctx)
-	if err != nil || len(providers) == 0 {
-		return nil, fmt.Errorf("no active AI providers configured: %w", err)
-	}
-
 	criteria := c.loadUserCriteria(ctx)
-
-	systemPrompt := customPrompt
-	if systemPrompt == "" {
-		systemPrompt = criteria.SystemPrompt
-	}
-	if systemPrompt == "" {
-		systemPrompt, _ = c.st.GetSetting(ctx, "rank_prompt")
-	}
-	if systemPrompt == "" {
-		systemPrompt, _ = c.st.GetSetting(ctx, "classification_prompt")
-	}
-	if systemPrompt == "" {
-		systemPrompt = DefaultRankPrompt
-	}
-	effectivePrompt := strings.TrimSpace(systemPrompt) + "\n\n" + rankJSONSchema
 
 	jobsMap := make(map[string]db.Job)
 	for _, j := range jobs {
 		jobsMap[j.AdsID] = j
 	}
 
-	// Chunk jobs into micro-batches of up to 5 for fast LLM throughput
-	chunkSize := 5
-	var chunks [][]db.Job
-	for i := 0; i < len(jobs); i += chunkSize {
-		end := i + chunkSize
-		if end > len(jobs) {
-			end = len(jobs)
-		}
-		chunks = append(chunks, jobs[i:end])
-	}
-
-	type inputJobItem struct {
-		Fingerprint string `json:"fingerprint"`
-		AdsID       string `json:"ads_id"`
-		Title       string `json:"title"`
-		Employer    string `json:"employer"`
-		Location    string `json:"location"`
-		WorkMode    string `json:"work_mode"`
-		Salary      string `json:"salary"`
-		Body        string `json:"body"`
-	}
-
 	var (
-		mu        sync.Mutex
-		allScored []ScoredJob
+		mu         sync.Mutex
+		allScored  []ScoredJob
+		jobsToRank []db.Job
 	)
 
-	// Bounded concurrency pool for chunk evaluation
-	numWorkers := 8
-	if len(chunks) < numWorkers {
-		numWorkers = len(chunks)
+	minThreshold := GetMinScoreThreshold(ctx, c.st)
+
+	for _, j := range jobs {
+		jobsMap[j.AdsID] = j
+		if j.Score != nil && *j.Score > 0 {
+			if *j.Score >= minThreshold {
+				allScored = append(allScored, ScoredJob{
+					Job:         j,
+					Score:       *j.Score,
+					FitReason:   j.FitReason,
+					OriginURL:   j.PrimaryURL(),
+					SourceTGURL: j.SecondaryTGURL(),
+				})
+			}
+		} else {
+			jobsToRank = append(jobsToRank, j)
+		}
 	}
+
+	// Chunk unranked jobs into micro-batches of up to 2 for fast CPU LLM throughput
+	chunkSize := 2
+	var chunks [][]db.Job
+	for i := 0; i < len(jobsToRank); i += chunkSize {
+		end := i + chunkSize
+		if end > len(jobsToRank) {
+			end = len(jobsToRank)
+		}
+		chunks = append(chunks, jobsToRank[i:end])
+	}
+
+	// Single worker to prevent queue congestion behind llmd inference lock
+	numWorkers := 1
 
 	chunkChan := make(chan []db.Job, len(chunks))
 	for _, ch := range chunks {
@@ -111,31 +96,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 					return
 				}
 
-				var inputJobs []inputJobItem
-				for _, j := range chunk {
-					inputJobs = append(inputJobs, inputJobItem{
-						Fingerprint: j.AdsID,
-						AdsID:       j.AdsID,
-						Title:       j.Title,
-						Employer:    j.Employer,
-						Location:    j.Location,
-						WorkMode:    j.WorkMode,
-						Salary:      j.Salary,
-						Body:        j.Body,
-					})
-				}
-
-				payloadMap := map[string]any{
-					"user_criteria": criteria,
-					"jobs":          inputJobs,
-				}
-				userPromptBytes, err := json.Marshal(payloadMap)
-				if err != nil {
-					slog.Error("failed to marshal rank prompt payload", "error", err)
-					continue
-				}
-
-				evalResp, err := CallRankLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
+				evalResp, err := CallRankLLM(ctx, c.st, criteria, chunk)
 				if err != nil {
 					if ctx.Err() != nil {
 						return
@@ -150,8 +111,16 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 					now           = time.Now().UTC()
 				)
 
+				chunkMap := make(map[string]bool)
+				for _, cj := range chunk {
+					chunkMap[cj.AdsID] = true
+				}
+
 				for _, item := range evalResp.AllItems() {
 					id := item.ID()
+					if !chunkMap[id] && len(chunk) > 1 {
+						continue
+					}
 					origJob, exists := jobsMap[id]
 					if !exists && len(chunk) == 1 {
 						origJob = chunk[0]
@@ -167,7 +136,8 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 						RankedAt:  now,
 					})
 
-					if item.Score < 70 {
+					minThreshold := GetMinScoreThreshold(ctx, c.st)
+					if item.Score < minThreshold {
 						continue
 					}
 
@@ -187,7 +157,16 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 				}
 
 				mu.Lock()
-				allScored = append(allScored, chunkScored...)
+				seen := make(map[string]bool)
+				for _, s := range allScored {
+					seen[s.Job.AdsID] = true
+				}
+				for _, s := range chunkScored {
+					if !seen[s.Job.AdsID] {
+						seen[s.Job.AdsID] = true
+						allScored = append(allScored, s)
+					}
+				}
 				mu.Unlock()
 			}
 		}()

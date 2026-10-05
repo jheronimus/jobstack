@@ -90,6 +90,10 @@ type ReportViewData struct {
 	HHQueries string
 
 	// AI Settings Tab
+	AILookFor     string
+	AIAvoid       string
+	AIMinScore    string
+	LLMDEndpoint  string
 	TargetRoles   string
 	TargetDomains string
 	MinSalary     string
@@ -206,45 +210,29 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		}
 	}
 
-	// AI Provider
-	providers, _ := s.st.GetActiveProviders(ctx)
-	var providerID int64
-	providerName := "OpenCode Go"
-	modelName := "hy3"
-	endpoint := "https://opencode.ai/zen/go/v1"
-	apiKey := ""
-	aiActive := false
-	var aiHealth llm.HealthStatus
+	// AI llmd Daemon & Provider info
+	endpoint := llm.GetEndpoint(ctx, s.st)
+	aiCtx, cancelAI := context.WithTimeout(ctx, 3*time.Second)
+	aiHealth := llm.CheckHealth(aiCtx, endpoint)
+	cancelAI()
 
+	aiBadgeClass := "error"
+	aiBadgeText := "Недоступен"
+	if aiHealth.IsHealthy {
+		aiBadgeClass = "ok"
+		aiBadgeText = "ОК"
+	}
+
+	providers, _ := s.st.GetActiveProviders(ctx)
+	providerName := "llmd"
+	modelName := "qwen3:0.6b"
+	var providerID int64
+	var apiKey string
 	if len(providers) > 0 {
 		providerID = providers[0].ID
 		providerName = providers[0].Name
 		modelName = providers[0].Model
-		endpoint = providers[0].Endpoint
 		apiKey = providers[0].APIKey
-		aiActive = providers[0].IsActive
-
-		aiCtx, cancelAI := context.WithTimeout(ctx, 3*time.Second)
-		aiHealth = llm.CheckHealth(aiCtx, providers[0])
-		cancelAI()
-	} else {
-		aiHealth = llm.HealthStatus{
-			IsConfigured: false,
-			IsHealthy:    false,
-			Message:      "AI провайдер не настроен",
-		}
-	}
-
-	aiBadgeClass := "warn"
-	aiBadgeText := "Не настроен"
-	if aiHealth.IsConfigured {
-		if aiHealth.IsHealthy {
-			aiBadgeClass = "ok"
-			aiBadgeText = "ОК"
-		} else {
-			aiBadgeClass = "error"
-			aiBadgeText = "Недоступна"
-		}
 	}
 
 	// Settings
@@ -261,6 +249,19 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	minSalary, _ := s.st.GetSetting(ctx, "min_salary")
 	workMode, _ := s.st.GetSetting(ctx, "work_mode")
 	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
+	aiLookFor, _ := s.st.GetSetting(ctx, "ai_look_for")
+	if aiLookFor == "" {
+		aiLookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
+	}
+	aiAvoid, _ := s.st.GetSetting(ctx, "ai_avoid")
+	if aiAvoid == "" {
+		aiAvoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
+	}
+	aiMinScore, _ := s.st.GetSetting(ctx, "ai_min_score")
+	if aiMinScore == "" {
+		aiMinScore = "70"
+	}
+
 	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
 	if filterPrompt == "" {
 		filterPrompt = filter.DefaultFilterPrompt
@@ -311,7 +312,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	return ReportViewData{
 		ActiveTab:              activeTab,
 		CurrentDate:            russianDate,
-		AIActive:               aiActive,
+		AIActive:               aiHealth.IsHealthy,
 		AIHealthy:              aiHealth.IsHealthy,
 		AIStatusBadgeClass:     aiBadgeClass,
 		AIStatusBadgeText:      aiBadgeText,
@@ -365,6 +366,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHCookies: hhCookies,
 		HHQueries: hhQueries,
 
+		AILookFor:     aiLookFor,
+		AIAvoid:       aiAvoid,
+		AIMinScore:    aiMinScore,
+		LLMDEndpoint:  endpoint,
 		TargetRoles:   targetRoles,
 		TargetDomains: targetDomains,
 		MinSalary:     minSalary,

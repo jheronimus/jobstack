@@ -15,30 +15,25 @@ import (
 
 func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	providers, _ := s.st.GetActiveProviders(ctx)
+	endpoint := llm.GetEndpoint(ctx, s.st)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if len(providers) == 0 {
-		fmt.Fprint(w, `<p><span class="status-badge warn">Не настроен</span> AI-провайдер не настроен.</p>`)
-		return
-	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	status := llm.CheckHealth(checkCtx, providers[0])
+	status := llm.CheckHealth(checkCtx, endpoint)
 	if status.IsHealthy {
-		fmt.Fprintf(w, `<p><span class="status-badge ok">Доступен</span> %s (провайдер: <strong>%s</strong>, модель: <code>%s</code>).</p>`,
+		fmt.Fprintf(w, `<p><span class="status-badge ok">Доступен</span> %s (сервис: <code>%s</code>).</p>`,
 			template.HTMLEscapeString(status.Message),
-			template.HTMLEscapeString(providers[0].Name),
-			template.HTMLEscapeString(providers[0].Model))
+			template.HTMLEscapeString(endpoint))
 		return
 	}
 
-	fmt.Fprintf(w, `<p><span class="status-badge error">Недоступна</span> %s (провайдер: <strong>%s</strong>, модель: <code>%s</code>).</p>`,
+	fmt.Fprintf(w, `<p><span class="status-badge error">Недоступен</span> %s (сервис: <code>%s</code>).</p>`,
 		template.HTMLEscapeString(status.Message),
-		template.HTMLEscapeString(providers[0].Name),
-		template.HTMLEscapeString(providers[0].Model))
+		template.HTMLEscapeString(endpoint))
 }
+
 
 func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

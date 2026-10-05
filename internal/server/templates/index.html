@@ -364,53 +364,44 @@
 
     <!-- TAB 5: AI SETTINGS -->
     <div id="settings-tab" class="tab-content {{ if eq .ActiveTab "settings" }}active{{ end }}">
-      <h2 class="section-title">Промпты AI</h2>
+      <h2 class="section-title">Критерии поиска и ранжирования</h2>
+      <p class="form-hint" style="margin-bottom: 1.5rem;">
+        Локальный AI демон (System 1 Laya NLI + System 2 Qwen3 0.6B) отбирает и ранжирует вакансии на основе этих правил.
+      </p>
 
-      <!-- 1. Фильтры -->
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 1.5rem;">
-        <input type="hidden" name="key" value="filter_prompt">
-        <div class="form-group">
-          <label>Фильтры</label>
-          <span class="form-hint">Инструкции по фильтрации сырых объявлений и извлечению полей. JSON-схема ответа фиксирована и добавляется автоматически.</span>
-          <textarea name="value" rows="6">{{ .FilterPrompt }}</textarea>
+      <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
+        <div class="form-group" style="margin-bottom: 1.25rem;">
+          <label>Искать (целевые роли и ключевые слова)</label>
+          <span class="form-hint">Какие роли вам интересны (например: Product Marketing, Growth Lead, Content Strategy, Remote).</span>
+          <textarea name="ai_look_for" rows="3">{{ .AILookFor }}</textarea>
         </div>
-        <button type="submit" class="btn btn-secondary">Сохранить промпт фильтрации</button>
+
+        <div class="form-group" style="margin-bottom: 1.25rem;">
+          <label>Исключать (дисквалификаторы)</label>
+          <span class="form-hint">Какие вакансии сразу отбрасывать или пенализировать (например: Software Engineer, DevOps, MLM/крипта, холодные продажи).</span>
+          <textarea name="ai_avoid" rows="3">{{ .AIAvoid }}</textarea>
+        </div>
+
+        <div class="form-row" style="margin-bottom: 1.25rem;">
+          <label>Минимальный скор для дайджеста (0-100)</label>
+          <input type="number" name="ai_min_score" value="{{ .AIMinScore }}" min="0" max="100" style="width: 100px;">
+        </div>
+
+        <button type="submit" class="btn btn-primary">Сохранить критерии ранжирования</button>
       </form>
 
-      <!-- 2. Ранжирование -->
-      <form hx-post="settings/prompt" hx-target="#action-banner" style="margin-bottom: 2rem;">
-        <input type="hidden" name="key" value="rank_prompt">
-        <div class="form-group">
-          <label>Ранжирование</label>
-          <span class="form-hint">Инструкции по оценке релевантности и скорингу вакансий. JSON-схема ответа фиксирована и добавляется автоматически.</span>
-          <textarea name="value" rows="6">{{ .RankPrompt }}</textarea>
-        </div>
-        <button type="submit" class="btn btn-secondary">Сохранить промпт ранжирования</button>
-      </form>
-
-      <h2 class="section-title">Настройки модели</h2>
-      <div id="ai-status-indicator" hx-get="api/ai/status" hx-trigger="load" style="margin-bottom: 1.5rem;">
-        Загрузка статуса модели...
+      <h2 class="section-title">Локальный демон llmd</h2>
+      <div id="ai-status-indicator" style="margin-bottom: 1.5rem;">
+        <span class="badge badge-{{ .AIStatusBadgeClass }}">{{ .AIStatusBadgeText }}</span>
+        <span style="margin-left: 0.5rem;">{{ .AIStatusMessage }}</span>
       </div>
-      <form hx-post="api/providers/save" hx-target="#action-banner">
-        <input type="hidden" name="id" value="{{ .AIProviderID }}">
+
+      <form hx-post="settings/save" hx-target="#action-banner">
         <div class="form-row">
-          <label>Имя провайдера</label>
-          <input type="text" name="name" value="{{ .AIProvider }}" placeholder="OpenCode Go">
+          <label>LLMD Endpoint</label>
+          <input type="text" name="llmd_endpoint" value="{{ .LLMDEndpoint }}" placeholder="http://127.0.0.1:8080">
         </div>
-        <div class="form-row">
-          <label>API Endpoint</label>
-          <input type="text" name="endpoint" value="{{ .AIEndpoint }}" placeholder="https://opencode.ai/zen/go/v1">
-        </div>
-        <div class="form-row">
-          <label>Модель</label>
-          <input type="text" name="model" value="{{ .AIModel }}" placeholder="hy3">
-        </div>
-        <div class="form-row">
-          <label>API-ключ</label>
-          <input type="password" name="api_key" value="{{ .AIAPIKey }}" placeholder="sk-...">
-        </div>
-        <button type="submit" class="btn">Сохранить настройки модели</button>
+        <button type="submit" class="btn btn-secondary">Обновить подключение к llmd</button>
       </form>
     </div>
   </div>

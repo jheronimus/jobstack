@@ -3,8 +3,10 @@ package pipeline_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,24 +24,38 @@ func TestPipelineRunDeliversDigest(t *testing.T) {
 
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{
-				{"message": map[string]any{"content": `{
-					"items": [
-						{
-							"source_fingerprint": "fp_pipe_1",
-							"fingerprint": "fp_pipe_1",
-							"title": "Lead PM",
-							"company": "TestCo",
-							"responsibilities": "- Lead product",
-							"work_mode": "remote",
-							"score": 95,
-							"fit_reason": "Great match"
-						}
-					]
-				}`}},
-			},
-		})
+		if r.URL.Path == "/decide" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/generate" {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), "evaluations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"text": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text": `{
+					"title": "Lead PM",
+					"company": "TestCo",
+					"salary_from": 300000,
+					"salary_to": 400000,
+					"currency": "RUB",
+					"work_mode": "remote",
+					"summary": "- Lead product",
+					"score": 95,
+					"fit_reason": "Great match"
+				}`,
+			})
+			return
+		}
+		http.NotFound(w, r)
 	}))
 	defer mockLLM.Close()
 
@@ -51,14 +67,7 @@ func TestPipelineRunDeliversDigest(t *testing.T) {
 
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "mock-llm",
-		Endpoint: mockLLM.URL + "/v1",
-		Model:    "mock-model",
-		APIKey:   "k",
-		Priority: 1,
-		IsActive: true,
-	})
+	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
 
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{
 		{
@@ -103,15 +112,32 @@ func TestPipelineRunWithoutCredentialsSavesToStore(t *testing.T) {
 
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{
-				{"message": map[string]any{"content": `{"items":[]}`}},
-			},
-		})
+		if r.URL.Path == "/decide" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/generate" {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), "evaluations") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"text": `{"evaluations":[{"id":"hh:1","score":85,"fit_reason":"ok"}]}`,
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text": `{"title":"HH Job","company":"HH Co","salary_from":100000,"score":80,"fit_reason":"ok"}`,
+			})
+			return
+		}
+		http.NotFound(w, r)
 	}))
 	defer mockLLM.Close()
 
-	_ = st.SaveProvider(ctx, db.Provider{Name: "m", Endpoint: mockLLM.URL, Model: "m", Priority: 1, IsActive: true})
+	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{{
 		ID: "hh:1", Fingerprint: "f", Source: "headhunter", Category: "p",
 		Payload:     `{"description":"A job posting with enough text to be a vacancy."}`,

@@ -98,6 +98,17 @@ func (s *Store) GetAdByHHID(ctx context.Context, hhID string) (*RawAd, error) {
 	return s.scanRawAd(ctx, query, hhID)
 }
 
+// GetAdByTGID retrieves an ad by its Telegram message ID (e.g. "channel:1234").
+func (s *Store) GetAdByTGID(ctx context.Context, tgID string) (*RawAd, error) {
+	const query = `
+	SELECT id, fingerprint, source, hh_id, tg_id, category, payload, published_at, processed_at
+	FROM ads
+	WHERE tg_id = ?
+	LIMIT 1;
+	`
+	return s.scanRawAd(ctx, query, tgID)
+}
+
 // AttachTGIDToHHAd links a Telegram post ID to an existing HeadHunter ad.
 func (s *Store) AttachTGIDToHHAd(ctx context.Context, hhID, tgID string) error {
 	const query = `UPDATE ads SET tg_id = ? WHERE hh_id = ? AND (tg_id IS NULL OR tg_id = '');`
