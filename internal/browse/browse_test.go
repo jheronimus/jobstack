@@ -286,6 +286,43 @@ func TestCheckAuth_ValidCookies(t *testing.T) {
 	}
 }
 
+func TestCheckAuth_JSONCookiesWithDomain(t *testing.T) {
+	ctx := context.Background()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`
+		<html>
+		<body>
+			<div data-qa="resume" data-qa-id="12345">
+				<h3>Product Manager</h3>
+			</div>
+		</body>
+		</html>
+		`))
+	}))
+	defer server.Close()
+
+	jsonCookies := `[
+		{"name": "hhtoken", "value": "valid-token", "domain": ".hh.ru", "path": "/"},
+		{"name": "_xsrf", "value": "test-xsrf-token", "domain": ".hh.ru", "path": "/"}
+	]`
+
+	session := browse.NewHumanSession(browse.SessionConfig{
+		BaseURL:   server.URL,
+		Cookies:   jsonCookies,
+		FastSleep: true,
+	})
+
+	authorized, msg, err := session.CheckAuth(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !authorized {
+		t.Errorf("expected authorized with JSON cookies, got msg: %s", msg)
+	}
+}
+
 func TestFindBrowserBinary(t *testing.T) {
 	bin := browse.FindBrowserBinary()
 	// On this system, Chromium or another browser should be detectable if installed
@@ -293,4 +330,5 @@ func TestFindBrowserBinary(t *testing.T) {
 		t.Error("expected non-empty binary path when HasBrowserBinary is true")
 	}
 }
+
 

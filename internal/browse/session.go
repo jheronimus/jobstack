@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -64,27 +65,52 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 
 	var pairs []string
 
-	// Try JSON array format [{"name": "...", "value": "..."}, ...]
+	// Try JSON array format [{"name": "...", "value": "...", "domain": "...", "path": "..."}, ...]
 	var cookieList []struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
+		Name   string `json:"name"`
+		Value  string `json:"value"`
+		Domain string `json:"domain"`
+		Path   string `json:"path"`
 	}
 	if strings.HasPrefix(strings.TrimSpace(raw), "[") {
 		if err := json.Unmarshal([]byte(raw), &cookieList); err == nil {
-			var httpCookies []*http.Cookie
 			for _, c := range cookieList {
-				httpCookies = append(httpCookies, &http.Cookie{
-					Name:  c.Name,
-					Value: c.Value,
-					Path:  "/",
-				})
+				path := c.Path
+				if path == "" {
+					path = "/"
+				}
+				domain := strings.TrimPrefix(c.Domain, ".")
+				if domain == "" && u != nil && net.ParseIP(u.Hostname()) == nil && u.Hostname() != "localhost" {
+					domain = u.Hostname()
+				}
+
+				hc := &http.Cookie{
+					Name:   c.Name,
+					Value:  c.Value,
+					Path:   path,
+					Domain: domain,
+				}
+
+				if u != nil {
+					targetURL := u
+					if domain != "" && !strings.EqualFold(domain, u.Hostname()) {
+						scheme := u.Scheme
+						if scheme == "" {
+							scheme = "https"
+						}
+						targetURL = &url.URL{
+							Scheme: scheme,
+							Host:   domain,
+							Path:   "/",
+						}
+					}
+					s.client.Jar.SetCookies(targetURL, []*http.Cookie{hc})
+				}
+
 				pairs = append(pairs, fmt.Sprintf("%s=%s", c.Name, c.Value))
 				if c.Name == "_xsrf" {
 					s.xsrfToken = c.Value
 				}
-			}
-			if u != nil {
-				s.client.Jar.SetCookies(u, httpCookies)
 			}
 			s.rawCookieHeader = strings.Join(pairs, "; ")
 			return
@@ -93,6 +119,11 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 
 	// Standard key=value; key2=val2 string
 	parts := strings.Split(raw, ";")
+	var defaultDomain string
+	if u != nil && net.ParseIP(u.Hostname()) == nil && u.Hostname() != "localhost" {
+		defaultDomain = u.Hostname()
+	}
+
 	var httpCookies []*http.Cookie
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
@@ -100,9 +131,10 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 			k := strings.TrimSpace(p[:idx])
 			v := strings.TrimSpace(p[idx+1:])
 			httpCookies = append(httpCookies, &http.Cookie{
-				Name:  k,
-				Value: v,
-				Path:  "/",
+				Name:   k,
+				Value:  v,
+				Path:   "/",
+				Domain: defaultDomain,
 			})
 			pairs = append(pairs, fmt.Sprintf("%s=%s", k, v))
 			if k == "_xsrf" {
