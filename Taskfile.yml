@@ -151,7 +151,7 @@ tasks:
     desc: Pull latest main, rebuild, and hot-restart inside devbox on server.local
     cmds:
       - |
-        ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} bash -c 'set -e; cd {{.DEPLOY_APP_DIR}} && git pull && task build && pkill -x jobstack; nohup ./bin/jobstack >>{{.DEPLOY_LOG_FILE}} 2>&1 </dev/null &'"
+        ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} bash -c 'set -e; cd {{.DEPLOY_APP_DIR}} && git pull && task build && (pkill -x jobstack 2>/dev/null || true) && sleep 2 && nohup ./bin/jobstack >>{{.DEPLOY_LOG_FILE}} 2>&1 </dev/null &'"
       - echo "Jobstack updated and restarted in devbox on {{.DEPLOY_REMOTE}}!"
 
   remote-shell:

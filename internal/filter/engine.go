@@ -149,6 +149,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 					}
 				}
 				toDropIDs = append(toDropIDs, ad.ID)
+				_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 				continue
 			}
 		}
@@ -211,6 +212,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 				if intercepted {
 					toDropIDs = append(toDropIDs, ad.ID)
+					_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 					continue
 				}
 			}
@@ -235,6 +237,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		if drop, reason := ShouldDrop(rawText); drop {
 			slog.Debug("deterministic filter dropped ad", "id", ad.ID, "reason", reason)
 			toDropIDs = append(toDropIDs, ad.ID)
+			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 			continue
 		}
 
@@ -253,14 +256,19 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 				if isJob, ok := ans.Answer.(bool); ok && !isJob {
 					slog.Debug("system 1 rejected ad as non-job", "id", ad.ID, "confidence", ans.Confidence)
 					toDropIDs = append(toDropIDs, ad.ID)
+					_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 					continue
 				}
 			}
 		}
 
 		// 5. System 2 (Qwen3 0.6B): Combined Normalization & Scoring
+		promptText := rawText
+		if runes := []rune(promptText); len(runes) > 2500 {
+			promptText = string(runes[:2500])
+		}
 		genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
-		prompt := fmt.Sprintf("Extract job fields and score this vacancy from 0 to 100:\n\n%s", rawText)
+		prompt := fmt.Sprintf("Extract job fields and score this vacancy from 0 to 100:\n\n%s", promptText)
 		systemPrompt := fmt.Sprintf(
 			"You are an expert job extractor and evaluator.\n"+
 				"TARGET CRITERIA: %s\n"+
@@ -281,6 +289,8 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 		if err != nil {
 			slog.Warn("system 2 generation failed for ad", "id", ad.ID, "error", err)
+			toDropIDs = append(toDropIDs, ad.ID)
+			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 			continue
 		}
 
@@ -288,6 +298,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		if err != nil || extracted.Title == "" {
 			slog.Warn("unmarshal normalized job failed", "id", ad.ID, "error", err, "raw", resp.Text)
 			toDropIDs = append(toDropIDs, ad.ID)
+			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 			continue
 		}
 
@@ -323,10 +334,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			})
 		}
 		toDropIDs = append(toDropIDs, ad.ID)
-	}
-
-	if len(toDropIDs) > 0 {
-		_ = e.st.MarkAdsProcessed(ctx, toDropIDs)
+		_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 	}
 
 	// Clean duplicates

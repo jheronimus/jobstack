@@ -20,6 +20,9 @@ import (
 )
 
 func TestVerifyAgainstHistoricalData(t *testing.T) {
+	if os.Getenv("JOBSTACK_LIVE_TESTS") == "" {
+		t.Skip("skipping live historical test: set JOBSTACK_LIVE_TESTS=1 to run")
+	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		t.Skip("skipping historical test: cannot find home directory")
