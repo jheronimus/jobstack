@@ -20,7 +20,9 @@ import (
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/headhunter"
+	"jobstack/internal/filter"
 	"jobstack/internal/mcp"
+	"jobstack/internal/rank"
 	"jobstack/internal/server"
 )
 
@@ -29,6 +31,8 @@ const version = "1.0.0 (go-rewrite)"
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
+	filterFlag := flag.Bool("filter", false, "Process pending unprocessed raw ads and exit")
+	rankFlag := flag.Bool("rank", false, "Rank all unranked jobs in batches and exit")
 	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
 	searchHHFlag := flag.String("search-hh", "", "Search HeadHunter live vacancies, print JSON results to stdout and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
@@ -138,6 +142,30 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("digest pipeline completed")
+		return
+	}
+
+	if *filterFlag {
+		slog.Info("running one-off ads filter")
+		eng := filter.New(st)
+		dropped, saved, err := eng.ProcessAllPending(ctx, 100)
+		if err != nil {
+			slog.Error("filter pending ads failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("filter completed", "dropped_or_intercepted", dropped, "jobs_created", saved)
+		return
+	}
+
+	if *rankFlag {
+		slog.Info("running one-off unranked jobs backfill")
+		cls := rank.New(st)
+		total, scored, err := cls.BackfillUnrankedJobs(ctx, 50)
+		if err != nil {
+			slog.Error("backfill unranked jobs failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("rank backfill completed", "total_evaluated", total, "matching_scored", scored)
 		return
 	}
 

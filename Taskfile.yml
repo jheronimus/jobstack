@@ -134,6 +134,19 @@ tasks:
       - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} tar -cz -C /home/user/.config jobstack" | tar -xz -C "$HOME/.config"
       - echo "Migration complete!"
 
+  migrate-to-server:
+    desc: Migrate local DB and session data to server devbox container
+    cmds:
+      - echo "Stopping any running daemon on remote {{.DEPLOY_REMOTE}}..."
+      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} pkill -x jobstack 2>/dev/null || true"
+      - echo "Backing up remote DB if present..."
+      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} bash -c 'if [ -f /home/user/.local/share/jobstack/jobstack.db ]; then cp /home/user/.local/share/jobstack/jobstack.db /home/user/.local/share/jobstack/jobstack.db.bak; fi'"
+      - echo "Syncing local jobstack data directory to remote {{.DEPLOY_REMOTE}}..."
+      - tar -cz --exclude='*.log' --exclude='*.pid' --exclude='*.bak' --exclude='*.db-shm' --exclude='*.db-wal' -C "$HOME/.local/share" jobstack | ssh {{.DEPLOY_REMOTE}} "docker exec -i {{.DEPLOY_DEVBOX}} tar -xz -C /home/user/.local/share"
+      - echo "Syncing local config to remote {{.DEPLOY_REMOTE}}..."
+      - if [ -d "$HOME/.config/jobstack" ]; then tar -cz -C "$HOME/.config" jobstack | ssh {{.DEPLOY_REMOTE}} "docker exec -i {{.DEPLOY_DEVBOX}} tar -xz -C /home/user/.config"; fi
+      - echo "Migration to {{.DEPLOY_REMOTE}} complete!"
+
   remote-update:
     desc: Pull latest main, rebuild, and hot-restart inside devbox on server.local
     cmds:

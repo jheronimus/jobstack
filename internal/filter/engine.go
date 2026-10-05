@@ -272,17 +272,15 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 				llmResp, err := CallLLMWithFailover(ctx, providers, effectivePrompt, string(userPromptBytes))
 				if err != nil {
 					slog.Error("chunk filter LLM call failed", "error", err)
-					var chunkIDs []string
-					for _, ad := range chunk {
-						chunkIDs = append(chunkIDs, ad.ID)
-					}
-					mu.Lock()
-					_ = e.st.MarkAdsProcessed(ctx, chunkIDs)
-					mu.Unlock()
 					continue
 				}
 
-				if llmResp == nil || len(llmResp.Items) == 0 {
+				if llmResp == nil {
+					slog.Warn("chunk filter LLM returned nil response")
+					continue
+				}
+
+				if len(llmResp.Items) == 0 {
 					var chunkIDs []string
 					for _, ad := range chunk {
 						chunkIDs = append(chunkIDs, ad.ID)

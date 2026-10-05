@@ -9,6 +9,7 @@ build/
 *.dylib
 coverage.out
 coverage.html
+.task/
 
 # Go workspace / vendor
 vendor/
