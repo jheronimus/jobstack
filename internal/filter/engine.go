@@ -245,7 +245,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		decideCtx, cancelDecide := context.WithTimeout(ctx, 5*time.Second)
 		decideAnswers, err := client.Decide(decideCtx, rawText, map[string]llmd.DecideQuestion{
 			"is_job": {
-				Type:         "choice",
+				Type:         "noul",
 				Instructions: "Является ли этот текст вакансией о найме или работе?",
 			},
 		})
