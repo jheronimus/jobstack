@@ -56,7 +56,6 @@ func (s *Scheduler) Start(ctx context.Context) {
 	lastFetchTime := time.Time{}
 	lastFilterTime := time.Time{}
 	lastHHRaiseTime := time.Time{}
-	lastHHRefreshTime := time.Time{}
 
 	for {
 		select {
@@ -118,22 +117,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 				}
 			}
 
-			// 3. HeadHunter Activity Refresh (~every 6 hours with jitter)
-			hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
-			if hhRefreshEnabled == "" {
-				hhRefreshEnabled, _ = s.st.GetSetting(ctx, "hh_auto_refresh")
-			}
-			if hhRefreshEnabled == "true" || hhRefreshEnabled == "1" {
-				if time.Since(lastHHRefreshTime) >= (6*time.Hour + getRandomJitter(45*time.Minute)) {
-					slog.Info("triggering scheduled HeadHunter activity refresh")
-					if err := s.RunHHRefreshOnce(ctx); err != nil {
-						slog.Warn("scheduled activity refresh notice", "error", err)
-					}
-					lastHHRefreshTime = now
-				}
-			}
-
-			// 4. Daily Digest check
+			// 3. Daily Digest check
 			scheduleTime, _ := s.st.GetSetting(ctx, "schedule")
 			if scheduleTime == "" {
 				scheduleTime = "11:00"
@@ -269,32 +253,6 @@ func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
 	}
 
 	slog.Info("scheduled HH resume raise finished", "discovered", res.Discovered, "actionable", res.Actionable, "raised", res.Raised)
-	return nil
-}
-
-// RunHHRefreshOnce executes the HeadHunter candidate activity refresh simulation.
-func (s *Scheduler) RunHHRefreshOnce(ctx context.Context) error {
-	spreadMinutesStr, _ := s.st.GetSetting(ctx, "hh_spread_minutes")
-	spreadMinutes, _ := strconv.Atoi(spreadMinutesStr)
-	if spreadMinutes <= 0 {
-		spreadMinutes = 15
-	}
-
-	automator := hh.New(s.st)
-
-	refreshCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
-
-	res, err := automator.Refresh(refreshCtx, spreadMinutes)
-	if err != nil {
-		return fmt.Errorf("hh refresh activity: %w", err)
-	}
-	if res == nil {
-		slog.Warn("skipping HH refresh: cookies not configured")
-		return nil
-	}
-
-	slog.Info("scheduled HH activity refresh finished", "initial", res.InitialPercent, "final", res.FinalPercent, "visited", res.PagesVisited)
 	return nil
 }
 

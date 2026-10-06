@@ -147,7 +147,6 @@ func TestRenderTabbedDashboard(t *testing.T) {
 		"Ранжирование",
 		"Сбор и отправка дайджеста",
 		"Авто-поднятие резюме на HH",
-		"Симуляция активности на HH",
 	}
 
 	for _, fragment := range expectedFragments {
@@ -224,7 +223,6 @@ func TestRenderSettingsTabs(t *testing.T) {
 				"hh_cookies",
 				"hh_queries",
 				"hh_raise_enabled",
-				"hh_refresh_enabled",
 				"Поднять резюме сейчас",
 			},
 		},

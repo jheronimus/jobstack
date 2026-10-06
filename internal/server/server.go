@@ -77,7 +77,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/rank", s.handleRank)
 	s.mux.HandleFunc("POST /api/trigger-digest", s.handleTriggerDigest)
 	s.mux.HandleFunc("POST /api/hh/raise", s.handleHHRaise)
-	s.mux.HandleFunc("POST /api/hh/refresh", s.handleHHRefresh)
 	s.mux.HandleFunc("GET /api/hh/auth/status", s.handleHeadHunterAuthStatus)
 	s.mux.HandleFunc("GET /api/ai/status", s.handleAIStatus)
 	s.mux.HandleFunc("GET /api/telegram/auth/status", s.handleTelegramAuthStatus)

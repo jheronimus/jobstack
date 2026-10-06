@@ -45,9 +45,6 @@ type ReportViewData struct {
 	HHStatusBadgeText      string
 	HHStatusMessage        string
 	HHRaiseEnabled         bool
-	HHRefreshEnabled       bool
-	HHRefreshTargetPercent int
-	HHCurrentActivity      int
 	PendingAdsCount        int
 	TotalJobsCount         int
 	UnrankedJobsCount      int
@@ -61,7 +58,6 @@ type ReportViewData struct {
 	TaskRank       TaskStatusItem
 	TaskDigest     TaskStatusItem
 	TaskHHRaise    TaskStatusItem
-	TaskHHRefresh  TaskStatusItem
 
 	// Digest Tab
 	HasDigest        bool
@@ -173,12 +169,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
 	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
-	hhRefreshEnabled, _ := s.st.GetSetting(ctx, "hh_refresh_enabled")
-	hhRefreshTargetPercentStr, _ := s.st.GetSetting(ctx, "hh_refresh_target_percent")
-	hhRefreshTargetPercent, _ := strconv.Atoi(hhRefreshTargetPercentStr)
-	if hhRefreshTargetPercent <= 0 {
-		hhRefreshTargetPercent = 90
-	}
 
 	automator := hh.New(s.st)
 	hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
@@ -249,14 +239,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	schedRank := tasksMap["rank"]
 	schedDigest := tasksMap["digest"]
 	schedHHRaise := tasksMap["hh_raise"]
-	schedHHRefresh := tasksMap["hh_refresh"]
-
-	// HH Current Activity
-	hhLastActivityStr, _ := s.st.GetSetting(ctx, "hh_last_activity_percent")
-	hhCurrentActivity, _ := strconv.Atoi(hhLastActivityStr)
-	if hhCurrentActivity == 0 && schedHHRefresh.LastCount > 0 {
-		hhCurrentActivity = schedHHRefresh.LastCount
-	}
 
 	lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
 
@@ -270,7 +252,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	}
 	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, fmt.Sprintf("отправлено %d вакансий", totalDigestJobs), 26*time.Hour, now)
 	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято резюме", 5*time.Hour, now)
-	taskHHRefresh := buildTaskStatus(schedHHRefresh, nil, fmt.Sprintf("активность %d%%", hhCurrentActivity), 7*time.Hour, now)
 
 	return ReportViewData{
 		ActiveTab:              activeTab,
@@ -291,9 +272,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHStatusBadgeText:      hhBadgeText,
 		HHStatusMessage:        hhStatus.Message,
 		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
-		HHRefreshEnabled:       hhRefreshEnabled == "true" || hhRefreshEnabled == "1",
-		HHRefreshTargetPercent: hhRefreshTargetPercent,
-		HHCurrentActivity:      hhCurrentActivity,
 		PendingAdsCount:        pendingCount,
 		TotalJobsCount:         totalJobs,
 		UnrankedJobsCount:      unrankedJobs,
@@ -306,7 +284,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		TaskRank:       taskRank,
 		TaskDigest:     taskDigest,
 		TaskHHRaise:    taskHHRaise,
-		TaskHHRefresh:  taskHHRefresh,
 
 		HasDigest:        hasDigest || totalDigestJobs > 0,
 		LastDigestTime:   lastDigestTime,

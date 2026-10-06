@@ -66,11 +66,6 @@
             </span>
           </div>
           <div class="status-message">
-            {{ if .HHCurrentActivity }}
-              Активность: <strong>{{ .HHCurrentActivity }}%</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>
-            {{ else }}
-              Активность: <strong>не проверена</strong> (цель {{ .HHRefreshTargetPercent }}%)<br>
-            {{ end }}
             Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
           </div>
         </div>
@@ -181,22 +176,6 @@
                   <span class="status-badge error">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
                 {{ else }}
                   <span class="status-badge ok">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
-                {{ end }}
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Симуляция активности на HH</strong></td>
-              <td>~Раз в 6 часов</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh/refresh" hx-target="#action-banner">▶</button>
-              </td>
-              <td>
-                {{ if .TaskHHRefresh.NeverRan }}
-                  <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskHHRefresh.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskHHRefresh.LastRunAgo }}: {{ .TaskHHRefresh.LastResult }}</span>
-                {{ else }}
-                  <span class="status-badge ok">{{ .TaskHHRefresh.LastRunAgo }}: {{ .TaskHHRefresh.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -341,22 +320,9 @@
           </label>
         </div>
 
-        <div class="form-row">
-          <label class="checkbox-row">
-            <input type="checkbox" name="hh_refresh_enabled" value="true" {{ if .HHRefreshEnabled }}checked{{ end }}>
-            Включить фоновую прокачку активности (~раз в 6 часов)
-          </label>
-        </div>
-
-        <div class="form-row">
-          <label>Целевой процент активности (%)</label>
-          <input type="number" name="hh_refresh_target_percent" value="{{ .HHRefreshTargetPercent }}" min="50" max="100" style="max-width: 150px;">
-        </div>
-
         <div class="btn-group" style="margin-top: 1.5rem;">
           <button type="submit" class="btn">Сохранить настройки HeadHunter</button>
           <button type="button" class="btn btn-secondary" hx-post="api/hh/raise" hx-target="#action-banner">Поднять резюме сейчас</button>
-          <button type="button" class="btn btn-secondary" hx-post="api/hh/refresh" hx-target="#action-banner">Прокачать активность сейчас</button>
           <button type="button" class="btn btn-secondary" hx-post="api/fetch-hh" hx-target="#action-banner">Собрать вакансии</button>
         </div>
       </form>

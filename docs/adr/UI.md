@@ -12,7 +12,7 @@ The WebUI uses a clean 5-tab navigation model rendered with Go `html/template` a
    - **Dashboard**: Component health status grid (AI Gateway, Telegram MTProto session, HeadHunter session/automation, Queue and database counts) + Scheduler execution table with on-demand `[▶ Run now]` actions for each pipeline stage.
    - **Digest**: Full untruncated latest digest reader displaying candidate vacancies grouped by tier (`⭐ Рекомендую`, `👍 Можно рассмотреть`, `📁 На всякий случай`) with role, company, salary, work format, fit reasons, and direct links to source postings. Includes expandable raw Telegram HTML view.
    - **Telegram**: MTProto client QR code and phone code authentication, monitored channel sources and folders count, Bot token and recipient chat ID settings.
-   - **HeadHunter**: Session cookies, search queries list, resume auto-raise and activity refresh automation controls, and manual execution triggers.
+   - **HeadHunter**: Session cookies, search queries list, resume auto-raise automation controls, and manual execution triggers.
    - **AI Settings**: Local llmd daemon endpoint, target criteria (look for), disqualifiers (avoid), and minimum digest score threshold.
 
 2. **URL-Based Persistent Navigation**:

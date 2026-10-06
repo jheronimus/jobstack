@@ -33,24 +33,6 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `<div class="status-banner success-banner">Результат поднятия резюме: %s</div>`, template.HTMLEscapeString(res.Message))
 }
 
-func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	automator := hh.New(s.st)
-
-	res, err := automator.Refresh(ctx, 1)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка прокачки активности: %s</div>`, template.HTMLEscapeString(err.Error()))
-		return
-	}
-	if res == nil {
-		fmt.Fprint(w, `<div class="status-banner error-banner">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
-		return
-	}
-
-	fmt.Fprintf(w, `<div class="status-banner success-banner">Результат прокачки активности: %s</div>`, template.HTMLEscapeString(res.Message))
-}
-
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		fetchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

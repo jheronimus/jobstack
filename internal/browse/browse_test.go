@@ -2,14 +2,12 @@ package browse_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"jobstack/internal/browse"
-	"jobstack/internal/db"
 )
 
 func TestHumanSession_WarmupAndHeaders(t *testing.T) {
@@ -98,101 +96,6 @@ func TestRaiseResumes_Success(t *testing.T) {
 	}
 	if !raiseCalled {
 		t.Error("expected raise HTTP call to be executed")
-	}
-}
-
-func TestRefreshActivity_ReachesTarget(t *testing.T) {
-	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	activityScore := 80
-	visitedVacancies := 0
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.URL.Path == "/" {
-			_, _ = fmt.Fprintf(w, `<html><body><div data-qa="activity-card">Ваша активность %d%%</div></body></html>`, activityScore)
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/vacancy/") {
-			visitedVacancies++
-			activityScore += 10
-			_, _ = w.Write([]byte(`<html><body>Vacancy Detail Page</body></html>`))
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/search/vacancy") {
-			_, _ = w.Write([]byte(`
-			<html><body>
-				<a href="/vacancy/10001">Job 1</a>
-				<a href="/vacancy/10002">Job 2</a>
-				<a href="/vacancy/10003">Job 3</a>
-			</body></html>
-			`))
-			return
-		}
-		_, _ = w.Write([]byte(`<html><body>Default Page</body></html>`))
-	}))
-	defer server.Close()
-
-	session := browse.NewHumanSession(browse.SessionConfig{
-		BaseURL:   server.URL,
-		Cookies:   "hhtoken=token",
-		FastSleep: true,
-	})
-
-	res, err := session.RefreshActivity(ctx, st, 100, 1, []string{"product manager"})
-	if err != nil {
-		t.Fatalf("RefreshActivity failed: %v", err)
-	}
-
-	if res.InitialPercent != 80 {
-		t.Errorf("expected initial percent 80, got %d", res.InitialPercent)
-	}
-	if res.FinalPercent < 100 {
-		t.Errorf("expected final percent >= 100, got %d", res.FinalPercent)
-	}
-	if visitedVacancies < 2 {
-		t.Errorf("expected at least 2 vacancy visits, got %d", visitedVacancies)
-	}
-}
-
-func TestGetActivity_JSONAndDOMFormats(t *testing.T) {
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`
-		<html>
-		<head></head>
-		<body>
-			<div data-qa="activity-card">
-				<span data-qa="activity-score">95%</span>
-			</div>
-			<script>
-				window.state = {"applicantActivity":{"userActivityScore":95,"userActivityScoreChange":0}};
-			</script>
-		</body>
-		</html>
-		`))
-	}))
-	defer server.Close()
-
-	session := browse.NewHumanSession(browse.SessionConfig{
-		BaseURL:   server.URL,
-		Cookies:   "hhtoken=token",
-		FastSleep: true,
-	})
-
-	pct, err := session.GetActivity(ctx)
-	if err != nil {
-		t.Fatalf("GetActivity failed: %v", err)
-	}
-	if pct != 95 {
-		t.Errorf("expected activity percent 95, got %d", pct)
 	}
 }
 
