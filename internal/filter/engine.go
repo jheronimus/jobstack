@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -390,65 +389,19 @@ func ExtractFallbackBody(text string) string {
 }
 
 type extractedJobFields struct {
-	Title     string
-	Company   string
-	WorkMode  string
-	Summary   string
-	Score     float64
-	FitReason string
+	Title     string  `json:"title"`
+	Company   string  `json:"company"`
+	WorkMode  string  `json:"work_mode"`
+	Summary   string  `json:"summary"`
+	Score     float64 `json:"score"`
+	FitReason string  `json:"fit_reason"`
 }
 
 func parseExtractedJSON(raw string) (extractedJobFields, error) {
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimPrefix(raw, "```json")
-	raw = strings.TrimPrefix(raw, "```")
-	raw = strings.TrimSuffix(raw, "```")
-	raw = strings.TrimSpace(raw)
-
-	start := strings.Index(raw, "{")
-	if start != -1 {
-		raw = raw[start:]
-	}
-
-	var rawMap map[string]any
-	dec := json.NewDecoder(strings.NewReader(raw))
-	if err := dec.Decode(&rawMap); err != nil {
+	var res extractedJobFields
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &res); err != nil {
 		return extractedJobFields{}, err
 	}
-
-	var res extractedJobFields
-	if t, ok := rawMap["title"].(string); ok {
-		res.Title = t
-	}
-	if c, ok := rawMap["company"].(string); ok {
-		res.Company = c
-	}
-	if wm, ok := rawMap["work_mode"].(string); ok {
-		res.WorkMode = wm
-	}
-	if fr, ok := rawMap["fit_reason"].(string); ok {
-		res.FitReason = fr
-	}
-	if s, ok := rawMap["score"].(float64); ok {
-		res.Score = s
-	} else if sStr, ok := rawMap["score"].(string); ok {
-		res.Score, _ = strconv.ParseFloat(sStr, 64)
-	}
-
-	if sum, ok := rawMap["summary"].(string); ok && strings.TrimSpace(sum) != "" {
-		res.Summary = sum
-	} else if sum, ok := rawMap["short_bulleted_responsibilities_summary"].(string); ok {
-		res.Summary = sum
-	} else if bullets, ok := rawMap["short_bullets"].([]any); ok {
-		var lines []string
-		for _, b := range bullets {
-			if bStr, ok := b.(string); ok && strings.TrimSpace(bStr) != "" {
-				lines = append(lines, "- "+strings.TrimSpace(bStr))
-			}
-		}
-		res.Summary = strings.Join(lines, "\n")
-	}
-
 	return res, nil
 }
 

@@ -87,15 +87,6 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 	}
 
 	cleanText := strings.TrimSpace(resp.Text)
-	cleanText = strings.TrimPrefix(cleanText, "```json")
-	cleanText = strings.TrimPrefix(cleanText, "```")
-	cleanText = strings.TrimSuffix(cleanText, "```")
-	cleanText = strings.TrimSpace(cleanText)
-	start := strings.Index(cleanText, "{")
-	if start != -1 {
-		cleanText = cleanText[start:]
-	}
-
 	var evalResp struct {
 		Evaluations []struct {
 			ID        string  `json:"id"`
@@ -106,8 +97,7 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 		} `json:"evaluations"`
 	}
 
-	dec := json.NewDecoder(strings.NewReader(cleanText))
-	if err := dec.Decode(&evalResp); err != nil {
+	if err := json.Unmarshal([]byte(cleanText), &evalResp); err != nil {
 		return nil, fmt.Errorf("unmarshal rank evaluations: %w (raw: %s)", err, cleanText)
 	}
 
