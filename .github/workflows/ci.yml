@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [go-rewrite, main]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -27,13 +27,14 @@ jobs:
           go-version-file: "go.mod"
           cache: true
 
-      - name: Install just
-        uses: taiki-e/install-action@v2
+      - name: Install task
+        uses: arduino/setup-task@v2
         with:
-          tool: just
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run verification checks
-        run: just validate
+        run: task validate
 
   image:
     runs-on: ubuntu-latest
@@ -56,14 +57,12 @@ jobs:
           docker build \
             -f deploy/Dockerfile \
             -t "$IMAGE:latest" \
-            -t "$IMAGE:go-rewrite" \
             -t "$IMAGE:sha-${SHORT_SHA:0:7}" \
             .
 
       - name: Push to GHCR
         run: |
           docker push "$IMAGE:sha-${SHORT_SHA:0:7}"
-          docker push "$IMAGE:go-rewrite"
           docker push "$IMAGE:latest"
 
       - name: Smoke test (boot + /healthz)
