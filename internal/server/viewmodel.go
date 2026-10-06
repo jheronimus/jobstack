@@ -199,7 +199,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	// AI llmd Daemon & Provider info
 	endpoint := llm.GetEndpoint(ctx, s.st)
-	aiCtx, cancelAI := context.WithTimeout(ctx, 3*time.Second)
+	aiCtx, cancelAI := context.WithTimeout(ctx, 10*time.Second)
 	aiHealth := llm.CheckHealth(aiCtx, endpoint)
 	cancelAI()
 

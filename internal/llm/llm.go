@@ -35,7 +35,7 @@ func CheckHealth(ctx context.Context, endpoint string) HealthStatus {
 	}
 	endpoint = strings.TrimRight(endpoint, "/")
 
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 	if err != nil {
 		return HealthStatus{

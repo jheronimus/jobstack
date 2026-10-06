@@ -25,11 +25,6 @@ var (
 
 // RaiseResumes visits /applicant/my_resumes and clicks all actionable raise buttons with human delays.
 func (s *HumanSession) RaiseResumes(ctx context.Context) (*RaiseResult, error) {
-	if HasBrowserBinary() && s.cfg.Cookies != "" && !s.cfg.FastSleep {
-		slog.Info("Chromium binary detected, delegating to headless browser for captcha-safe execution")
-		return RaiseResumesBrowser(ctx, s.cfg.Cookies)
-	}
-
 	slog.Info("starting HeadHunter resume raise automation via HTTP session")
 
 	if err := s.Warmup(ctx); err != nil {
