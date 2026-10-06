@@ -262,7 +262,7 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			}
 		}
 
-		// 5. System 2 (Qwen3 0.6B): Combined Normalization & Scoring
+		// 5. System 2 (Qwen3.5 0.8B): Combined Normalization & Scoring
 		promptText := rawText
 		if runes := []rune(promptText); len(runes) > 2500 {
 			promptText = string(runes[:2500])

@@ -224,7 +224,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	}
 
 	providerName := "llmd"
-	modelName := "Laya NLI + Qwen3 0.6B"
+	modelName := "Laya NLI + Qwen3.5 0.8B"
 	var providerID int64
 	var apiKey string
 
