@@ -151,8 +151,8 @@ tasks:
     desc: Deploy latest binary and restart jobstack container on server.local
     cmds:
       - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack-linux ./cmd/jobstack
-      - scp bin/jobstack-linux {{.DEPLOY_REMOTE}}:/home/user/projects/jobstack/bin/jobstack-linux
-      - ssh {{.DEPLOY_REMOTE}} "cd /home/user/projects/jobstack && git pull && cd deploy && docker compose up -d"
+      - scp bin/jobstack-linux {{.DEPLOY_REMOTE}}:/home/user/projects/jobstack/bin/jobstack-linux.tmp
+      - ssh {{.DEPLOY_REMOTE}} "mv -f /home/user/projects/jobstack/bin/jobstack-linux.tmp /home/user/projects/jobstack/bin/jobstack-linux && cd /home/user/projects/jobstack && git pull && cd deploy && docker compose restart"
       - echo "Jobstack updated and restarted on {{.DEPLOY_REMOTE}}!"
 
   remote-shell:
