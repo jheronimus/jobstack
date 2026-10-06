@@ -11,10 +11,8 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
-	"jobstack/internal/filter"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
-	"jobstack/internal/rank"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -37,10 +35,6 @@ type ReportViewData struct {
 	AIStatusBadgeText      string
 	AIStatusMessage        string
 	AIModel                string
-	AIProviderID           int64
-	AIProvider             string
-	AIEndpoint             string
-	AIAPIKey               string
 	TelegramSessionActive  bool
 	TelegramSessionPath    string
 	TelegramChannelsCount  int
@@ -94,13 +88,6 @@ type ReportViewData struct {
 	AIAvoid       string
 	AIMinScore    string
 	LLMDEndpoint  string
-	TargetRoles   string
-	TargetDomains string
-	MinSalary     string
-	WorkMode      string
-	ScoringRubric string
-	FilterPrompt  string
-	RankPrompt    string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -223,10 +210,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		aiBadgeText = "ОК"
 	}
 
-	providerName := "llmd"
 	modelName := "Laya NLI + Qwen3.5 0.8B"
-	var providerID int64
-	var apiKey string
 
 	// Settings
 	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
@@ -237,11 +221,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	if schedule == "" {
 		schedule = "11:00"
 	}
-	targetRoles, _ := s.st.GetSetting(ctx, "target_roles")
-	targetDomains, _ := s.st.GetSetting(ctx, "target_domains")
-	minSalary, _ := s.st.GetSetting(ctx, "min_salary")
-	workMode, _ := s.st.GetSetting(ctx, "work_mode")
-	scoringRubric, _ := s.st.GetSetting(ctx, "scoring_rubric")
 	aiLookFor, _ := s.st.GetSetting(ctx, "ai_look_for")
 	if aiLookFor == "" {
 		aiLookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
@@ -253,15 +232,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	aiMinScore, _ := s.st.GetSetting(ctx, "ai_min_score")
 	if aiMinScore == "" {
 		aiMinScore = "70"
-	}
-
-	filterPrompt, _ := s.st.GetSetting(ctx, "filter_prompt")
-	if filterPrompt == "" {
-		filterPrompt = filter.DefaultFilterPrompt
-	}
-	rankPrompt, _ := s.st.GetSetting(ctx, "rank_prompt")
-	if rankPrompt == "" {
-		rankPrompt = rank.DefaultRankPrompt
 	}
 
 	nextHours := calculateHoursUntil(now, schedule)
@@ -311,10 +281,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AIStatusBadgeText:      aiBadgeText,
 		AIStatusMessage:        aiHealth.Message,
 		AIModel:                modelName,
-		AIProviderID:           providerID,
-		AIProvider:             providerName,
-		AIEndpoint:             endpoint,
-		AIAPIKey:               apiKey,
 		TelegramSessionActive:  tgStatus.IsAuthorized,
 		TelegramSessionPath:    tgStatus.SessionPath,
 		TelegramChannelsCount:  tgChannelsCount,
@@ -363,13 +329,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AIAvoid:       aiAvoid,
 		AIMinScore:    aiMinScore,
 		LLMDEndpoint:  endpoint,
-		TargetRoles:   targetRoles,
-		TargetDomains: targetDomains,
-		MinSalary:     minSalary,
-		WorkMode:      workMode,
-		ScoringRubric: scoringRubric,
-		FilterPrompt:  filterPrompt,
-		RankPrompt:    rankPrompt,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,

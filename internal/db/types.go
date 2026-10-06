@@ -162,18 +162,6 @@ type Digest struct {
 	Status     string    `json:"status"`
 }
 
-// Provider represents an LLM endpoint configuration with priority failover.
-type Provider struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Endpoint  string    `json:"endpoint"`
-	Model     string    `json:"model"`
-	APIKey    string    `json:"api_key"`
-	Priority  int       `json:"priority"`
-	IsActive  bool      `json:"is_active"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
 // ScheduleItem represents an automated background task schedule.
 type ScheduleItem struct {
 	TaskName      string     `json:"task_name"`

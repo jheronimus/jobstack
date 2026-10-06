@@ -6,8 +6,7 @@ services:
       dockerfile: deploy/Dockerfile
     container_name: ${DEPLOY_CONTAINER:-jobstack}
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    network_mode: host
     volumes:
       - ${DEPLOY_DATA_DIR:-/home/user/.local/share/jobstack}:/var/lib/jobstack
       - ${DEPLOY_CONFIG_DIR:-/home/user/.config/jobstack}:/etc/jobstack

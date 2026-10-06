@@ -14,20 +14,17 @@ import (
 )
 
 // CallRankLLM evaluates a batch of jobs against user criteria using llmd System 2.
-func CallRankLLM(ctx context.Context, st *db.Store, criteria UserCriteria, jobs []db.Job) (*EvaluationResponse, error) {
+func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationResponse, error) {
 	client := llm.NewClient(ctx, st)
 	defer func() { _ = client.Close() }()
 
 	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
-	if lookFor == "" {
-		lookFor = criteria.TargetRoles + ", " + criteria.TargetDomains
-	}
-	if strings.TrimSpace(lookFor) == "," || strings.TrimSpace(lookFor) == "" {
+	if strings.TrimSpace(lookFor) == "" {
 		lookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
 	}
 
 	avoid, _ := st.GetSetting(ctx, "ai_avoid")
-	if avoid == "" {
+	if strings.TrimSpace(avoid) == "" {
 		avoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
 	}
 
@@ -116,19 +113,13 @@ func CallRankLLM(ctx context.Context, st *db.Store, criteria UserCriteria, jobs 
 
 	out := &EvaluationResponse{}
 	for _, e := range evalResp.Evaluations {
-		score := int(e.Score)
-		fit := "no"
-		if score >= 70 {
-			fit = "yes"
-		}
 		reason := e.FitReason
 		if reason == "" {
 			reason = e.Rationale
 		}
 		out.Evaluations = append(out.Evaluations, EvaluationItem{
 			AdsID:     e.ID,
-			Score:     score,
-			Fit:       fit,
+			Score:     int(e.Score),
 			FitReason: reason,
 			Concerns:  e.Concerns,
 		})

@@ -22,13 +22,13 @@ live in a unified local SQLite store.
 
 | Package | Role |
 |---|---|
-| `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `providers`, `schedule`) |
+| `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `schedule`, `verdicts`) |
 | `internal/fetch` | Raw ad ingestion adapters (Telegram MTProto + HeadHunter search) & feed coordination |
 | `internal/browse` | Headless browser automation (human session warmup, jitter, Chrome DevTools) |
 | `internal/hh` | HeadHunter applicant automation (resume raise, activity refresh, cookie auth) |
 | `internal/filter` | Rule-based filtering, heuristic extraction (salary, mode), LLM normalization |
-| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and provider fallback |
-| `internal/llm` | Shared OpenAI-compatible LLM adapter with provider failover and JSON decode |
+| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and llmd System 2 |
+| `internal/llm` | llmd client adapter, health checks, and connection management |
 | `internal/pipeline` | Deep Filter → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
 | `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |

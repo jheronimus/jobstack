@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 )
 
 const schemaDDL = `
@@ -58,19 +57,6 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS providers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    endpoint TEXT NOT NULL,
-    model TEXT NOT NULL,
-    api_key TEXT NOT NULL,
-    priority INTEGER NOT NULL DEFAULT 1,
-    is_active INTEGER NOT NULL DEFAULT 1,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_providers_priority ON providers(priority ASC) WHERE is_active = 1;
-
 CREATE TABLE IF NOT EXISTS schedule (
     task_name TEXT PRIMARY KEY,
     period TEXT NOT NULL,
@@ -121,47 +107,18 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 
 	const defaultSettings = `
 	INSERT INTO settings (key, value, updated_at) VALUES
-		('target_roles', '', datetime('now')),
-		('target_domains', '', datetime('now')),
-		('min_salary', '0', datetime('now')),
-		('work_mode', 'any', datetime('now')),
-		('system_prompt', '', datetime('now')),
-		('scoring_rubric', '', datetime('now')),
-		('schedule', '09:00', datetime('now')),
+		('schedule', '11:00', datetime('now')),
 		('telegram_token', '', datetime('now')),
 		('telegram_chat_id', '', datetime('now')),
-		('hh_queries', '', datetime('now'))
+		('hh_queries', '', datetime('now')),
+		('ai_look_for', 'Product Management, Marketing, Content, Growth, Tech/Digital roles', datetime('now')),
+		('ai_avoid', 'Software Engineering, DevOps, MLM, crypto scams, cold outreach sales', datetime('now')),
+		('ai_min_score', '70', datetime('now')),
+		('llmd_endpoint', 'http://127.0.0.1:8080', datetime('now'))
 	ON CONFLICT(key) DO NOTHING;
 	`
 	if _, err := db.ExecContext(ctx, defaultSettings); err != nil {
 		return fmt.Errorf("init default settings: %w", err)
-	}
-
-	// Migrate legacy setting keys and drop obsolete prompts
-	const migrateSettings = `
-	UPDATE settings SET key = 'filter_prompt' WHERE key = 'normalization_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'filter_prompt');
-	UPDATE settings SET key = 'rank_prompt' WHERE key = 'classification_prompt' AND NOT EXISTS (SELECT 1 FROM settings s2 WHERE s2.key = 'rank_prompt');
-	DELETE FROM settings WHERE key IN ('normalization_prompt', 'classification_prompt', 'digest_template', 'digest_prompt');
-	`
-	_, _ = db.ExecContext(ctx, migrateSettings)
-
-	// Strip legacy embedded JSON schemas from stored filter_prompt and rank_prompt
-	type promptKV struct{ k, v string }
-	var toClean []promptKV
-	if promptRows, err := db.QueryContext(ctx, "SELECT key, value FROM settings WHERE key IN ('filter_prompt', 'rank_prompt');"); err == nil {
-		for promptRows.Next() {
-			var item promptKV
-			if err := promptRows.Scan(&item.k, &item.v); err == nil {
-				toClean = append(toClean, item)
-			}
-		}
-		_ = promptRows.Close()
-	}
-	for _, item := range toClean {
-		if idx := strings.Index(item.v, "Верни только JSON"); idx > 0 {
-			cleaned := strings.TrimSpace(item.v[:idx])
-			_, _ = db.ExecContext(ctx, "UPDATE settings SET value = ?, updated_at = datetime('now') WHERE key = ?;", cleaned, item.k)
-		}
 	}
 
 	const defaultSchedule = `

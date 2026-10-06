@@ -71,24 +71,7 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 ```
 
-### 5. `providers` (LLM Providers & Failover)
-Stores configured LLM endpoints with priority ordering for automated failover.
-
-```sql
-CREATE TABLE IF NOT EXISTS providers (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    endpoint TEXT NOT NULL,
-    model TEXT NOT NULL,
-    api_key TEXT NOT NULL,
-    priority INTEGER NOT NULL DEFAULT 1, -- Lower number = higher priority
-    is_active INTEGER NOT NULL DEFAULT 1,
-    updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_providers_priority ON providers(priority ASC) WHERE is_active = 1;
-```
-
-### 6. `schedule` (Task Execution Schedule)
+### 5. `schedule` (Task Execution Schedule)
 Defines execution frequency and timing for background tasks.
 
 ```sql

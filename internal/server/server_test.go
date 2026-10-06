@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,23 +21,14 @@ func setupTestStore(t *testing.T) *db.Store {
 	}
 
 	// 1. Configure settings
-	_ = st.SetSetting(ctx, "filter_prompt", "Extract job fields into JSON")
-	_ = st.SetSetting(ctx, "rank_prompt", "Score job relevance 1-100")
 	_ = st.SetSetting(ctx, "schedule", "09:00")
 	_ = st.SetSetting(ctx, "telegram_channels", `["chan1", "chan2"]`)
 	_ = st.SetSetting(ctx, "hh_queries", "product manager\nмаркетолог")
+	_ = st.SetSetting(ctx, "ai_look_for", "Product Manager")
+	_ = st.SetSetting(ctx, "ai_avoid", "DevOps")
+	_ = st.SetSetting(ctx, "ai_min_score", "70")
 
-	// 2. Configure active provider
-	_ = st.SaveProvider(ctx, db.Provider{
-		Name:     "OpenCode Go",
-		Endpoint: "https://opencode.ai/zen/go/v1",
-		Model:    "ox-alpha-free",
-		APIKey:   "sk-test",
-		Priority: 1,
-		IsActive: true,
-	})
-
-	// 3. Save sample raw ads
+	// 2. Save sample raw ads
 	rawAds := []db.RawAd{
 		{
 			ID:          "tg:1001:1",
@@ -266,85 +256,6 @@ func TestRenderSettingsTabs(t *testing.T) {
 				t.Errorf("tab %q missing expected fragment %q", tc.tab, fragment)
 			}
 		}
-	}
-}
-
-func TestPromptInlineEditor(t *testing.T) {
-	st := setupTestStore(t)
-	defer func() { _ = st.Close() }()
-
-	srv := server.New(st, server.Config{
-		ConfigDir: t.TempDir(),
-	})
-
-	// 1. GET inline form
-	req := httptest.NewRequest(http.MethodGet, "/settings/prompt?key=filter_prompt", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200 on GET /settings/prompt, got %d", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "Extract job fields into JSON") {
-		t.Errorf("expected prompt text in form, got: %s", rec.Body.String())
-	}
-
-	// 2. POST update
-	form := url.Values{}
-	form.Set("key", "filter_prompt")
-	form.Set("value", "Updated prompt text for testing")
-
-	postReq := httptest.NewRequest(http.MethodPost, "/settings/prompt", strings.NewReader(form.Encode()))
-	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postRec := httptest.NewRecorder()
-
-	srv.ServeHTTP(postRec, postReq)
-
-	if postRec.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200 on POST /settings/prompt, got %d", postRec.Code)
-	}
-
-	// Verify database setting was updated
-	updatedVal, err := st.GetSetting(context.Background(), "filter_prompt")
-	if err != nil {
-		t.Fatalf("failed to get setting: %v", err)
-	}
-	if updatedVal != "Updated prompt text for testing" {
-		t.Errorf("expected updated setting value, got %q", updatedVal)
-	}
-}
-
-func TestProviderSave(t *testing.T) {
-	st := setupTestStore(t)
-	defer func() { _ = st.Close() }()
-
-	srv := server.New(st, server.Config{
-		ConfigDir: t.TempDir(),
-	})
-
-	form := url.Values{}
-	form.Set("name", "Custom AI")
-	form.Set("endpoint", "https://api.custom.com/v1")
-	form.Set("model", "custom-model")
-	form.Set("api_key", "sk-custom")
-
-	postReq := httptest.NewRequest(http.MethodPost, "/api/providers/save", strings.NewReader(form.Encode()))
-	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postRec := httptest.NewRecorder()
-
-	srv.ServeHTTP(postRec, postReq)
-
-	if postRec.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200 on POST /api/providers/save, got %d", postRec.Code)
-	}
-
-	if !strings.Contains(postRec.Body.String(), "Custom AI") {
-		t.Errorf("expected success banner with provider name, got: %s", postRec.Body.String())
-	}
-
-	providers, err := st.GetActiveProviders(context.Background())
-	if err != nil || len(providers) == 0 || providers[0].Name != "Custom AI" {
-		t.Errorf("expected active provider 'Custom AI' in store, got %v (err %v)", providers, err)
 	}
 }
 
