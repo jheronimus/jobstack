@@ -223,17 +223,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		aiBadgeText = "ОК"
 	}
 
-	providers, _ := s.st.GetActiveProviders(ctx)
 	providerName := "llmd"
-	modelName := "qwen3:0.6b"
+	modelName := "Laya NLI + Qwen3 0.6B"
 	var providerID int64
 	var apiKey string
-	if len(providers) > 0 {
-		providerID = providers[0].ID
-		providerName = providers[0].Name
-		modelName = providers[0].Model
-		apiKey = providers[0].APIKey
-	}
 
 	// Settings
 	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")

@@ -342,11 +342,9 @@ func TestProviderSave(t *testing.T) {
 		t.Errorf("expected success banner with provider name, got: %s", postRec.Body.String())
 	}
 
-	dashReq := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
-	dashRec := httptest.NewRecorder()
-	srv.ServeHTTP(dashRec, dashReq)
-	if !strings.Contains(dashRec.Body.String(), "Custom AI") {
-		t.Errorf("expected dashboard tab to show newly saved provider 'Custom AI', got: %s", dashRec.Body.String())
+	providers, err := st.GetActiveProviders(context.Background())
+	if err != nil || len(providers) == 0 || providers[0].Name != "Custom AI" {
+		t.Errorf("expected active provider 'Custom AI' in store, got %v (err %v)", providers, err)
 	}
 }
 

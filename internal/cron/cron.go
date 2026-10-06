@@ -215,12 +215,16 @@ func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
 	ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
 	now := time.Now().UTC()
 
-	tgCtx, cancelTG := context.WithTimeout(ctx, 3*time.Minute)
+	tgCtx, cancelTG := context.WithTimeout(ctx, 5*time.Minute)
 	tgCount, tgErr := ing.FetchTelegram(tgCtx, 50)
 	cancelTG()
 	if tgErr != nil {
 		slog.Warn("telegram fetch error", "error", tgErr)
-		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, "error", tgErr.Error(), 0)
+		msg := tgErr.Error()
+		if tgCount > 0 {
+			msg = fmt.Sprintf("+%d постов (прервано: %v)", tgCount, tgErr)
+		}
+		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, "error", msg, tgCount)
 	} else {
 		status := "success"
 		if tgCount == 0 {

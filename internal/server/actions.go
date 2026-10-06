@@ -53,7 +53,7 @@ func (s *Server) handleHHRefresh(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 	go func() {
-		fetchCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 
 		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
@@ -61,7 +61,11 @@ func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		if err != nil {
 			slog.Warn("telegram on-demand fetch error", "error", err)
-			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, "error", err.Error(), 0)
+			msg := err.Error()
+			if count > 0 {
+				msg = fmt.Sprintf("+%d постов (прервано: %v)", count, err)
+			}
+			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, "error", msg, count)
 		} else {
 			status := "success"
 			if count == 0 {

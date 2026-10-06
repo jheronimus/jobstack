@@ -32,14 +32,14 @@
         <!-- AI Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">LLM</span>
+            <span class="status-title">LLM (llmd)</span>
             <span class="status-badge {{ .AIStatusBadgeClass }}">
               {{ .AIStatusBadgeText }}
             </span>
           </div>
           <div class="status-message">
-            Модель: <strong>{{ .AIModel }}</strong><br>
-            Провайдер: <strong>{{ .AIProvider }}</strong>
+            Сервис: <strong>{{ .LLMDEndpoint }}</strong><br>
+            Модели: <strong>{{ .AIModel }}</strong>
           </div>
         </div>
 
