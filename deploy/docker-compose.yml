@@ -10,6 +10,7 @@ services:
     volumes:
       - ${DEPLOY_DATA_DIR:-/home/user/.local/share/jobstack}:/var/lib/jobstack
       - ${DEPLOY_CONFIG_DIR:-/home/user/.config/jobstack}:/etc/jobstack
+      - ${JOBSTACK_BIN:-/home/user/projects/jobstack/bin/jobstack-linux}:/app/jobstack:ro
     env_file:
       - path: ../.env
         required: false

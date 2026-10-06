@@ -148,11 +148,12 @@ tasks:
       - echo "Migration to {{.DEPLOY_REMOTE}} complete!"
 
   remote-update:
-    desc: Pull latest main, rebuild, and hot-restart inside devbox on server.local
+    desc: Deploy latest binary and restart jobstack container on server.local
     cmds:
-      - |
-        ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} bash -c 'set -e; cd {{.DEPLOY_APP_DIR}} && git pull && task build && (pkill -x jobstack 2>/dev/null || true) && sleep 2 && nohup ./bin/jobstack >>{{.DEPLOY_LOG_FILE}} 2>&1 </dev/null &'"
-      - echo "Jobstack updated and restarted in devbox on {{.DEPLOY_REMOTE}}!"
+      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack-linux ./cmd/jobstack
+      - scp bin/jobstack-linux {{.DEPLOY_REMOTE}}:/home/user/projects/jobstack/bin/jobstack-linux
+      - ssh {{.DEPLOY_REMOTE}} "cd /home/user/projects/jobstack && git pull && cd deploy && docker compose up -d"
+      - echo "Jobstack updated and restarted on {{.DEPLOY_REMOTE}}!"
 
   remote-shell:
     desc: Open interactive shell inside devbox in the project directory
