@@ -302,7 +302,7 @@ func (s *Server) listTools() toolsListResult {
 				},
 			},
 			{
-				Name:        "get_job",
+				Name:        "job_info",
 				Description: "Retrieve complete vacancy details and raw payload for a specific job by its ID.",
 				InputSchema: toolJSONSchema{
 					Type: "object",
@@ -349,7 +349,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	switch name {
 	case "get_jobs":
 		return s.handleGetJobs(ctx, rawArgs)
-	case "get_job":
+	case "job_info":
 		return s.handleGetJob(ctx, rawArgs)
 	case "get_last_digest":
 		return s.handleGetLastDigest(ctx)

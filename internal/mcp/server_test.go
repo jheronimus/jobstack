@@ -93,7 +93,7 @@ func TestToolsList(t *testing.T) {
 		toolNames[tMap["name"].(string)] = true
 	}
 
-	if !toolNames["get_jobs"] || !toolNames["get_job"] || !toolNames["get_last_digest"] || !toolNames["search_hh"] {
+	if !toolNames["get_jobs"] || !toolNames["job_info"] || !toolNames["get_last_digest"] || !toolNames["search_hh"] {
 		t.Errorf("missing expected tools in list: %v", toolNames)
 	}
 }
@@ -183,8 +183,8 @@ func TestGetJobsAndGetJob(t *testing.T) {
 		t.Errorf("expected description to end with ..., got %s", compactJobs[0].Description)
 	}
 
-	// 3. Test get_job by ID
-	reqGetJob := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_job","arguments":{"id":"hh:99999"}}}`
+	// 3. Test job_info by ID
+	reqGetJob := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"job_info","arguments":{"id":"hh:99999"}}}`
 	respJob := runRPC(t, srv, reqGetJob)
 	resJob := respJob["result"].(map[string]any)
 	contentJob := resJob["content"].([]any)
@@ -198,8 +198,8 @@ func TestGetJobsAndGetJob(t *testing.T) {
 		t.Errorf("expected ID hh:99999, got %s", singleJob.ID)
 	}
 
-	// 4. Test get_job not found
-	reqGetJobMissing := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_job","arguments":{"id":"hh:00000"}}}`
+	// 4. Test job_info not found
+	reqGetJobMissing := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"job_info","arguments":{"id":"hh:00000"}}}`
 	respMissing := runRPC(t, srv, reqGetJobMissing)
 	resMissing := respMissing["result"].(map[string]any)
 	if resMissing["isError"] != true {
