@@ -241,8 +241,12 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 		}
 
 		// 4. System 1 (Laya NLI): Fast zero-shot triage (<15ms)
-		decideCtx, cancelDecide := context.WithTimeout(ctx, 5*time.Second)
-		decideAnswers, err := client.Decide(decideCtx, rawText, map[string]llmd.DecideQuestion{
+		decideText := rawText
+		if runes := []rune(decideText); len(runes) > 2500 {
+			decideText = string(runes[:2500])
+		}
+		decideCtx, cancelDecide := context.WithTimeout(ctx, 20*time.Second)
+		decideAnswers, err := client.Decide(decideCtx, decideText, map[string]llmd.DecideQuestion{
 			"is_job": {
 				Type:         "noul",
 				Instructions: "Является ли этот текст вакансией о найме или работе?",
