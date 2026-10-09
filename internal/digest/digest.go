@@ -119,6 +119,40 @@ func FormatChunks(jobs []rank.ScoredJob) []string {
 	return chunks
 }
 
+// SplitTextChunks splits a preformatted digest text into message chunks of <= 3900 runes.
+func SplitTextChunks(text string) []string {
+	clean := strings.TrimSpace(text)
+	if clean == "" {
+		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
+	}
+	cards := strings.Split(clean, "\n\n")
+	var chunks []string
+	var cur strings.Builder
+
+	for _, card := range cards {
+		card = strings.TrimSpace(card)
+		if card == "" {
+			continue
+		}
+		if cur.Len() > 0 && len([]rune(cur.String()))+len([]rune(card))+2 > 3900 {
+			chunks = append(chunks, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		}
+		if cur.Len() > 0 {
+			cur.WriteString("\n\n")
+		}
+		cur.WriteString(card)
+	}
+
+	if cur.Len() > 0 {
+		chunks = append(chunks, strings.TrimSpace(cur.String()))
+	}
+	if len(chunks) == 0 {
+		return []string{clean}
+	}
+	return chunks
+}
+
 // Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.
 func Format(jobs []rank.ScoredJob) string {
 	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))

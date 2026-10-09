@@ -154,3 +154,99 @@ func TestPipelineRunWithoutCredentialsSavesToStore(t *testing.T) {
 		t.Errorf("expected no delivery without credentials")
 	}
 }
+
+func TestPipelineDeliveryFailureLeavesPendingDigest(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/decide" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/generate" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"text": `{"title":"PM","company":"Co","score":90,"fit_reason":"good"}`,
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockLLM.Close()
+
+	var failDelivery bool
+	mockBot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failDelivery {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 100}}`))
+	}))
+	defer mockBot.Close()
+
+	_ = st.SetSetting(ctx, "telegram_token", "test-token")
+	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
+	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
+
+	_, _ = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "tg:20:1",
+			Fingerprint: "fp_pipe_2",
+			Source:      "telegram",
+			Category:    "product",
+			Payload:     `{"text":"Looking for Product Lead remote."}`,
+			PublishedAt: time.Now().UTC(),
+		},
+	})
+
+	p := pipeline.New(st, pipeline.Config{TelegramBotBaseURL: mockBot.URL})
+
+	// 1. Simulate failure during delivery
+	failDelivery = true
+	res, err := p.Run(ctx)
+	if err == nil {
+		t.Fatal("expected Run to fail when telegram returns error")
+	}
+	if res.Delivered {
+		t.Error("expected Delivered to be false")
+	}
+
+	// Verify digest is in pending_delivery status in SQLite
+	pending, err := st.GetPendingDigest(ctx)
+	if err != nil {
+		t.Fatalf("GetPendingDigest failed: %v", err)
+	}
+	if pending == nil || pending.Status != "pending_delivery" {
+		t.Fatalf("expected digest in pending_delivery status, got %+v", pending)
+	}
+
+	// 2. Recovery: Telegram server becomes healthy
+	failDelivery = false
+	if err := p.DeliverPendingDigest(ctx, pending); err != nil {
+		t.Fatalf("DeliverPendingDigest failed on recovery: %v", err)
+	}
+
+	// Verify status updated to delivered
+	pendingAfter, err := st.GetPendingDigest(ctx)
+	if err != nil {
+		t.Fatalf("GetPendingDigest after delivery failed: %v", err)
+	}
+	if pendingAfter != nil {
+		t.Errorf("expected no pending digest after recovery delivery, got %+v", pendingAfter)
+	}
+
+	last, _ := st.GetLastDigest(ctx)
+	if last == nil || last.Status != "delivered" {
+		t.Errorf("expected delivered status, got %+v", last)
+	}
+}

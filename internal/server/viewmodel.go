@@ -13,6 +13,7 @@ import (
 	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
+	tgbot "jobstack/internal/telegram"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -29,14 +30,18 @@ type ReportViewData struct {
 	CurrentDate string
 
 	// Dashboard Component Status
-	AIActive               bool
-	AIHealthy              bool
-	AIStatusBadgeClass     string
-	AIStatusBadgeText      string
-	AIStatusMessage        string
-	AIModel                string
-	TelegramSessionActive  bool
-	TelegramSessionPath    string
+	AIActive                bool
+	AIHealthy               bool
+	AIStatusBadgeClass      string
+	AIStatusBadgeText       string
+	AIStatusMessage         string
+	AIModel                 string
+	TelegramProxyActive     bool
+	TelegramProxyBadgeClass string
+	TelegramProxyBadgeText  string
+	TelegramProxyMessage    string
+	TelegramSessionActive   bool
+	TelegramSessionPath     string
 	TelegramChannelsCount  int
 	TelegramFoldersCount   int
 	HHCookiesSet           bool
@@ -202,6 +207,15 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	modelName := "Laya NLI + Qwen3.5 0.8B"
 
+	// Telegram Proxy / Bot API health
+	tgProxyHealth := tgbot.CheckHealth(ctx, "")
+	tgProxyBadgeClass := "error"
+	tgProxyBadgeText := "Недоступен"
+	if tgProxyHealth.IsHealthy {
+		tgProxyBadgeClass = "ok"
+		tgProxyBadgeText = "ОК"
+	}
+
 	// Settings
 	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
 	tgAppHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
@@ -261,10 +275,14 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AIStatusBadgeClass:     aiBadgeClass,
 		AIStatusBadgeText:      aiBadgeText,
 		AIStatusMessage:        aiHealth.Message,
-		AIModel:                modelName,
-		TelegramSessionActive:  tgStatus.IsAuthorized,
-		TelegramSessionPath:    tgStatus.SessionPath,
-		TelegramChannelsCount:  tgChannelsCount,
+		AIModel:                 modelName,
+		TelegramProxyActive:     tgProxyHealth.IsHealthy,
+		TelegramProxyBadgeClass: tgProxyBadgeClass,
+		TelegramProxyBadgeText:  tgProxyBadgeText,
+		TelegramProxyMessage:    tgProxyHealth.Message,
+		TelegramSessionActive:   tgStatus.IsAuthorized,
+		TelegramSessionPath:     tgStatus.SessionPath,
+		TelegramChannelsCount:   tgChannelsCount,
 		TelegramFoldersCount:   tgFoldersCount,
 		HHCookiesSet:           hhStatus.HasCookies,
 		HHSessionActive:        hhStatus.IsAuthorized,

@@ -82,3 +82,83 @@ func (s *Store) CountDigests(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// GetPendingDigest retrieves the earliest digest awaiting delivery, or nil if none.
+func (s *Store) GetPendingDigest(ctx context.Context) (*Digest, error) {
+	const query = `
+	SELECT id, created_at, digest_text, status
+	FROM digests
+	WHERE status = 'pending_delivery'
+	ORDER BY id ASC
+	LIMIT 1;
+	`
+	var (
+		d       Digest
+		timeStr string
+	)
+
+	err := s.db.QueryRowContext(ctx, query).Scan(
+		&d.ID,
+		&timeStr,
+		&d.DigestText,
+		&d.Status,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query pending digest: %w", err)
+	}
+
+	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
+		d.CreatedAt = t
+	}
+
+	return &d, nil
+}
+
+// UpdateDigestStatus updates the delivery status of a digest by ID.
+func (s *Store) UpdateDigestStatus(ctx context.Context, id int64, status string) error {
+	const query = `
+	UPDATE digests
+	SET status = ?
+	WHERE id = ?;
+	`
+	_, err := s.db.ExecContext(ctx, query, status, id)
+	if err != nil {
+		return fmt.Errorf("update digest status: %w", err)
+	}
+	return nil
+}
+
+// GetDigestByID retrieves a specific digest by ID.
+func (s *Store) GetDigestByID(ctx context.Context, id int64) (*Digest, error) {
+	const query = `
+	SELECT id, created_at, digest_text, status
+	FROM digests
+	WHERE id = ?;
+	`
+	var (
+		d       Digest
+		timeStr string
+	)
+
+	err := s.db.QueryRowContext(ctx, query, id).Scan(
+		&d.ID,
+		&timeStr,
+		&d.DigestText,
+		&d.Status,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query digest by id: %w", err)
+	}
+
+	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
+		d.CreatedAt = t
+	}
+
+	return &d, nil
+}

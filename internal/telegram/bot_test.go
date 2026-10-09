@@ -83,3 +83,24 @@ func TestBot_DeliverDigestToStore(t *testing.T) {
 		t.Errorf("unexpected digest status: %q", lastDigest.Status)
 	}
 }
+
+func TestCheckHealth(t *testing.T) {
+	ctx := context.Background()
+
+	// Healthy server
+	serverOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer serverOK.Close()
+
+	statusOK := telegram.CheckHealth(ctx, serverOK.URL)
+	if !statusOK.IsHealthy {
+		t.Errorf("expected healthy status for %s, got: %+v", serverOK.URL, statusOK)
+	}
+
+	// Unreachable server
+	statusDown := telegram.CheckHealth(ctx, "http://127.0.0.1:59999")
+	if statusDown.IsHealthy {
+		t.Errorf("expected unhealthy status for invalid port, got: %+v", statusDown)
+	}
+}

@@ -188,3 +188,28 @@ func TestFormatHTMLDocument(t *testing.T) {
 		t.Errorf("expected body content in html document, got: %s", doc)
 	}
 }
+
+func TestSplitTextChunks(t *testing.T) {
+	// Empty text
+	emptyChunks := digest.SplitTextChunks("")
+	if len(emptyChunks) != 1 || !strings.Contains(emptyChunks[0], "Нет подходящих вакансий") {
+		t.Fatalf("unexpected empty text chunks: %+v", emptyChunks)
+	}
+
+	// Normal text with multiple cards
+	card1 := "<b>Card 1</b>\nDescription 1"
+	card2 := "<b>Card 2</b>\nDescription 2"
+	joined := card1 + "\n\n" + card2
+	chunks := digest.SplitTextChunks(joined)
+	if len(chunks) != 1 || chunks[0] != joined {
+		t.Fatalf("expected single chunk for small cards, got: %+v", chunks)
+	}
+
+	// Large text splitting into multiple chunks
+	bigCard := strings.Repeat("A", 2500)
+	bigText := bigCard + "\n\n" + bigCard
+	chunks = digest.SplitTextChunks(bigText)
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks for large cards, got: %d", len(chunks))
+	}
+}

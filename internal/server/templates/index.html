@@ -46,14 +46,14 @@
         <!-- Telegram Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Telegram</span>
-            <span class="status-badge {{ if .TelegramSessionActive }}ok{{ else }}warn{{ end }}">
-              {{ if .TelegramSessionActive }}ОК{{ else }}Требует вход{{ end }}
+            <span class="status-title">Telegram & Прокси</span>
+            <span class="status-badge {{ .TelegramProxyBadgeClass }}">
+              {{ .TelegramProxyBadgeText }}
             </span>
           </div>
           <div class="status-message">
-            Источников с объявлениями: <strong>{{ .TelegramChannelsCount }}</strong>{{ if .TelegramFoldersCount }} (в {{ .TelegramFoldersCount }} папках){{ end }}<br>
-            Бот: <strong>{{ if .TgChatID }}Чат #{{ .TgChatID }}{{ else }}Не настроен{{ end }}</strong>
+            API/Прокси: <strong>{{ .TelegramProxyMessage }}</strong><br>
+            Сессия MTProto: <strong>{{ if .TelegramSessionActive }}ОК{{ else }}Требует вход{{ end }}</strong> · Каналов: <strong>{{ .TelegramChannelsCount }}</strong>
           </div>
         </div>
 

@@ -16,6 +16,51 @@ import (
 
 const defaultBotBaseURL = "https://api.telegram.org"
 
+// HealthStatus reports reachability and readiness of the Telegram Bot API / proxy.
+type HealthStatus struct {
+	IsConfigured bool
+	IsHealthy    bool
+	Message      string
+	Endpoint     string
+}
+
+// CheckHealth verifies reachability of the Telegram Bot API and transparent proxy.
+func CheckHealth(ctx context.Context, baseURL string) HealthStatus {
+	if baseURL == "" {
+		baseURL = defaultBotBaseURL
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL, nil)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Ошибка создания запроса: %v", err),
+			Endpoint:     baseURL,
+		}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Telegram API недоступен (%s)", baseURL),
+			Endpoint:     baseURL,
+		}
+	}
+	_ = resp.Body.Close()
+
+	return HealthStatus{
+		IsConfigured: true,
+		IsHealthy:    true,
+		Message:      "Telegram API и прокси активны",
+		Endpoint:     baseURL,
+	}
+}
+
 // BotConfig holds configuration for the Telegram Bot API client.
 type BotConfig struct {
 	Token   string

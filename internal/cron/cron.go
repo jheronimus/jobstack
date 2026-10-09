@@ -14,6 +14,7 @@ import (
 	"jobstack/internal/filter"
 	"jobstack/internal/hh"
 	"jobstack/internal/pipeline"
+	tgbot "jobstack/internal/telegram"
 )
 
 // AppLocation defines the fixed GMT+3 timezone for Jobstack.
@@ -67,6 +68,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 			return
 		case <-ticker.C:
 			now := time.Now().In(AppLocation)
+
+			// 0. Catchup: If Telegram proxy is healthy, deliver any pending digest
+			if delivered, err := s.DeliverPendingDigestIfReady(ctx); delivered {
+				slog.Info("catchup delivered pending digest")
+			} else if err != nil {
+				slog.Warn("catchup delivery notice", "error", err)
+			}
 
 			// 1. Hourly ingestion (Telegram channels + HeadHunter search)
 			if time.Since(lastFetchTime) >= 1*time.Hour {
@@ -176,12 +184,36 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 	return true
 }
 
+// DeliverPendingDigestIfReady checks proxy reachability and delivers any pending digest.
+func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, error) {
+	tgHealth := tgbot.CheckHealth(ctx, s.cfg.TelegramBotBaseURL)
+	if !tgHealth.IsHealthy {
+		return false, nil
+	}
+	pending, err := s.st.GetPendingDigest(ctx)
+	if err != nil || pending == nil {
+		return false, err
+	}
+	slog.Info("telegram proxy healthy, delivering pending digest", "digest_id", pending.ID)
+	if err := s.pipeline.DeliverPendingDigest(ctx, pending); err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	_ = s.st.UpdateScheduleLastRun(ctx, "digest", now)
+	_ = s.st.RecordTaskRun(ctx, "digest", now, "success", "доставлен отложенный дайджест", 1)
+	return true, nil
+}
+
 // RunPipelineOnce executes the complete sequential pipeline: Filtering -> Ranking -> Digest -> Delivery.
 func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
 	slog.Info("running full sequential pipeline")
 	res, err := s.pipeline.Run(ctx)
 	now := time.Now().UTC()
 	if err != nil {
+		if pending, pErr := s.st.GetPendingDigest(ctx); pErr == nil && pending != nil {
+			_ = s.st.RecordTaskRun(ctx, "digest", now, "warning", "дайджест подготовлен, ожидает прокси для отправки", res.ScoredJobs)
+			return nil
+		}
 		_ = s.st.RecordTaskRun(ctx, "digest", now, "error", err.Error(), 0)
 		return err
 	}

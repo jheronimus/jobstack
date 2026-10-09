@@ -149,3 +149,59 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 		t.Errorf("expected status 'delivered', got %q", lastDigest.Status)
 	}
 }
+
+func TestScheduler_DeliversPendingDigestOnRecovery(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	_ = st.SetSetting(ctx, "telegram_token", "test-token")
+	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
+
+	// 1. Save a pending digest
+	digestID, err := st.SaveDigest(ctx, "<b>Delayed Digest Content</b>", "pending_delivery")
+	if err != nil {
+		t.Fatalf("SaveDigest failed: %v", err)
+	}
+
+	// 2. Mock bot server starts healthy
+	var botDelivered bool
+	mockBot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/bottest-token/sendMessage" {
+			botDelivered = true
+			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 42}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockBot.Close()
+
+	sched := cron.New(st, cron.Config{
+		TelegramBotBaseURL: mockBot.URL,
+	})
+
+	// 3. Trigger catchup delivery
+	delivered, err := sched.DeliverPendingDigestIfReady(ctx)
+	if err != nil {
+		t.Fatalf("DeliverPendingDigestIfReady failed: %v", err)
+	}
+	if !delivered {
+		t.Fatal("expected digest to be delivered")
+	}
+	if !botDelivered {
+		t.Fatal("expected bot to receive sendMessage request")
+	}
+
+	// Verify status in DB is now delivered
+	d, err := st.GetDigestByID(ctx, digestID)
+	if err != nil || d == nil {
+		t.Fatalf("expected digest in DB: %v", err)
+	}
+	if d.Status != "delivered" {
+		t.Errorf("expected status 'delivered', got %q", d.Status)
+	}
+}

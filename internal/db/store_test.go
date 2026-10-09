@@ -611,5 +611,59 @@ func TestCleanAndShortenJobBodies(t *testing.T) {
 	}
 }
 
+func TestDigests_Lifecycle(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	// Initially no pending digest
+	pending, err := st.GetPendingDigest(ctx)
+	if err != nil {
+		t.Fatalf("GetPendingDigest failed: %v", err)
+	}
+	if pending != nil {
+		t.Fatalf("expected nil pending digest, got %+v", pending)
+	}
+
+	// Save pending digest
+	id, err := st.SaveDigest(ctx, "Pending digest content", "pending_delivery")
+	if err != nil {
+		t.Fatalf("SaveDigest pending failed: %v", err)
+	}
+	if id <= 0 {
+		t.Fatalf("expected positive ID, got %d", id)
+	}
+
+	pending, err = st.GetPendingDigest(ctx)
+	if err != nil {
+		t.Fatalf("GetPendingDigest failed: %v", err)
+	}
+	if pending == nil || pending.ID != id || pending.Status != "pending_delivery" {
+		t.Fatalf("unexpected pending digest: %+v", pending)
+	}
+
+	// Update to delivered
+	if err := st.UpdateDigestStatus(ctx, id, "delivered"); err != nil {
+		t.Fatalf("UpdateDigestStatus failed: %v", err)
+	}
+
+	// Now no pending digest
+	pending, err = st.GetPendingDigest(ctx)
+	if err != nil {
+		t.Fatalf("GetPendingDigest failed: %v", err)
+	}
+	if pending != nil {
+		t.Fatalf("expected no pending digest after delivery, got %+v", pending)
+	}
+
+	// Verify by ID
+	d, err := st.GetDigestByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetDigestByID failed: %v", err)
+	}
+	if d == nil || d.Status != "delivered" {
+		t.Fatalf("expected delivered status, got %+v", d)
+	}
+}
+
 
 
