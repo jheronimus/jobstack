@@ -12,9 +12,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"jobstack/internal/clean"
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	"jobstack/internal/filter"
 	"jobstack/internal/rank"
 	"jobstack/internal/telegram"
 )
@@ -101,8 +101,8 @@ func TestVerifyAgainstHistoricalData(t *testing.T) {
 		t.Fatalf("save raw ads: %v", err)
 	}
 
-	filt := filter.New(memStore)
-	proc, saved, err := filt.ProcessPendingAds(ctx, len(rawAds))
+	cleaner := clean.New(memStore)
+	proc, saved, err := cleaner.ProcessPendingAds(ctx, len(rawAds))
 	if err != nil {
 		t.Fatalf("filter error: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestVerifyAgainstHistoricalData(t *testing.T) {
 	t.Logf("Ranking completed: %d jobs scored", len(scoredJobs))
 	for _, sj := range scoredJobs {
 		t.Logf("[%d pts] %s - %s (%s) | Reason: %s",
-			sj.Score, sj.Job.Title, sj.Job.Employer, sj.Job.WorkMode, sj.FitReason)
+			sj.ScoreVal(), sj.Title, sj.Employer, sj.WorkMode, sj.FitReason)
 	}
 
 	digestHTML := digest.FormatFull(scoredJobs)

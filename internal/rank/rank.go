@@ -24,12 +24,12 @@ func New(st *db.Store) *Classifier {
 }
 
 // RankJobs evaluates a slice of normalized vacancies, returning matching scored jobs and saving rankings to the database.
-func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
+func (c *Classifier) RankJobs(ctx context.Context, jobs []db.Job) ([]db.Job, error) {
 	return c.RankJobsWithPrompt(ctx, jobs, "", true)
 }
 
 // RankJobsWithPrompt evaluates vacancies using an optional custom prompt override, optionally persisting rankings.
-func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, customPrompt string, persist bool) ([]ScoredJob, error) {
+func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, customPrompt string, persist bool) ([]db.Job, error) {
 	if len(jobs) == 0 {
 		return nil, nil
 	}
@@ -41,7 +41,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 
 	var (
 		mu         sync.Mutex
-		allScored  []ScoredJob
+		allScored  []db.Job
 		jobsToRank []db.Job
 	)
 
@@ -51,13 +51,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 		jobsMap[j.AdsID] = j
 		if j.Score != nil && *j.Score > 0 {
 			if *j.Score >= minThreshold {
-				allScored = append(allScored, ScoredJob{
-					Job:         j,
-					Score:       *j.Score,
-					FitReason:   j.FitReason,
-					OriginURL:   j.PrimaryURL(),
-					SourceTGURL: j.SecondaryTGURL(),
-				})
+				allScored = append(allScored, j)
 			}
 		} else {
 			jobsToRank = append(jobsToRank, j)
@@ -104,7 +98,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 				}
 
 				var (
-					chunkScored   []ScoredJob
+					chunkScored   []db.Job
 					chunkRankings []db.JobRanking
 					now           = time.Now().UTC()
 				)
@@ -127,6 +121,12 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 						continue
 					}
 
+					scoreVal := item.Score
+					origJob.Score = &scoreVal
+					origJob.FitReason = strings.TrimSpace(item.FitReason)
+					origJob.Concerns = strings.TrimSpace(item.Concerns)
+					origJob.RankedAt = &now
+
 					chunkRankings = append(chunkRankings, db.JobRanking{
 						AdsID:     origJob.AdsID,
 						Score:     item.Score,
@@ -139,15 +139,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 						continue
 					}
 
-					originURL := origJob.PrimaryURL()
-					chunkScored = append(chunkScored, ScoredJob{
-						Job:         origJob,
-						Score:       item.Score,
-						FitReason:   strings.TrimSpace(item.FitReason),
-						Concerns:    strings.TrimSpace(item.Concerns),
-						OriginURL:   originURL,
-						SourceTGURL: origJob.SecondaryTGURL(),
-					})
+					chunkScored = append(chunkScored, origJob)
 				}
 
 				if persist && len(chunkRankings) > 0 {
@@ -157,11 +149,11 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 				mu.Lock()
 				seen := make(map[string]bool)
 				for _, s := range allScored {
-					seen[s.Job.AdsID] = true
+					seen[s.AdsID] = true
 				}
 				for _, s := range chunkScored {
-					if !seen[s.Job.AdsID] {
-						seen[s.Job.AdsID] = true
+					if !seen[s.AdsID] {
+						seen[s.AdsID] = true
 						allScored = append(allScored, s)
 					}
 				}
@@ -173,8 +165,8 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 	wg.Wait()
 
 	// Sort by Score descending
-	slices.SortFunc(allScored, func(a, b ScoredJob) int {
-		return cmp.Compare(b.Score, a.Score)
+	slices.SortFunc(allScored, func(a, b db.Job) int {
+		return cmp.Compare(b.ScoreVal(), a.ScoreVal())
 	})
 
 	return allScored, nil
@@ -215,7 +207,7 @@ func (c *Classifier) BackfillUnrankedJobs(ctx context.Context, batchSize int) (i
 }
 
 // ClassifyJobs is an alias for RankJobs.
-func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]ScoredJob, error) {
+func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]db.Job, error) {
 	return c.RankJobs(ctx, jobs)
 }
 

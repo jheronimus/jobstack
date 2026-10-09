@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"html/template"
@@ -12,6 +13,7 @@ import (
 
 	"jobstack/internal/db"
 	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/hh"
 )
 
 // AppLocation defines the fixed GMT+3 timezone for Jobstack.
@@ -20,9 +22,18 @@ var AppLocation = time.FixedZone("GMT+3", 3*60*60)
 //go:embed static/* templates/*
 var embeddedFS embed.FS
 
+// TaskDispatcher coordinates background and on-demand asynchronous tasks.
+type TaskDispatcher interface {
+	Trigger(taskName string) error
+	Run(ctx context.Context, taskName string) error
+	RunHHRaise(ctx context.Context) (*hh.RaiseResult, error)
+	IsRunning(taskName string) bool
+}
+
 // Config holds runtime server configuration.
 type Config struct {
-	ConfigDir string
+	ConfigDir  string
+	Dispatcher TaskDispatcher
 }
 
 // Server implements the WebUI and API HTTP endpoints.
@@ -33,6 +44,7 @@ type Server struct {
 	tmpl    *template.Template
 	static  http.Handler
 	authMgr *tgfetch.AuthManager
+	disp    TaskDispatcher
 }
 
 // New creates and initializes a new WebUI Server.
@@ -51,6 +63,7 @@ func New(st *db.Store, cfg Config) *Server {
 		tmpl:    tmpl,
 		static:  http.FileServer(http.FS(staticSub)),
 		authMgr: tgfetch.NewAuthManager(),
+		disp:    cfg.Dispatcher,
 	}
 
 	s.registerRoutes()

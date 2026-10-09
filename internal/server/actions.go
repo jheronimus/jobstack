@@ -1,26 +1,21 @@
 package server
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"html/template"
-	"log/slog"
 	"net/http"
-	"time"
 
-	"jobstack/internal/fetch"
-	"jobstack/internal/filter"
-	"jobstack/internal/hh"
-	"jobstack/internal/pipeline"
-	"jobstack/internal/rank"
+	"jobstack/internal/cron"
 )
 
 func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	automator := hh.New(s.st)
-
-	res, err := automator.Raise(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if s.disp == nil {
+		fmt.Fprint(w, `<div class="status-banner error-banner">Диспетчер задач не инициализирован</div>`)
+		return
+	}
+	res, err := s.disp.RunHHRaise(r.Context())
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка поднятия резюме: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
@@ -29,130 +24,42 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<div class="status-banner error-banner">Куки HeadHunter не настроены. Заполните поле hh_cookies в настройках.</div>`)
 		return
 	}
-
 	fmt.Fprintf(w, `<div class="status-banner success-banner">Результат поднятия резюме: %s</div>`, template.HTMLEscapeString(res.Message))
 }
 
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
-	go func() {
-		fetchCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		defer cancel()
-
-		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
-		count, err := ing.FetchTelegram(fetchCtx, 50)
-		now := time.Now().UTC()
-		if err != nil {
-			slog.Warn("telegram on-demand fetch error", "error", err)
-			msg := err.Error()
-			if count > 0 {
-				msg = fmt.Sprintf("+%d постов (прервано: %v)", count, err)
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, "error", msg, count)
-		} else {
-			status := "success"
-			if count == 0 {
-				status = "warning"
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "fetch_telegram", now, status, fmt.Sprintf("+%d постов", count), count)
-		}
-	}()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<div class="status-banner success-banner">Сбор постов из Telegram запущен в фоне!</div>`)
+	s.triggerTask(w, cron.TaskFetchTelegram, "Сбор постов из Telegram запущен в фоне!", "Сбор постов из Telegram уже выполняется!")
 }
 
 func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
-	go func() {
-		fetchCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-
-		ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
-		count, err := ing.FetchHeadhunter(fetchCtx, 20)
-		now := time.Now().UTC()
-		if err != nil {
-			slog.Warn("headhunter on-demand fetch error", "error", err)
-			_ = s.st.RecordTaskRun(context.Background(), "fetch_headhunter", now, "error", err.Error(), 0)
-		} else {
-			status := "success"
-			if count == 0 {
-				status = "warning"
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "fetch_headhunter", now, status, fmt.Sprintf("+%d вакансий", count), count)
-		}
-	}()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<div class="status-banner success-banner">Сбор вакансий с HeadHunter запущен в фоне!</div>`)
+	s.triggerTask(w, cron.TaskFetchHeadHunter, "Сбор вакансий с HeadHunter запущен в фоне!", "Сбор вакансий с HeadHunter уже выполняется!")
 }
 
 func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
-	go func() {
-		filt := filter.New(s.st)
-		normCtx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
-		defer cancel()
-		proc, saved, err := filt.ProcessAllPending(normCtx, 100)
-		now := time.Now().UTC()
-		if err != nil {
-			_ = s.st.RecordTaskRun(context.Background(), "filter", now, "error", err.Error(), 0)
-		} else {
-			status := "success"
-			if saved == 0 {
-				status = "warning"
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "filter", now, status, fmt.Sprintf("сохранено %d из %d", saved, proc), saved)
-		}
-	}()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<div class="status-banner success-banner">Фильтрация и нормализация объявлений запущены в фоне!</div>`)
+	s.triggerTask(w, cron.TaskFilter, "Фильтрация и нормализация объявлений запущены в фоне!", "Фильтрация объявлений уже выполняется!")
 }
 
 func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
-	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-
-		cls := rank.New(s.st)
-		proc, scored, err := cls.BackfillUnrankedJobs(bgCtx, 50)
-		now := time.Now().UTC()
-		if err != nil {
-			slog.Error("ranking backfill failed", "error", err)
-			_ = s.st.RecordTaskRun(context.Background(), "rank", now, "error", err.Error(), 0)
-		} else {
-			slog.Info("ranking backfill completed", "processed", proc, "scored", scored)
-			status := "success"
-			if scored == 0 {
-				status = "warning"
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "rank", now, status, fmt.Sprintf("оценено %d из %d", scored, proc), scored)
-		}
-	}()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<div class="status-banner success-banner">Ранжирование вакансий запущено в фоне!</div>`)
+	s.triggerTask(w, cron.TaskRank, "Ранжирование вакансий запущено в фоне!", "Ранжирование вакансий уже выполняется!")
 }
 
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
-	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-
-		p := pipeline.New(s.st, pipeline.Config{})
-		res, err := p.Run(bgCtx)
-		now := time.Now().UTC()
-		if err != nil {
-			slog.Error("background digest pipeline failed", "error", err)
-			_ = s.st.RecordTaskRun(context.Background(), "digest", now, "error", err.Error(), 0)
-		} else {
-			status := "success"
-			if !res.Delivered || res.ScoredJobs == 0 {
-				status = "warning"
-			}
-			_ = s.st.RecordTaskRun(context.Background(), "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
-		}
-	}()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<div class="status-banner success-banner">Формирование и отправка дайджеста запущены в фоне!</div>`)
+	s.triggerTask(w, cron.TaskDigest, "Формирование и отправка дайджеста запущены в фоне!", "Формирование дайджеста уже выполняется!")
 }
 
+func (s *Server) triggerTask(w http.ResponseWriter, taskName, successMsg, alreadyRunningMsg string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if s.disp == nil {
+		fmt.Fprint(w, `<div class="status-banner error-banner">Диспетчер задач не инициализирован</div>`)
+		return
+	}
+	if err := s.disp.Trigger(taskName); err != nil {
+		if errors.Is(err, cron.ErrTaskAlreadyRunning) {
+			fmt.Fprintf(w, `<div class="status-banner warning-banner">%s</div>`, template.HTMLEscapeString(alreadyRunningMsg))
+			return
+		}
+		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска: %s</div>`, template.HTMLEscapeString(err.Error()))
+		return
+	}
+	fmt.Fprintf(w, `<div class="status-banner success-banner">%s</div>`, template.HTMLEscapeString(successMsg))
+}

@@ -8,10 +8,9 @@ import (
 	"strconv"
 	"time"
 
+	"jobstack/internal/clean"
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/filter"
 	"jobstack/internal/rank"
 	tgbot "jobstack/internal/telegram"
 )
@@ -47,27 +46,24 @@ func (p *Pipeline) BuildDigest(ctx context.Context) (*db.Digest, Result, error) 
 	var res Result
 	slog.Info("building digest: filtering and ranking")
 
-	// 1. Filtering / normalization phase
-	filt := filter.New(p.st)
+	// 1. Cleaning / normalization phase
+	cleaner := clean.New(p.st)
 	normCtx, cancelNorm := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancelNorm()
 
-	proc, saved, err := filt.ProcessAllPending(normCtx, 100)
+	proc, saved, err := cleaner.ProcessAllPending(normCtx, 100)
 	if err != nil {
-		slog.Warn("filter notice", "error", err)
+		slog.Warn("clean notice", "error", err)
 	} else {
-		slog.Info("filter phase completed", "processed_ads", proc, "saved_jobs", saved)
+		slog.Info("clean phase completed", "processed_ads", proc, "saved_jobs", saved)
 	}
 	res.ProcessedAds = proc
 	res.SavedJobs = saved
 
 	// 2. Ranking phase
-	// Clean cross-channel duplicates and shorten long bodies before candidate selection
+	// Clean cross-channel duplicates before candidate selection
 	if deleted, err := p.st.DeduplicateJobs(ctx, 14); err == nil && deleted > 0 {
 		slog.Info("pre-ranking deduplication cleaned jobs", "deleted_duplicates", deleted)
-	}
-	if shortened, err := p.st.CleanAndShortenJobBodies(ctx, 14, headhunter.ExtractBulletPoints); err == nil && shortened > 0 {
-		slog.Info("pre-ranking shortened long job bodies", "shortened_jobs", shortened)
 	}
 
 	var since *time.Time

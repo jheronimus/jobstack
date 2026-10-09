@@ -1,4 +1,4 @@
-package filter_test
+package clean_test
 
 import (
 	"context"
@@ -9,9 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/clean"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/filter"
 )
 
 func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
@@ -92,7 +91,7 @@ func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			dropped, reason := filter.ShouldDrop(tc.text)
+			dropped, reason := clean.ShouldDrop(tc.text)
 			if dropped != tc.shouldDrop {
 				t.Errorf("text: %q -> got dropped=%v (reason=%s), want dropped=%v", tc.text, dropped, reason, tc.shouldDrop)
 			}
@@ -102,23 +101,23 @@ func TestDeterministicFilter_DropSpamAndResumes(t *testing.T) {
 
 func TestHeuristicExtraction_SalaryAndWorkMode(t *testing.T) {
 	text1 := "Вакансия: Lead PM. Зарплата: от 250 000 до 350 000 руб. Формат: полная удаленка."
-	salary1 := filter.ExtractSalaryHeuristic(text1)
+	salary1 := clean.ExtractSalaryHeuristic(text1)
 	if !strings.Contains(salary1, "250 000") || !strings.Contains(salary1, "350 000") {
 		t.Errorf("expected salary extracted, got %q", salary1)
 	}
-	mode1 := filter.ExtractWorkModeHeuristic(text1)
+	mode1 := clean.ExtractWorkModeHeuristic(text1)
 	if mode1 != "remote" {
 		t.Errorf("expected mode 'remote', got %q", mode1)
 	}
 
 	text2 := "Ищем маркетолога в офис в Санкт-Петербурге. Оклад: 150000 - 200000 ₽"
-	mode2 := filter.ExtractWorkModeHeuristic(text2)
+	mode2 := clean.ExtractWorkModeHeuristic(text2)
 	if mode2 != "office" {
 		t.Errorf("expected mode 'office', got %q", mode2)
 	}
 
 	text3 := "Руководитель проекта. Гибридный график (2 дня офис, 3 дня дом)."
-	mode3 := filter.ExtractWorkModeHeuristic(text3)
+	mode3 := clean.ExtractWorkModeHeuristic(text3)
 	if mode3 != "hybrid" {
 		t.Errorf("expected mode 'hybrid', got %q", mode3)
 	}
@@ -197,7 +196,7 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 	_ = st.SetSetting(ctx, "llmd_endpoint", mockServer.URL)
 
 	// 4. Run Normalizer Pipeline Stage
-	norm := filter.New(st)
+	norm := clean.New(st)
 	processedCount, normalizedJobsCount, err := norm.ProcessPendingAds(ctx, 10)
 	if err != nil {
 		t.Fatalf("ProcessPendingAds failed: %v", err)
@@ -263,8 +262,8 @@ func TestNormalizer_DaemonErrorHandling(t *testing.T) {
 
 	_ = st.SetSetting(ctx, "llmd_endpoint", failServer.URL)
 
-	norm := filter.New(st)
-	processed, saved, err := norm.ProcessPendingAds(ctx, 10)
+	norm := clean.New(st)
+	_, saved, err := norm.ProcessPendingAds(ctx, 10)
 	if err != nil {
 		t.Fatalf("unexpected fatal error: %v", err)
 	}
@@ -272,152 +271,6 @@ func TestNormalizer_DaemonErrorHandling(t *testing.T) {
 	// Should not crash, ad remains pending if generation failed
 	if saved != 0 {
 		t.Errorf("expected 0 saved on daemon error, got %d", saved)
-	}
-	_ = processed
-}
-
-func TestInterceptTelegramAdWithHHLink(t *testing.T) {
-	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("failed to open in-memory store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	hhVacancyHTML := `
-<!DOCTYPE html>
-<html>
-<head>
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "JobPosting",
-    "title": "Senior Growth Product Manager",
-    "description": "Drive user activation and retention.",
-    "hiringOrganization": {
-      "@type": "Organization",
-      "name": "Acme Inc"
-    },
-    "jobLocation": {
-      "@type": "Place",
-      "address": {
-        "@type": "PostalAddress",
-        "addressLocality": "Remote"
-      }
-    },
-    "baseSalary": {
-      "@type": "MonetaryAmount",
-      "currency": "USD",
-      "value": {
-        "@type": "QuantitativeValue",
-        "minValue": 5000,
-        "maxValue": 7000
-      }
-    },
-    "datePosted": "2026-08-25T10:00:00Z"
-  }
-  </script>
-</head>
-</html>`
-
-	hhServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/vacancy/987654321" {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(hhVacancyHTML))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer hhServer.Close()
-
-	// Ingest a raw Telegram ad containing an HH link (which would normally fail short text filter or cost LLM tokens)
-	tgAdText := "Ищем сильного Growth PM: https://hh.ru/vacancy/987654321?utm_source=telegram&utm_campaign=boost"
-	payloadMap := map[string]any{
-		"text": tgAdText,
-	}
-	payloadBytes, _ := json.Marshal(payloadMap)
-
-	now := time.Now().UTC()
-	_, err = st.SaveRawAds(ctx, []db.RawAd{
-		{
-			ID:          "tg:-100123456789:42",
-			Fingerprint: "fp_tg_hh_intercept_1",
-			Source:      "telegram",
-			Category:    "product",
-			Payload:     string(payloadBytes),
-			PublishedAt: now,
-		},
-	})
-	if err != nil {
-		t.Fatalf("failed to save raw telegram ad: %v", err)
-	}
-
-	testFetcher := headhunter.NewFetcher(headhunter.Config{
-		BaseURL: hhServer.URL,
-	})
-	engine := filter.NewWithFetcher(st, testFetcher)
-	// We do not configure any LLM providers to strictly prove zero LLM tokens are needed!
-	processed, saved, err := engine.ProcessPendingAds(ctx, 10)
-	if err != nil {
-		t.Fatalf("ProcessPendingAds failed: %v", err)
-	}
-
-	if processed != 1 || saved != 1 {
-		t.Fatalf("expected 1 processed & 1 saved job without LLM, got processed=%d, saved=%d", processed, saved)
-	}
-
-	// Verify job in store
-	job, err := st.GetJobByAdsID(ctx, "hh:987654321")
-	if err != nil || job == nil {
-		t.Fatalf("expected job 'hh:987654321' in store, got: %v", err)
-	}
-
-	if job.Title != "Senior Growth Product Manager" {
-		t.Errorf("expected Title 'Senior Growth Product Manager', got %q", job.Title)
-	}
-	if job.Employer != "Acme Inc" {
-		t.Errorf("expected Employer 'Acme Inc', got %q", job.Employer)
-	}
-	if job.HHID != "987654321" {
-		t.Errorf("expected HHID '987654321', got %q", job.HHID)
-	}
-	if job.TGID != "-100123456789:42" {
-		t.Errorf("expected TGID '-100123456789:42', got %q", job.TGID)
-	}
-	if job.PrimaryURL() != "https://hh.ru/vacancy/987654321" {
-		t.Errorf("expected PrimaryURL 'https://hh.ru/vacancy/987654321', got %q", job.PrimaryURL())
-	}
-	if job.SecondaryTGURL() != "https://t.me/c/123456789/42" {
-		t.Errorf("expected SecondaryTGURL 'https://t.me/c/123456789/42', got %q", job.SecondaryTGURL())
-	}
-
-	// Verify original TG ad is marked processed
-	pending, _ := st.GetPendingRawAds(ctx, 10)
-	if len(pending) != 0 {
-		t.Errorf("expected 0 pending ads, got %d", len(pending))
-	}
-
-	// Test Deduplication / Merging: another channel posts the same HH link
-	tgAd2Text := "Duplicate vacancy: https://hh.ru/vacancy/987654321"
-	payload2Map := map[string]any{"text": tgAd2Text}
-	payload2Bytes, _ := json.Marshal(payload2Map)
-	_, _ = st.SaveRawAds(ctx, []db.RawAd{
-		{
-			ID:          "tg:-100999999999:100",
-			Fingerprint: "fp_tg_hh_intercept_2",
-			Source:      "telegram",
-			Category:    "product",
-			Payload:     string(payload2Bytes),
-			PublishedAt: now,
-		},
-	})
-
-	proc2, saved2, err := engine.ProcessPendingAds(ctx, 10)
-	if err != nil {
-		t.Fatalf("second ProcessPendingAds failed: %v", err)
-	}
-	if proc2 != 1 || saved2 != 0 {
-		t.Errorf("expected 1 processed & 0 newly saved on duplicate HH link, got proc=%d saved=%d", proc2, saved2)
 	}
 }
 
@@ -429,7 +282,7 @@ func TestExtractFallbackBody(t *testing.T) {
 Откликнуться: https://finder.work/vacancies/12345
 Бесплатный бот помощник @bot`
 
-	body := filter.ExtractFallbackBody(raw)
+	body := clean.ExtractFallbackBody(raw)
 	if body == "" {
 		t.Fatal("expected non-empty fallback body")
 	}

@@ -1,4 +1,4 @@
-package headhunter
+package hh
 
 import (
 	"context"

@@ -102,10 +102,10 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 		t.Fatalf("expected 2 scored matching jobs (score >= 70), got %d", len(scoredJobs))
 	}
 
-	if scoredJobs[0].Job.AdsID != "tg:101:1" || scoredJobs[0].Score != 90 {
+	if scoredJobs[0].AdsID != "tg:101:1" || scoredJobs[0].ScoreVal() != 90 {
 		t.Errorf("expected first job tg:101:1 with score 90, got: %+v", scoredJobs[0])
 	}
-	if scoredJobs[1].Job.AdsID != "tg:101:2" || scoredJobs[1].Score != 70 {
+	if scoredJobs[1].AdsID != "tg:101:2" || scoredJobs[1].ScoreVal() != 70 {
 		t.Errorf("expected second job tg:101:2 with score 70, got: %+v", scoredJobs[1])
 	}
 }

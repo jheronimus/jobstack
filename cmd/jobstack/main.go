@@ -19,10 +19,8 @@ import (
 	"jobstack/internal/browse"
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
-	"jobstack/internal/filter"
+	"jobstack/internal/fetch/hh"
 	"jobstack/internal/mcp"
-	"jobstack/internal/rank"
 	"jobstack/internal/server"
 )
 
@@ -96,7 +94,7 @@ func main() {
 		if strings.TrimSpace(cookies) != "" {
 			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
 		}
-		fetcher := headhunter.NewFetcher(headhunter.Config{Session: sess})
+		fetcher := hh.NewFetcher(hh.Config{Session: sess})
 		postings, err := fetcher.SearchVacancies(ctx, *searchHHFlag, 20)
 		if err != nil {
 			slog.Error("search failed", "error", err)
@@ -104,7 +102,7 @@ func main() {
 		}
 		var items []mcp.JobItem
 		for _, p := range postings {
-			job := headhunter.JobPostingToJob(p)
+			job := hh.JobPostingToJob(p)
 			items = append(items, mcp.JobItem{
 				ID:          job.AdsID,
 				Title:       job.Title,
@@ -137,7 +135,7 @@ func main() {
 
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
-		if err := sched.RunPipelineOnce(ctx); err != nil {
+		if err := sched.Dispatcher().Run(ctx, cron.TaskDigest); err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)
 		}
@@ -147,25 +145,21 @@ func main() {
 
 	if *filterFlag {
 		slog.Info("running one-off ads filter")
-		eng := filter.New(st)
-		dropped, saved, err := eng.ProcessAllPending(ctx, 100)
-		if err != nil {
+		if err := sched.Dispatcher().Run(ctx, cron.TaskFilter); err != nil {
 			slog.Error("filter pending ads failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("filter completed", "dropped_or_intercepted", dropped, "jobs_created", saved)
+		slog.Info("filter completed")
 		return
 	}
 
 	if *rankFlag {
 		slog.Info("running one-off unranked jobs backfill")
-		cls := rank.New(st)
-		total, scored, err := cls.BackfillUnrankedJobs(ctx, 50)
-		if err != nil {
+		if err := sched.Dispatcher().Run(ctx, cron.TaskRank); err != nil {
 			slog.Error("backfill unranked jobs failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("rank backfill completed", "total_evaluated", total, "matching_scored", scored)
+		slog.Info("rank backfill completed")
 		return
 	}
 
@@ -174,7 +168,8 @@ func main() {
 	defer sched.Stop()
 
 	webServer := server.New(st, server.Config{
-		ConfigDir: configDir,
+		ConfigDir:  configDir,
+		Dispatcher: sched.Dispatcher(),
 	})
 
 	serverAddr := fmt.Sprintf("%s:%s", host, port)

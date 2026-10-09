@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/server"
 )
@@ -261,8 +262,10 @@ func TestTriggerEndpoints(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
 
+	sched := cron.New(st, cron.Config{})
 	srv := server.New(st, server.Config{
-		ConfigDir: t.TempDir(),
+		ConfigDir:  t.TempDir(),
+		Dispatcher: sched.Dispatcher(),
 	})
 
 	endpoints := []string{

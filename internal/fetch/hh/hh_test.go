@@ -1,4 +1,4 @@
-package headhunter_test
+package hh_test
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 
 	"jobstack/internal/browse"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
+	"jobstack/internal/fetch/hh"
 )
 
 const sampleSearchHTML = `
@@ -72,7 +72,7 @@ const sampleVacancyHTML = `
 `
 
 func TestExtractVacancyIDsFromSearchHTML(t *testing.T) {
-	ids := headhunter.ExtractVacancyIDs(sampleSearchHTML)
+	ids := hh.ExtractVacancyIDs(sampleSearchHTML)
 
 	if len(ids) != 2 {
 		t.Fatalf("expected 2 unique vacancy IDs, got %d: %v", len(ids), ids)
@@ -84,7 +84,7 @@ func TestExtractVacancyIDsFromSearchHTML(t *testing.T) {
 }
 
 func TestParseJobPostingJSONLD(t *testing.T) {
-	posting, err := headhunter.ExtractJobPosting("11223344", sampleVacancyHTML)
+	posting, err := hh.ExtractJobPosting("11223344", sampleVacancyHTML)
 	if err != nil {
 		t.Fatalf("ExtractJobPosting failed: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestParseJobPostingJSONLD(t *testing.T) {
 }
 
 func TestBuildRawAdFromHHVacancy(t *testing.T) {
-	posting := &headhunter.JobPosting{
+	posting := &hh.JobPosting{
 		VacancyID:      "998877",
 		Title:          "Senior Marketing Specialist",
 		Employer:       "Growth Agency",
@@ -131,7 +131,7 @@ func TestBuildRawAdFromHHVacancy(t *testing.T) {
 		PublishedAt:    time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC),
 	}
 
-	rawAd, err := headhunter.BuildRawAd(posting, "Marketing Growth")
+	rawAd, err := hh.BuildRawAd(posting, "Marketing Growth")
 	if err != nil {
 		t.Fatalf("BuildRawAd failed: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestIngestHHVacanciesToStore(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	postings := []*headhunter.JobPosting{
+	postings := []*hh.JobPosting{
 		{
 			VacancyID:   "101",
 			Title:       "Product Manager",
@@ -182,7 +182,7 @@ func TestIngestHHVacanciesToStore(t *testing.T) {
 		},
 	}
 
-	saved, err := headhunter.IngestVacancies(ctx, st, postings, "Product Management")
+	saved, err := hh.IngestVacancies(ctx, st, postings, "Product Management")
 	if err != nil {
 		t.Fatalf("IngestVacancies failed: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestIngestHHVacanciesToStore(t *testing.T) {
 	}
 
 	// Test duplicate insertion
-	savedAgain, err := headhunter.IngestVacancies(ctx, st, postings, "Product Management")
+	savedAgain, err := hh.IngestVacancies(ctx, st, postings, "Product Management")
 	if err != nil {
 		t.Fatalf("duplicate IngestVacancies failed: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestNormalizeURL(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotURL, gotID, ok := headhunter.NormalizeURL(tc.input)
+			gotURL, gotID, ok := hh.NormalizeURL(tc.input)
 			if ok != tc.wantOK {
 				t.Fatalf("expected ok=%v, got %v", tc.wantOK, ok)
 			}
@@ -278,7 +278,7 @@ https://hh.ru/vacancy/12345678?utm_source=tg_channel
 https://spb.hh.ru/vacancy/87654321
 И дубль: https://hh.ru/vacancy/12345678`
 
-	links := headhunter.ExtractHHVacancyLinks(text)
+	links := hh.ExtractHHVacancyLinks(text)
 	if len(links) != 2 {
 		t.Fatalf("expected 2 unique canonical links, got %d: %v", len(links), links)
 	}
@@ -299,7 +299,7 @@ func TestFetchVacancy(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	fetcher := headhunter.NewFetcher(headhunter.Config{
+	fetcher := hh.NewFetcher(hh.Config{
 		BaseURL: ts.URL,
 	})
 
@@ -315,7 +315,7 @@ func TestFetchVacancy(t *testing.T) {
 		t.Errorf("expected Title 'Lead Product Manager', got %q", posting.Title)
 	}
 
-	job := headhunter.JobPostingToJob(posting)
+	job := hh.JobPostingToJob(posting)
 	if job.AdsID != "hh:777" {
 		t.Errorf("expected AdsID 'hh:777', got %q", job.AdsID)
 	}
@@ -349,7 +349,7 @@ func TestSearchVacancies(t *testing.T) {
 		FastSleep: true,
 	})
 
-	fetcher := headhunter.NewFetcher(headhunter.Config{
+	fetcher := hh.NewFetcher(hh.Config{
 		BaseURL: ts.URL,
 		Session: sess,
 	})
@@ -380,7 +380,7 @@ func TestExtractBulletPoints(t *testing.T) {
 		<p>Мы предлагаем: ДМС, печеньки, офис в центре.</p>
 	</div>
 	`
-	bullets := headhunter.ExtractBulletPoints(html)
+	bullets := hh.ExtractBulletPoints(html)
 	if !strings.Contains(bullets, "- Разработка и реализация контентной стратегии") {
 		t.Errorf("expected duties bullet, got:\n%s", bullets)
 	}

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
+	"jobstack/internal/fetch/hh"
 	"jobstack/internal/mcp"
 )
 
@@ -93,7 +93,7 @@ func TestToolsList(t *testing.T) {
 		toolNames[tMap["name"].(string)] = true
 	}
 
-	if !toolNames["get_jobs"] || !toolNames["job_info"] || !toolNames["get_last_digest"] || !toolNames["search_hh"] {
+	if !toolNames["get_jobs"] || (!toolNames["job_info"] && !toolNames["get_job"]) || !toolNames["get_last_digest"] || !toolNames["search_hh"] {
 		t.Errorf("missing expected tools in list: %v", toolNames)
 	}
 }
@@ -183,8 +183,8 @@ func TestGetJobsAndGetJob(t *testing.T) {
 		t.Errorf("expected description to end with ..., got %s", compactJobs[0].Description)
 	}
 
-	// 3. Test job_info by ID
-	reqGetJob := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"job_info","arguments":{"id":"hh:99999"}}}`
+	// 3. Test job_info / get_job by ID
+	reqGetJob := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_job","arguments":{"id":"hh:99999"}}}`
 	respJob := runRPC(t, srv, reqGetJob)
 	resJob := respJob["result"].(map[string]any)
 	contentJob := resJob["content"].([]any)
@@ -198,8 +198,15 @@ func TestGetJobsAndGetJob(t *testing.T) {
 		t.Errorf("expected ID hh:99999, got %s", singleJob.ID)
 	}
 
-	// 4. Test job_info not found
-	reqGetJobMissing := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"job_info","arguments":{"id":"hh:00000"}}}`
+	// Also verify alias job_info
+	reqJobInfo := `{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"job_info","arguments":{"id":"hh:99999"}}}`
+	respJobInfo := runRPC(t, srv, reqJobInfo)
+	if respJobInfo["result"] == nil {
+		t.Errorf("expected job_info alias to succeed, got %v", respJobInfo)
+	}
+
+	// 4. Test get_job not found
+	reqGetJobMissing := `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_job","arguments":{"id":"hh:00000"}}}`
 	respMissing := runRPC(t, srv, reqGetJobMissing)
 	resMissing := respMissing["result"].(map[string]any)
 	if resMissing["isError"] != true {
@@ -292,10 +299,10 @@ func TestSearchHH(t *testing.T) {
 	defer ts.Close()
 
 	st := setupTestStore(t)
-	hh := headhunter.NewFetcher(headhunter.Config{
+	hhFetcher := hh.NewFetcher(hh.Config{
 		BaseURL: ts.URL,
 	})
-	srv := mcp.NewServerWithFetcher(st, hh)
+	srv := mcp.NewServerWithFetcher(st, hhFetcher)
 
 	req := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"search_hh","arguments":{"query":"Staff PM","limit":5}}}`
 	resp := runRPC(t, srv, req)

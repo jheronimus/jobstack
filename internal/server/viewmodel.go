@@ -147,8 +147,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	// Ranked jobs for Digest view
 	rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
-	scored := digest.JobsToScoredJobs(rankedJobs)
-	digestVM := digest.BuildViewModel(scored)
+	digestVM := digest.BuildViewModel(rankedJobs)
 
 	totalDigestJobs := len(digestVM.Items)
 

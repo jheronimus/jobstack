@@ -223,6 +223,16 @@ func (s *Store) MarkAdsProcessed(ctx context.Context, ids []string) error {
 	return nil
 }
 
+// UpdateRawAdPayload updates the payload of an ad by its ID.
+func (s *Store) UpdateRawAdPayload(ctx context.Context, id, payload string) error {
+	const query = `UPDATE ads SET payload = ? WHERE id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, payload, id); err != nil {
+		return fmt.Errorf("update raw ad payload: %w", err)
+	}
+	return nil
+}
+
+
 // SetAdProcessedAt overrides the processed_at timestamp for a single ad. Used
 // to replay deterministic retrieve timestamps in tests.
 func (s *Store) SetAdProcessedAt(ctx context.Context, id string, at time.Time) error {

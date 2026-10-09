@@ -12,7 +12,7 @@ import (
 
 	"jobstack/internal/browse"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
+	"jobstack/internal/fetch/hh"
 )
 
 const (
@@ -23,8 +23,8 @@ const (
 
 // Server implements a Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio.
 type Server struct {
-	st *db.Store
-	hh *headhunter.Fetcher
+	st        *db.Store
+	hhFetcher *hh.Fetcher
 }
 
 // NewServer creates a new MCP Server instance.
@@ -36,14 +36,14 @@ func NewServer(st *db.Store) *Server {
 			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
 		}
 	}
-	return NewServerWithFetcher(st, headhunter.NewFetcher(headhunter.Config{Session: sess}))
+	return NewServerWithFetcher(st, hh.NewFetcher(hh.Config{Session: sess}))
 }
 
 // NewServerWithFetcher creates a new MCP Server instance with a custom HeadHunter fetcher.
-func NewServerWithFetcher(st *db.Store, hh *headhunter.Fetcher) *Server {
+func NewServerWithFetcher(st *db.Store, hhFetcher *hh.Fetcher) *Server {
 	return &Server{
-		st: st,
-		hh: hh,
+		st:        st,
+		hhFetcher: hhFetcher,
 	}
 }
 
@@ -302,7 +302,7 @@ func (s *Server) listTools() toolsListResult {
 				},
 			},
 			{
-				Name:        "job_info",
+				Name:        "get_job",
 				Description: "Retrieve complete vacancy details and raw payload for a specific job by its ID.",
 				InputSchema: toolJSONSchema{
 					Type: "object",
@@ -349,7 +349,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	switch name {
 	case "get_jobs":
 		return s.handleGetJobs(ctx, rawArgs)
-	case "job_info":
+	case "get_job", "job_info":
 		return s.handleGetJob(ctx, rawArgs)
 	case "get_last_digest":
 		return s.handleGetLastDigest(ctx)
@@ -546,18 +546,18 @@ func (s *Server) handleSearchHH(ctx context.Context, rawArgs json.RawMessage) (*
 		args.Limit = 100
 	}
 
-	if s.hh == nil {
+	if s.hhFetcher == nil {
 		return nil, fmt.Errorf("headhunter fetcher not configured")
 	}
 
-	postings, err := s.hh.SearchVacancies(ctx, args.Query, args.Limit)
+	postings, err := s.hhFetcher.SearchVacancies(ctx, args.Query, args.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("search headhunter: %w", err)
 	}
 
 	items := make([]JobItem, 0, len(postings))
 	for _, p := range postings {
-		job := headhunter.JobPostingToJob(p)
+		job := hh.JobPostingToJob(p)
 		items = append(items, JobItem{
 			ID:          job.AdsID,
 			Title:       job.Title,

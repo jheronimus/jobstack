@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/headhunter"
+	"jobstack/internal/fetch/hh"
 	tgfetch "jobstack/internal/fetch/telegram"
 )
 
@@ -51,7 +51,15 @@ func (g *Ingestor) FetchTelegram(ctx context.Context, limitPerChannel int) (int,
 		SessionPath: sessionPath,
 	})
 
-	return fetcher.FetchAllFolders(ctx, g.st, limitPerChannel)
+	count, err := fetcher.FetchAllFolders(ctx, g.st, limitPerChannel)
+	if err != nil {
+		return count, err
+	}
+
+	// Enrich Telegram ads (intercept HH links, unfurl external URLs)
+	_, _ = g.EnrichTelegramAds(ctx, nil)
+
+	return count, nil
 }
 
 // FetchHeadhunter ingests vacancies for the configured (or default) search queries.
@@ -66,7 +74,7 @@ func (g *Ingestor) FetchHeadhunter(ctx context.Context, limitPerQuery int) (int,
 		queryList = []string{"product manager", "маркетолог", "руководитель проектов"}
 	}
 
-	fetcher := headhunter.NewFetcher(headhunter.Config{})
+	fetcher := hh.NewFetcher(hh.Config{})
 	return fetcher.FetchAllQueries(ctx, g.st, queryList, limitPerQuery)
 }
 

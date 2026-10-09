@@ -7,48 +7,45 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	"jobstack/internal/rank"
 )
 
-func sampleJobs() []rank.ScoredJob {
-	return []rank.ScoredJob{
+func intPtr(v int) *int {
+	return &v
+}
+
+func sampleJobs() []db.Job {
+	return []db.Job{
 		{
-			Job: db.Job{
-				AdsID:    "tg:101:1",
-				Title:    "Lead Product Manager",
-				Employer: "Fintech Startup",
-				WorkMode: "remote",
-				Salary:   "300 000 – 400 000 ₽",
-				Body:     "- Управление продуктом\n- Запуск новых фичей",
-			},
-			Score:     95,
+			AdsID:     "tg:101:1",
+			Title:     "Lead Product Manager",
+			Employer:  "Fintech Startup",
+			WorkMode:  "remote",
+			Salary:    "300 000 – 400 000 ₽",
+			Body:      "- Управление продуктом\n- Запуск новых фичей",
+			Score:     intPtr(95),
 			FitReason: "Отличный матч по роли и домену финтех.",
-			OriginURL: "https://t.me/c/101/1",
+			TGID:      "101:1",
 		},
 		{
-			Job: db.Job{
-				AdsID:    "hh:202",
-				Title:    "Product Manager",
-				Employer: "E-com Platform",
-				WorkMode: "hybrid",
-				Salary:   "от 250 000 ₽",
-				Body:     "- Развитие корзины и чекаута",
-			},
-			Score:     75,
+			AdsID:     "hh:202",
+			Title:     "Product Manager",
+			Employer:  "E-com Platform",
+			WorkMode:  "hybrid",
+			Salary:    "от 250 000 ₽",
+			Body:      "- Развитие корзины и чекаута",
+			Score:     intPtr(75),
 			FitReason: "Хороший опыт, но гибридный формат.",
-			OriginURL: "https://hh.ru/vacancy/202",
+			HHID:      "202",
 		},
 		{
-			Job: db.Job{
-				AdsID:    "tg:303:3",
-				Title:    "Маркетинговый аналитик",
-				Employer: "Agency X",
-				WorkMode: "remote",
-				Body:     "- Анализ каналов трафика",
-			},
-			Score:     55,
+			AdsID:     "tg:303:3",
+			Title:     "Маркетинговый аналитик",
+			Employer:  "Agency X",
+			WorkMode:  "remote",
+			Body:      "- Анализ каналов трафика",
+			Score:     intPtr(55),
 			FitReason: "Смежная аналитическая позиция.",
-			OriginURL: "https://t.me/c/303/3",
+			TGID:      "303:3",
 		},
 	}
 }
@@ -84,19 +81,18 @@ func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 }
 
 func TestFormatChunks_SplitsGracefully(t *testing.T) {
-	var manyJobs []rank.ScoredJob
+	var manyJobs []db.Job
 	for i := 1; i <= 30; i++ {
-		manyJobs = append(manyJobs, rank.ScoredJob{
-			Job: db.Job{
-				AdsID:    fmt.Sprintf("tg:999:%d", i),
-				Title:    fmt.Sprintf("Senior Product Manager %d", i),
-				Employer: "Big Tech Corp",
-				WorkMode: "remote",
-				Salary:   "350 000 ₽",
-			},
-			Score:     95 - i,
+		score := 95 - i
+		manyJobs = append(manyJobs, db.Job{
+			AdsID:     fmt.Sprintf("tg:999:%d", i),
+			Title:     fmt.Sprintf("Senior Product Manager %d", i),
+			Employer:  "Big Tech Corp",
+			WorkMode:  "remote",
+			Salary:    "350 000 ₽",
+			Score:     &score,
 			FitReason: "Отличный опыт в управлении продуктом.",
-			OriginURL: fmt.Sprintf("https://t.me/c/999/%d", i),
+			TGID:      fmt.Sprintf("999:%d", i),
 		})
 	}
 
@@ -112,7 +108,7 @@ func TestFormatChunks_SplitsGracefully(t *testing.T) {
 }
 
 func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
-	jobs := []rank.ScoredJob{}
+	jobs := []db.Job{}
 	text := digest.Format(jobs)
 
 	if !strings.Contains(text, "Нет подходящих вакансий (с оценкой 70%+).") {
@@ -121,20 +117,19 @@ func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
 }
 
 func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
-	var manyJobs []rank.ScoredJob
+	var manyJobs []db.Job
 	for i := 1; i <= 30; i++ {
-		manyJobs = append(manyJobs, rank.ScoredJob{
-			Job: db.Job{
-				AdsID:    "tg:999:1",
-				Title:    "Senior Product Growth Manager with Long Description",
-				Employer: "Very Big International Enterprise Corporation Limited",
-				WorkMode: "remote worldwide",
-				Salary:   "500 000 – 700 000 ₽",
-				Body:     "- Много обязанностей и требований пункт 1\n- Пункт 2 с описанием задач\n- Пункт 3 с требованиями к стеку и опыту",
-			},
-			Score:     90 - i,
+		score := 90 - i
+		manyJobs = append(manyJobs, db.Job{
+			AdsID:     "tg:999:1",
+			Title:     "Senior Product Growth Manager with Long Description",
+			Employer:  "Very Big International Enterprise Corporation Limited",
+			WorkMode:  "remote worldwide",
+			Salary:    "500 000 – 700 000 ₽",
+			Body:      "- Много обязанностей и требований пункт 1\n- Пункт 2 с описанием задач\n- Пункт 3 с требованиями к стеку и опыту",
+			Score:     &score,
 			FitReason: "Детальное обоснование соответствия кандидата требованиям вакансии и культуре компании.",
-			OriginURL: "https://t.me/c/999/1",
+			TGID:      "999:1",
 		})
 	}
 
@@ -150,21 +145,18 @@ func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
 }
 
 func TestFormat_DualLinkWithTelegramOrigin(t *testing.T) {
-	jobs := []rank.ScoredJob{
+	score := 90
+	jobs := []db.Job{
 		{
-			Job: db.Job{
-				AdsID:    "hh:123456",
-				Title:    "Head of Marketing",
-				Employer: "Fintech Bank",
-				WorkMode: "remote",
-				Salary:   "от 400 000 ₽",
-				HHID:     "123456",
-				TGID:     "-100111222333:88",
-			},
-			Score:       90,
-			FitReason:   "Прямое попадание в роль.",
-			OriginURL:   "https://hh.ru/vacancy/123456",
-			SourceTGURL: "https://t.me/c/111222333/88",
+			AdsID:     "hh:123456",
+			Title:     "Head of Marketing",
+			Employer:  "Fintech Bank",
+			WorkMode:  "remote",
+			Salary:    "от 400 000 ₽",
+			HHID:      "123456",
+			TGID:      "-100111222333:88",
+			Score:     &score,
+			FitReason: "Прямое попадание в роль.",
 		},
 	}
 

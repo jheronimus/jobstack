@@ -41,4 +41,4 @@ var SalaryRangeRegex = regexp.MustCompile(`(?i)(?:от|до)?\s*(\d[\d\s]*)\s*(?
 
 ## See Also
 
-- `internal/normalizer`
+- `internal/clean`

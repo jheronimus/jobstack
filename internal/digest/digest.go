@@ -2,16 +2,13 @@ package digest
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"html"
 	"log/slog"
-	"slices"
 	"strings"
 	"text/template"
 
 	"jobstack/internal/db"
-	"jobstack/internal/rank"
 )
 
 // DigestViewModel represents the top-level data context passed to the Go template.
@@ -58,7 +55,7 @@ const DefaultDigestTemplate = `{{- if .Items }}
 `
 
 // BuildViewModel converts scored jobs into DigestItems for template rendering.
-func BuildViewModel(jobs []rank.ScoredJob) DigestViewModel {
+func BuildViewModel(jobs []db.Job) DigestViewModel {
 	var items []DigestItem
 	for _, j := range jobs {
 		items = append(items, ToDigestItem(j))
@@ -71,7 +68,7 @@ func BuildViewModel(jobs []rank.ScoredJob) DigestViewModel {
 }
 
 // FormatFull renders all scored jobs using Go's built-in template engine without character limits.
-func FormatFull(jobs []rank.ScoredJob) string {
+func FormatFull(jobs []db.Job) string {
 	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
 	vm := BuildViewModel(jobs)
@@ -84,7 +81,7 @@ func FormatFull(jobs []rank.ScoredJob) string {
 }
 
 // FormatChunks renders scored jobs split into Telegram-compliant messages (each <= 3900 runes).
-func FormatChunks(jobs []rank.ScoredJob) []string {
+func FormatChunks(jobs []db.Job) []string {
 	if len(jobs) == 0 {
 		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
 	}
@@ -154,7 +151,7 @@ func SplitTextChunks(text string) []string {
 }
 
 // Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.
-func Format(jobs []rank.ScoredJob) string {
+func Format(jobs []db.Job) string {
 	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
 	items := make([]DigestItem, len(jobs))
@@ -188,16 +185,16 @@ func Format(jobs []rank.ScoredJob) string {
 	}
 }
 
-// ToDigestItem converts a single scored job into a template-friendly DigestItem.
-func ToDigestItem(j rank.ScoredJob) DigestItem {
-	title := html.EscapeString(j.Job.Title)
+// ToDigestItem converts a single normalized/scored job into a template-friendly DigestItem.
+func ToDigestItem(j db.Job) DigestItem {
+	title := html.EscapeString(j.Title)
 	if title == "" {
 		title = "Вакансия"
 	}
 
 	var bullets []string
-	if j.Job.Body != "" {
-		for _, line := range strings.Split(j.Job.Body, "\n") {
+	if j.Body != "" {
+		for _, line := range strings.Split(j.Body, "\n") {
 			line = strings.TrimSpace(line)
 			if line != "" {
 				line = strings.TrimPrefix(line, "-")
@@ -210,22 +207,15 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 		}
 	}
 
-	sourceTGURL := j.SourceTGURL
-	if sourceTGURL == "" {
-		sourceTGURL = j.Job.SecondaryTGURL()
-	}
-
-	originURL := j.OriginURL
-	if originURL == "" {
-		originURL = j.Job.PrimaryURL()
-	}
+	sourceTGURL := j.SecondaryTGURL()
+	originURL := j.PrimaryURL()
 
 	var extraLinks []LinkItem
 	tgCount := 1
 	if sourceTGURL != "" {
 		tgCount = 2
 	}
-	for _, u := range j.Job.ExtraURLList() {
+	for _, u := range j.ExtraURLList() {
 		if u == originURL || u == sourceTGURL {
 			continue
 		}
@@ -247,41 +237,19 @@ func ToDigestItem(j rank.ScoredJob) DigestItem {
 	}
 
 	return DigestItem{
-		AdsID:            j.Job.AdsID,
+		AdsID:            j.AdsID,
 		Title:            title,
-		Employer:         html.EscapeString(j.Job.Employer),
-		WorkMode:         html.EscapeString(j.Job.WorkMode),
-		Salary:           html.EscapeString(j.Job.Salary),
+		Employer:         html.EscapeString(j.Employer),
+		WorkMode:         html.EscapeString(j.WorkMode),
+		Salary:           html.EscapeString(j.Salary),
 		Responsibilities: bullets,
 		FitReason:        html.EscapeString(j.FitReason),
 		Concerns:         html.EscapeString(j.Concerns),
 		OriginURL:        originURL,
 		SourceTGURL:      sourceTGURL,
 		ExtraLinks:       extraLinks,
-		Score:            j.Score,
+		Score:            j.ScoreVal(),
 	}
-}
-
-// JobsToScoredJobs converts normalized database jobs into ScoredJobs for digest rendering.
-func JobsToScoredJobs(jobs []db.Job) []rank.ScoredJob {
-	var scored []rank.ScoredJob
-	for _, j := range jobs {
-		scoreVal := 0
-		if j.Score != nil {
-			scoreVal = *j.Score
-		}
-		scored = append(scored, rank.ScoredJob{
-			Job:         j,
-			Score:       scoreVal,
-			FitReason:   j.FitReason,
-			OriginURL:   j.PrimaryURL(),
-			SourceTGURL: j.SecondaryTGURL(),
-		})
-	}
-	slices.SortFunc(scored, func(a, b rank.ScoredJob) int {
-		return cmp.Compare(b.Score, a.Score)
-	})
-	return scored
 }
 
 // FormatHTMLDocument wraps digest content in a clean, standalone styled HTML document for browser viewing.

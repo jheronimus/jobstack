@@ -19,12 +19,12 @@ Jobstack runs as a single, lightweight Go daemon in a minimal container:
 3. **Zero Complex Provisioning**:
    - Runs directly with standard Docker or Podman without specialized orchestration engines.
    - Exposes port `8000` for the WebUI.
-4. **Convenient Local Automation via `Justfile`**:
-   - `just test`: Runs all unit test suites.
-   - `just lint`: Runs `golangci-lint`.
-   - `just build`: Compiles the binary into `bin/jobstack`.
-   - `just validate`: Quality gate executing test, lint, and build.
-   - `just init`: Configures local git pre-push hooks.
+4. **Convenient Local Automation via `Taskfile.yml`**:
+   - `task test`: Runs all unit test suites.
+   - `task lint`: Runs `go vet`.
+   - `task build`: Compiles the binary into `bin/jobstack`.
+   - `task validate`: Quality gate executing test, lint, and build.
+   - `task init`: Configures local git pre-push hooks.
 
 ## Examples
 
@@ -43,4 +43,4 @@ docker run -d \
 ## See Also
 
 - `deploy/Dockerfile`
-- `Justfile`
+- `Taskfile.yml`

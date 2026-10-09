@@ -87,4 +87,4 @@ CREATE TABLE IF NOT EXISTS schedule (
 
 ## See Also
 
-- `internal/store`
+- `internal/db`

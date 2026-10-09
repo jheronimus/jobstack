@@ -85,11 +85,20 @@ type Job struct {
 	Body      string     `json:"body"`
 	Score     *int       `json:"score,omitempty"`
 	FitReason string     `json:"fit_reason,omitempty"`
+	Concerns  string     `json:"concerns,omitempty"`
 	RankedAt  *time.Time `json:"ranked_at,omitempty"`
 	HHID      string     `json:"hh_id,omitempty"`
 	TGID      string     `json:"tg_id,omitempty"`
 	Source    string     `json:"source,omitempty"`
 	ExtraURLs string     `json:"extra_urls,omitempty"`
+}
+
+// ScoreVal returns the integer score or 0 if unranked.
+func (j *Job) ScoreVal() int {
+	if j.Score == nil {
+		return 0
+	}
+	return *j.Score
 }
 
 // ExtraURLList returns cleaned slice of secondary/duplicate URLs associated with this job.

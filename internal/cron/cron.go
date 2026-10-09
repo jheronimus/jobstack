@@ -2,7 +2,6 @@ package cron
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"strconv"
@@ -10,9 +9,6 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch"
-	"jobstack/internal/filter"
-	"jobstack/internal/hh"
 	"jobstack/internal/pipeline"
 	tgbot "jobstack/internal/telegram"
 )
@@ -32,6 +28,7 @@ type Scheduler struct {
 	st       *db.Store
 	cfg      Config
 	pipeline *pipeline.Pipeline
+	disp     *Dispatcher
 	stopChan chan struct{}
 }
 
@@ -40,12 +37,19 @@ func New(st *db.Store, cfg Config) *Scheduler {
 	if cfg.CheckInterval == 0 {
 		cfg.CheckInterval = 1 * time.Minute
 	}
+	p := pipeline.New(st, pipeline.Config{TelegramBotBaseURL: cfg.TelegramBotBaseURL})
 	return &Scheduler{
 		st:       st,
 		cfg:      cfg,
-		pipeline: pipeline.New(st, pipeline.Config{TelegramBotBaseURL: cfg.TelegramBotBaseURL}),
+		pipeline: p,
+		disp:     NewDispatcher(st, cfg, p),
 		stopChan: make(chan struct{}),
 	}
+}
+
+// Dispatcher returns the scheduler's underlying task dispatcher.
+func (s *Scheduler) Dispatcher() *Dispatcher {
+	return s.disp
 }
 
 // Start launches the background ticker loop.
@@ -79,34 +83,14 @@ func (s *Scheduler) Start(ctx context.Context) {
 			// 1. Hourly ingestion (Telegram channels + HeadHunter search)
 			if time.Since(lastFetchTime) >= 1*time.Hour {
 				slog.Info("triggering periodic feed fetch")
-				if err := s.RunFetchOnce(ctx); err != nil {
-					slog.Warn("feed fetch encounter warning", "error", err)
-				}
+				_ = s.disp.Trigger(TaskFetchTelegram)
+				_ = s.disp.Trigger(TaskFetchHeadHunter)
 				lastFetchTime = now
 			}
 
 			// Periodic background filtering of pending raw ads
 			if time.Since(lastFilterTime) >= 2*time.Minute {
-				go func() {
-					filt := filter.New(s.st)
-					filtCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-					defer cancel()
-					proc, saved, err := filt.ProcessAllPending(filtCtx, 100)
-					runAt := time.Now().UTC()
-					if err != nil {
-						slog.Warn("background filter warning", "error", err)
-						_ = s.st.RecordTaskRun(context.Background(), "filter", runAt, "error", err.Error(), 0)
-					} else {
-						status := "success"
-						if saved == 0 {
-							status = "warning"
-						}
-						_ = s.st.RecordTaskRun(context.Background(), "filter", runAt, status, fmt.Sprintf("сохранено %d из %d", saved, proc), saved)
-						if proc > 0 {
-							slog.Info("background filter processed pending ads", "processed", proc, "saved_jobs", saved)
-						}
-					}
-				}()
+				_ = s.disp.Trigger(TaskFilter)
 				lastFilterTime = now
 			}
 
@@ -118,9 +102,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			if hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "" {
 				if time.Since(lastHHRaiseTime) >= (4*time.Hour + getRandomJitter(30*time.Minute)) {
 					slog.Info("triggering scheduled HeadHunter resume raise")
-					if err := s.RunHHRaiseOnce(ctx); err != nil {
-						slog.Warn("scheduled resume raise notice", "error", err)
-					}
+					_ = s.disp.Trigger(TaskHHRaise)
 					lastHHRaiseTime = now
 				}
 			}
@@ -136,7 +118,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			}
 			if s.isDue(now, scheduleTime, lastScheduledRun) {
 				slog.Info("triggering scheduled daily digest pipeline", "target_time", scheduleTime)
-				if err := s.RunPipelineOnce(ctx); err != nil {
+				if err := s.disp.Run(ctx, TaskDigest); err != nil {
 					slog.Error("scheduled digest pipeline failed", "error", err)
 				} else {
 					_ = s.st.UpdateScheduleLastRun(ctx, "digest", now.UTC())
@@ -206,86 +188,19 @@ func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, erro
 
 // RunPipelineOnce executes the complete sequential pipeline: Filtering -> Ranking -> Digest -> Delivery.
 func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
-	slog.Info("running full sequential pipeline")
-	res, err := s.pipeline.Run(ctx)
-	now := time.Now().UTC()
-	if err != nil {
-		if pending, pErr := s.st.GetPendingDigest(ctx); pErr == nil && pending != nil {
-			_ = s.st.RecordTaskRun(ctx, "digest", now, "warning", "дайджест подготовлен, ожидает прокси для отправки", res.ScoredJobs)
-			return nil
-		}
-		_ = s.st.RecordTaskRun(ctx, "digest", now, "error", err.Error(), 0)
-		return err
-	}
-	status := "success"
-	if !res.Delivered || res.ScoredJobs == 0 {
-		status = "warning"
-	}
-	_ = s.st.RecordTaskRun(ctx, "digest", now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
-	return nil
+	return s.disp.Run(ctx, TaskDigest)
 }
 
 // RunFetchOnce triggers an on-demand feed fetch across Telegram channels and HeadHunter searches.
 func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
-	slog.Info("starting on-demand feed ingestion")
-	ing := fetch.New(s.st, fetch.Config{ConfigDir: s.cfg.ConfigDir})
-	now := time.Now().UTC()
-
-	tgCtx, cancelTG := context.WithTimeout(ctx, 5*time.Minute)
-	tgCount, tgErr := ing.FetchTelegram(tgCtx, 50)
-	cancelTG()
-	if tgErr != nil {
-		slog.Warn("telegram fetch error", "error", tgErr)
-		msg := tgErr.Error()
-		if tgCount > 0 {
-			msg = fmt.Sprintf("+%d постов (прервано: %v)", tgCount, tgErr)
-		}
-		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, "error", msg, tgCount)
-	} else {
-		status := "success"
-		if tgCount == 0 {
-			status = "warning"
-		}
-		_ = s.st.RecordTaskRun(ctx, "fetch_telegram", now, status, fmt.Sprintf("+%d постов", tgCount), tgCount)
-		slog.Info("telegram feed ingestion completed", "new_messages", tgCount)
-	}
-
-	hhCtx, cancelHH := context.WithTimeout(ctx, 3*time.Minute)
-	hhCount, hhErr := ing.FetchHeadhunter(hhCtx, 20)
-	cancelHH()
-	if hhErr != nil {
-		slog.Warn("headhunter fetch error", "error", hhErr)
-		_ = s.st.RecordTaskRun(ctx, "fetch_headhunter", now, "error", hhErr.Error(), 0)
-	} else {
-		status := "success"
-		if hhCount == 0 {
-			status = "warning"
-		}
-		_ = s.st.RecordTaskRun(ctx, "fetch_headhunter", now, status, fmt.Sprintf("+%d вакансий", hhCount), hhCount)
-		slog.Info("headhunter feed ingestion completed", "new_vacancies", hhCount)
-	}
-
-	return nil
+	_ = s.disp.Run(ctx, TaskFetchTelegram)
+	return s.disp.Run(ctx, TaskFetchHeadHunter)
 }
 
 // RunHHRaiseOnce executes the HeadHunter resume auto-raise action.
 func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
-	automator := hh.New(s.st)
-
-	raiseCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-
-	res, err := automator.Raise(raiseCtx)
-	if err != nil {
-		return fmt.Errorf("hh raise resumes: %w", err)
-	}
-	if res == nil {
-		slog.Warn("skipping HH raise: cookies not configured")
-		return nil
-	}
-
-	slog.Info("scheduled HH resume raise finished", "discovered", res.Discovered, "actionable", res.Actionable, "raised", res.Raised)
-	return nil
+	_, err := s.disp.RunHHRaise(ctx)
+	return err
 }
 
 func getRandomJitter(max time.Duration) time.Duration {

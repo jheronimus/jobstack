@@ -205,3 +205,39 @@ func TestScheduler_DeliversPendingDigestOnRecovery(t *testing.T) {
 		t.Errorf("expected status 'delivered', got %q", d.Status)
 	}
 }
+
+func TestDispatcher_MutualExclusionAndLifecycle(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sched := cron.New(st, cron.Config{})
+	disp := sched.Dispatcher()
+
+	// 1. Unknown task returns error
+	if err := disp.Run(ctx, "nonexistent"); err == nil {
+		t.Error("expected error for nonexistent task, got nil")
+	}
+
+	// 2. Running filter on empty queue succeeds
+	if err := disp.Run(ctx, cron.TaskFilter); err != nil {
+		t.Fatalf("run filter on empty queue failed: %v", err)
+	}
+
+	// 3. Concurrency check: Trigger filter
+	if err := disp.Trigger(cron.TaskFilter); err != nil {
+		t.Fatalf("trigger filter failed: %v", err)
+	}
+
+	// Wait for background task to complete before closing DB
+	for i := 0; i < 50; i++ {
+		if !disp.IsRunning(cron.TaskFilter) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+

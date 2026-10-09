@@ -28,5 +28,5 @@ It operates on opinionated, minimal, and reliable principles:
 ## See Also
 
 - `cmd/jobstack/main.go`
-- `internal/orchestrator`
-- `internal/store`
+- `internal/cron`
+- `internal/db`

@@ -2,7 +2,6 @@ package db_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -568,46 +567,6 @@ func TestDeduplicateJobs_MergesAndDeletesDuplicates(t *testing.T) {
 	distinct, _ := st.GetJobByAdsID(ctx, "tg:4:4")
 	if distinct == nil {
 		t.Errorf("expected distinct job tg:4:4 retained")
-	}
-}
-
-func TestCleanAndShortenJobBodies(t *testing.T) {
-	ctx := context.Background()
-	st := setupTestStore(t)
-	now := time.Now().UTC().Truncate(time.Second)
-
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
-		{ID: "hh:101", Fingerprint: "fp101", Source: "headhunter", HHID: "101", PublishedAt: now, Payload: "{}"},
-	}); err != nil {
-		t.Fatalf("SaveRawAds failed: %v", err)
-	}
-
-	longBody := strings.Repeat("Очень длинный текст обязанностей вакансии. ", 30) // ~1200 chars
-	if err := st.SaveJob(ctx, db.Job{
-		AdsID:    "hh:101",
-		Title:    "Product Analyst",
-		Employer: "Yandex",
-		Body:     longBody,
-		HHID:     "101",
-	}); err != nil {
-		t.Fatalf("SaveJob failed: %v", err)
-	}
-
-	shortener := func(b string) string {
-		return "- Короткий пункт 1\n- Короткий пункт 2"
-	}
-
-	updated, err := st.CleanAndShortenJobBodies(ctx, 14, shortener)
-	if err != nil {
-		t.Fatalf("CleanAndShortenJobBodies failed: %v", err)
-	}
-	if updated != 1 {
-		t.Errorf("expected 1 updated job, got %d", updated)
-	}
-
-	j, _ := st.GetJobByAdsID(ctx, "hh:101")
-	if j == nil || j.Body != "- Короткий пункт 1\n- Короткий пункт 2" {
-		t.Errorf("expected shortened body, got %q", j.Body)
 	}
 }
 

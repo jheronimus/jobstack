@@ -23,19 +23,19 @@ live in a unified local SQLite store.
 | Package | Role |
 |---|---|
 | `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `schedule`, `verdicts`) |
-| `internal/fetch` | Raw ad ingestion adapters (Telegram MTProto + HeadHunter search) & feed coordination |
-| `internal/browse` | Headless browser automation (human session warmup, jitter, Chrome DevTools) |
-| `internal/hh` | HeadHunter applicant automation (resume raise, cookie auth) |
-| `internal/filter` | Rule-based filtering, heuristic extraction (salary, mode), LLM normalization |
+| `internal/fetch` | Raw ad ingestion coordinator & adapters (`fetch/telegram`, `fetch/hh` unauthenticated search) |
+| `internal/browse` | Generic headless browser driver (warmup trails, jitter, Chrome DevTools) |
+| `internal/hh` | HeadHunter applicant automation only (resume raise, cookie auth verification) |
+| `internal/clean` | Rule-based filtering, LLM triage, schema normalization, bullet body cleaning |
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and llmd System 2 |
 | `internal/llm` | llmd client adapter, health checks, and connection management |
-| `internal/pipeline` | Deep Filter → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
+| `internal/pipeline` | Sequential Clean → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
 | `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
 | `internal/telegram` | Telegram Bot API delivery and command handling |
 | `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
 | `internal/mcp` | Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio for AI agent workflows |
-| `internal/cron` | 1-minute ticker scheduler deciding what runs, delegating execution to shared modules |
+| `internal/cron` | 1-minute ticker scheduler and unified task dispatcher |
 
 ## Skills & Agent Workflows
 
