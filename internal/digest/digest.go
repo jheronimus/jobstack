@@ -41,15 +41,18 @@ type DigestItem struct {
 
 // DefaultDigestTemplate is the built-in Go template for rendering Telegram HTML digests.
 const DefaultDigestTemplate = `{{- if .Items }}
-{{- range .Items }}
-<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
-{{ if .FitReason }}<i>{{ .FitReason }}</i>{{ end }}
+{{- range $i, $item := .Items }}
+{{- if $i }}
 
+{{ end }}<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
+{{- if .FitReason }}
+<i>{{ .FitReason }}</i>{{- end }}
 {{- end }}
 {{- else }}
 Нет подходящих вакансий (с оценкой 70%+).
 {{- end }}
 {{- if .Omitted }}
+
 <i>... и еще {{ .Omitted }} вакансий в веб-интерфейсе</i>
 {{- end }}
 `
@@ -122,7 +125,8 @@ func SplitTextChunks(text string) []string {
 	if clean == "" {
 		return []string{"Нет подходящих вакансий (с оценкой 70%+)."}
 	}
-	cards := strings.Split(clean, "\n\n")
+
+	cards := extractCards(clean)
 	var chunks []string
 	var cur strings.Builder
 
@@ -131,7 +135,24 @@ func SplitTextChunks(text string) []string {
 		if card == "" {
 			continue
 		}
-		if cur.Len() > 0 && len([]rune(cur.String()))+len([]rune(card))+2 > 3900 {
+
+		cardRunes := []rune(card)
+		if len(cardRunes) > 3900 {
+			if cur.Len() > 0 {
+				chunks = append(chunks, strings.TrimSpace(cur.String()))
+				cur.Reset()
+			}
+			for len(cardRunes) > 3900 {
+				chunks = append(chunks, string(cardRunes[:3900]))
+				cardRunes = cardRunes[3900:]
+			}
+			if len(cardRunes) > 0 {
+				cur.WriteString(string(cardRunes))
+			}
+			continue
+		}
+
+		if cur.Len() > 0 && len([]rune(cur.String()))+len(cardRunes)+2 > 3900 {
 			chunks = append(chunks, strings.TrimSpace(cur.String()))
 			cur.Reset()
 		}
@@ -148,6 +169,45 @@ func SplitTextChunks(text string) []string {
 		return []string{clean}
 	}
 	return chunks
+}
+
+func extractCards(text string) []string {
+	raw := strings.Split(text, "\n\n")
+	var cards []string
+	for _, part := range raw {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if len([]rune(part)) > 3900 {
+			if strings.Contains(part, "\n<b>") {
+				sub := strings.Split(part, "\n<b>")
+				for i, s := range sub {
+					s = strings.TrimSpace(s)
+					if s == "" {
+						continue
+					}
+					if i > 0 {
+						s = "<b>" + s
+					}
+					cards = append(cards, s)
+				}
+				continue
+			}
+			if strings.Contains(part, "\n") {
+				sub := strings.Split(part, "\n")
+				for _, s := range sub {
+					s = strings.TrimSpace(s)
+					if s != "" {
+						cards = append(cards, s)
+					}
+				}
+				continue
+			}
+		}
+		cards = append(cards, part)
+	}
+	return cards
 }
 
 // Format renders scored jobs using Go's built-in template engine with Telegram character limit truncation.

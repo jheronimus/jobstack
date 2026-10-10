@@ -20,6 +20,7 @@ import (
 type TaskStatusItem struct {
 	NeverRan        bool
 	IsOverdueOrZero bool
+	BadgeClass      string
 	LastRunAgo      string
 	LastResult      string
 }
@@ -65,13 +66,14 @@ type ReportViewData struct {
 	TaskHHRaise    TaskStatusItem
 
 	// Digest Tab
-	HasDigest        bool
-	LastDigestTime   string
-	LastDigestAgo    string
-	LastDigestStatus string
-	TotalDigestJobs  int
-	DigestJobs       []digest.DigestItem
-	RawDigestText    string
+	HasDigest                  bool
+	LastDigestTime             string
+	LastDigestAgo              string
+	LastDigestStatus           string
+	LastDigestStatusBadgeClass string
+	TotalDigestJobs            int
+	DigestJobs                 []digest.DigestItem
+	RawDigestText              string
 
 	// Telegram Tab
 	TgChannelsRaw string
@@ -115,12 +117,14 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	// Last digest
 	var (
-		lastDigestCreated *time.Time
-		lastDigestTime    = "еще не отправлялся"
-		lastDigestAgo     = "еще не отправлялся"
-		lastDigestStatus  = "delivered"
-		hasDigest         = false
-		rawDigestText     = ""
+		lastDigestCreated           *time.Time
+		lastDigestTime              = "еще не отправлялся"
+		lastDigestAgo               = "еще не отправлялся"
+		lastDigestStatus            = "delivered"
+		lastDigestStatusBadgeClass  = "ok"
+		hasDigest                   = false
+		rawDigestText               = ""
+		lastDigestJobsCount         = 0
 	)
 
 	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
@@ -135,21 +139,33 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		} else {
 			lastDigestAgo = "только что"
 		}
-		if lastDigest.Status == "delivered" {
-			lastDigestStatus = "Доставлен"
-		} else if lastDigest.Status == "failed" {
-			lastDigestStatus = "Ошибка отправки"
-		} else {
-			lastDigestStatus = lastDigest.Status
-		}
 		rawDigestText = lastDigest.DigestText
+		lastDigestJobsCount = strings.Count(rawDigestText, "<b><a href=\"")
+
+		switch lastDigest.Status {
+		case "delivered":
+			lastDigestStatus = "Доставлен"
+			lastDigestStatusBadgeClass = "ok"
+		case "failed":
+			lastDigestStatus = "Ошибка отправки"
+			lastDigestStatusBadgeClass = "error"
+		case "pending_delivery":
+			lastDigestStatus = "Ожидает отправки"
+			lastDigestStatusBadgeClass = "warn"
+		default:
+			lastDigestStatus = lastDigest.Status
+			lastDigestStatusBadgeClass = "warn"
+		}
 	}
 
 	// Ranked jobs for Digest view
 	rankedJobs, _ := s.st.GetRankedJobs(ctx, 100)
 	digestVM := digest.BuildViewModel(rankedJobs)
 
-	totalDigestJobs := len(digestVM.Items)
+	totalDigestJobs := lastDigestJobsCount
+	if !hasDigest || totalDigestJobs == 0 {
+		totalDigestJobs = len(digestVM.Items)
+	}
 
 	// Telegram status
 	dbTGChannels, _ := s.st.CountDistinctTelegramChannels(ctx)
@@ -255,16 +271,32 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
 
-	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), 75*time.Minute, now)
-	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), 75*time.Minute, now)
-	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), 10*time.Minute, now)
-	taskRank := buildTaskStatus(schedRank, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), 26*time.Hour, now)
+	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), "", 75*time.Minute, now)
+	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 75*time.Minute, now)
+	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), "", 10*time.Minute, now)
+	taskRank := buildTaskStatus(schedRank, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), "success", 26*time.Hour, now)
 	var lastDigestCreatedPtr *time.Time
+	var digestFallbackResult string
+	var digestFallbackStatus string
 	if lastDigestCreated != nil {
 		lastDigestCreatedPtr = lastDigestCreated
+		switch lastDigestStatus {
+		case "Доставлен":
+			digestFallbackStatus = "success"
+			digestFallbackResult = fmt.Sprintf("отправлено %d вакансий", totalDigestJobs)
+		case "Ожидает отправки":
+			digestFallbackStatus = "warning"
+			digestFallbackResult = fmt.Sprintf("ожидает отправки (%d вакансий)", totalDigestJobs)
+		case "Ошибка отправки":
+			digestFallbackStatus = "error"
+			digestFallbackResult = fmt.Sprintf("ошибка отправки (%d вакансий)", totalDigestJobs)
+		default:
+			digestFallbackStatus = "warning"
+			digestFallbackResult = fmt.Sprintf("статус: %s (%d вакансий)", lastDigestStatus, totalDigestJobs)
+		}
 	}
-	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, fmt.Sprintf("отправлено %d вакансий", totalDigestJobs), 26*time.Hour, now)
-	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято резюме", 5*time.Hour, now)
+	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, digestFallbackResult, digestFallbackStatus, 26*time.Hour, now)
+	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято резюме", "", 5*time.Hour, now)
 
 	return ReportViewData{
 		ActiveTab:              activeTab,
@@ -302,13 +334,14 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		TaskDigest:     taskDigest,
 		TaskHHRaise:    taskHHRaise,
 
-		HasDigest:        hasDigest || totalDigestJobs > 0,
-		LastDigestTime:   lastDigestTime,
-		LastDigestAgo:    lastDigestAgo,
-		LastDigestStatus: lastDigestStatus,
-		TotalDigestJobs:  totalDigestJobs,
-		DigestJobs:       digestVM.Items,
-		RawDigestText:    rawDigestText,
+		HasDigest:                  hasDigest || totalDigestJobs > 0,
+		LastDigestTime:             lastDigestTime,
+		LastDigestAgo:              lastDigestAgo,
+		LastDigestStatus:           lastDigestStatus,
+		LastDigestStatusBadgeClass: lastDigestStatusBadgeClass,
+		TotalDigestJobs:            totalDigestJobs,
+		DigestJobs:                 digestVM.Items,
+		RawDigestText:              rawDigestText,
 
 		TgChannelsRaw: tgChannelsRaw,
 		TgBotToken:    tgBotToken,
@@ -395,6 +428,7 @@ func buildTaskStatus(
 	sched db.ScheduleItem,
 	fallbackTime *time.Time,
 	fallbackResult string,
+	fallbackStatus string,
 	maxInterval time.Duration,
 	now time.Time,
 ) TaskStatusItem {
@@ -414,13 +448,18 @@ func buildTaskStatus(
 	if fallbackTime != nil && (lastRun == nil || fallbackTime.After(*lastRun)) {
 		lastRun = fallbackTime
 		result = fallbackResult
-		status = "success"
+		if fallbackStatus != "" {
+			status = fallbackStatus
+		} else {
+			status = "success"
+		}
 	}
 
 	if lastRun == nil {
 		return TaskStatusItem{
 			NeverRan:        true,
 			IsOverdueOrZero: true,
+			BadgeClass:      "error",
 			LastRunAgo:      "еще не запускался",
 			LastResult:      "",
 		}
@@ -446,10 +485,19 @@ func buildTaskStatus(
 
 	isOverdue := maxInterval > 0 && diff > maxInterval
 	isFailed := status == "error" || status == "failed"
+	isWarning := status == "warning" || status == "warn"
+
+	badgeClass := "ok"
+	if isFailed || isOverdue {
+		badgeClass = "error"
+	} else if isWarning {
+		badgeClass = "warn"
+	}
 
 	return TaskStatusItem{
 		NeverRan:        false,
-		IsOverdueOrZero: isOverdue || isFailed,
+		IsOverdueOrZero: isOverdue || isFailed || isWarning,
+		BadgeClass:      badgeClass,
 		LastRunAgo:      ago,
 		LastResult:      result,
 	}

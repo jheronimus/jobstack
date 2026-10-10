@@ -204,4 +204,49 @@ func TestSplitTextChunks(t *testing.T) {
 	if len(chunks) != 2 {
 		t.Fatalf("expected 2 chunks for large cards, got: %d", len(chunks))
 	}
+
+	// Text glued together with single newlines (digest #40 scenario)
+	var sb strings.Builder
+	for i := 0; i < 50; i++ {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(fmt.Sprintf("<b><a href=\"https://example.com/%d\">Role %d (80%%)</a></b> · Company\n<i>Reason for match %d</i>", i, i, i))
+	}
+	gluedText := sb.String()
+	if len([]rune(gluedText)) < 4000 {
+		t.Fatalf("expected gluedText to exceed 4000 chars, got %d", len([]rune(gluedText)))
+	}
+	gluedChunks := digest.SplitTextChunks(gluedText)
+	if len(gluedChunks) < 2 {
+		t.Fatalf("expected glued text to be split into multiple chunks, got %d", len(gluedChunks))
+	}
+	for i, chunk := range gluedChunks {
+		if runes := len([]rune(chunk)); runes > 3900 {
+			t.Errorf("chunk %d exceeds 3900 runes: %d", i, runes)
+		}
+	}
+}
+
+func TestFormatFull_DoubleNewlineSeparation(t *testing.T) {
+	score1 := 85
+	score2 := 80
+	jobs := []db.Job{
+		{
+			AdsID:     "hh:1001",
+			Title:     "Product Manager",
+			Score:     &score1,
+			FitReason: "Great match",
+		},
+		{
+			AdsID:     "hh:1002",
+			Title:     "Lead Designer",
+			Score:     &score2,
+			FitReason: "Good design skills",
+		},
+	}
+	rendered := digest.FormatFull(jobs)
+	if !strings.Contains(rendered, "\n\n<b><a href=\"https://hh.ru/vacancy/1002\">") {
+		t.Fatalf("expected double newline between jobs in FormatFull, got:\n%s", rendered)
+	}
 }

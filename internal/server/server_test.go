@@ -514,6 +514,41 @@ func TestAIDashboard_StatusBadges(t *testing.T) {
 	}
 }
 
+func TestRenderDashboard_DigestPendingDelivery(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	digestText := "<b><a href=\"https://hh.ru/1\">Job 1</a></b>\n<b><a href=\"https://hh.ru/2\">Job 2</a></b>"
+	_, err = st.SaveDigest(ctx, digestText, "pending_delivery")
+	if err != nil {
+		t.Fatalf("failed to save digest: %v", err)
+	}
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "status-badge warn") {
+		t.Errorf("expected warning status-badge for pending digest, got body:\n%s", body)
+	}
+	if !strings.Contains(body, "ожидает отправки (2 вакансий)") {
+		t.Errorf("expected 'ожидает отправки (2 вакансий)' in dashboard, got body:\n%s", body)
+	}
+}
+
 
 
 

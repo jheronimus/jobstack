@@ -92,10 +92,8 @@
               <td>
                 {{ if .TaskTelegram.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskTelegram.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
+                  <span class="status-badge {{ .TaskTelegram.BadgeClass }}">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -108,10 +106,8 @@
               <td>
                 {{ if .TaskHeadhunter.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskHeadhunter.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
+                  <span class="status-badge {{ .TaskHeadhunter.BadgeClass }}">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -124,10 +120,8 @@
               <td>
                 {{ if .TaskFilter.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskFilter.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
+                  <span class="status-badge {{ .TaskFilter.BadgeClass }}">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -140,10 +134,8 @@
               <td>
                 {{ if .TaskRank.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskRank.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
+                  <span class="status-badge {{ .TaskRank.BadgeClass }}">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -156,10 +148,8 @@
               <td>
                 {{ if .TaskDigest.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskDigest.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskDigest.LastRunAgo }}: {{ .TaskDigest.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskDigest.LastRunAgo }}: {{ .TaskDigest.LastResult }}</span>
+                  <span class="status-badge {{ .TaskDigest.BadgeClass }}">{{ .TaskDigest.LastRunAgo }}: {{ .TaskDigest.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -172,10 +162,8 @@
               <td>
                 {{ if .TaskHHRaise.NeverRan }}
                   <span class="status-badge error">еще не запускался</span>
-                {{ else if .TaskHHRaise.IsOverdueOrZero }}
-                  <span class="status-badge error">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
                 {{ else }}
-                  <span class="status-badge ok">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
+                  <span class="status-badge {{ .TaskHHRaise.BadgeClass }}">{{ .TaskHHRaise.LastRunAgo }}: {{ .TaskHHRaise.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
@@ -189,7 +177,7 @@
       <div class="section-title">
         <span>Последний сформированный дайджест</span>
         {{ if .HasDigest }}
-          <span class="status-badge ok">{{ .LastDigestStatus }}</span>
+          <span class="status-badge {{ .LastDigestStatusBadgeClass }}">{{ .LastDigestStatus }}</span>
         {{ end }}
       </div>
 
