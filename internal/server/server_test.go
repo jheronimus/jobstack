@@ -388,6 +388,27 @@ func TestDashboard_RunningTaskBadge(t *testing.T) {
 	}
 }
 
+func TestDashboard_RelativeAPIEndpoints(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := server.New(st, server.Config{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, `hx-get="/api`) || strings.Contains(body, `hx-post="/api`) {
+		t.Errorf("rendered HTML should not contain absolute /api endpoints (breaks subpath proxying)")
+	}
+}
+
 func TestHealthAndStatusEndpoints(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
