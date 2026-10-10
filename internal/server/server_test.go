@@ -10,6 +10,7 @@ import (
 
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
+	"jobstack/internal/hh"
 	"jobstack/internal/server"
 )
 
@@ -268,25 +269,122 @@ func TestTriggerEndpoints(t *testing.T) {
 		Dispatcher: sched.Dispatcher(),
 	})
 
-	endpoints := []string{
-		"/api/fetch-telegram",
-		"/api/fetch-hh",
-		"/api/filter",
-		"/api/rank",
-		"/api/trigger-digest",
+	endpoints := []struct {
+		url     string
+		badgeID string
+	}{
+		{"/api/fetch-telegram", "badge-fetch_telegram"},
+		{"/api/fetch-hh", "badge-fetch_headhunter"},
+		{"/api/filter", "badge-filter"},
+		{"/api/rank", "badge-rank"},
+		{"/api/trigger-digest", "badge-digest"},
+		{"/api/hh/raise", "badge-hh_raise"},
 	}
 
 	for _, ep := range endpoints {
-		req := httptest.NewRequest(http.MethodPost, ep, nil)
+		req := httptest.NewRequest(http.MethodPost, ep.url, nil)
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusOK {
-			t.Errorf("expected HTTP 200 on POST %s, got %d", ep, rec.Code)
+			t.Errorf("expected HTTP 200 on POST %s, got %d", ep.url, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "status-banner") {
-			t.Errorf("expected status-banner in response for %s, got %s", ep, rec.Body.String())
+		body := rec.Body.String()
+		if !strings.Contains(body, "status-banner") {
+			t.Errorf("expected status-banner in response for %s, got %s", ep.url, body)
 		}
+		if !strings.Contains(body, ep.badgeID) || !strings.Contains(body, "hx-swap-oob=\"outerHTML\"") {
+			t.Errorf("expected OOB badge swap for %s in response, got %s", ep.badgeID, body)
+		}
+	}
+}
+
+type mockRunningDispatcher struct {
+	runningTask string
+}
+
+func (m *mockRunningDispatcher) Trigger(taskName string) error {
+	return nil
+}
+
+func (m *mockRunningDispatcher) Run(ctx context.Context, taskName string) error {
+	return nil
+}
+
+func (m *mockRunningDispatcher) RunHHRaise(ctx context.Context) (*hh.RaiseResult, error) {
+	return nil, nil
+}
+
+func (m *mockRunningDispatcher) IsRunning(taskName string) bool {
+	return taskName == m.runningTask
+}
+
+func TestTaskBadgeEndpoint(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	mockDisp := &mockRunningDispatcher{runningTask: "filter"}
+	srv := server.New(st, server.Config{
+		ConfigDir:  t.TempDir(),
+		Dispatcher: mockDisp,
+	})
+
+	// 1. Running task -> returns checking spinner + hx-trigger
+	req1 := httptest.NewRequest(http.MethodGet, "/api/tasks/filter/badge", nil)
+	rec1 := httptest.NewRecorder()
+	srv.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec1.Code)
+	}
+	body1 := rec1.Body.String()
+	if !strings.Contains(body1, "status-badge checking") || !strings.Contains(body1, "hx-trigger=\"every 1s\"") {
+		t.Errorf("expected checking badge with polling trigger, got: %s", body1)
+	}
+
+	// 2. Idle/completed task -> returns status without hx-trigger
+	req2 := httptest.NewRequest(http.MethodGet, "/api/tasks/fetch_telegram/badge", nil)
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec2.Code)
+	}
+	body2 := rec2.Body.String()
+	if strings.Contains(body2, "hx-trigger") {
+		t.Errorf("idle task badge should not contain hx-trigger, got: %s", body2)
+	}
+	if !strings.Contains(body2, "badge-fetch_telegram") {
+		t.Errorf("expected badge-fetch_telegram in badge, got: %s", body2)
+	}
+
+	// 3. Invalid task -> 404
+	req3 := httptest.NewRequest(http.MethodGet, "/api/tasks/non_existent/badge", nil)
+	rec3 := httptest.NewRecorder()
+	srv.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusNotFound {
+		t.Errorf("expected HTTP 404 for unknown task, got %d", rec3.Code)
+	}
+}
+
+func TestDashboard_RunningTaskBadge(t *testing.T) {
+	st := setupTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	mockDisp := &mockRunningDispatcher{runningTask: "rank"}
+	srv := server.New(st, server.Config{
+		ConfigDir:  t.TempDir(),
+		Dispatcher: mockDisp,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<span id="badge-rank" class="status-badge checking"`) {
+		t.Errorf("expected running badge for rank on dashboard, got: %s", body)
 	}
 }
 

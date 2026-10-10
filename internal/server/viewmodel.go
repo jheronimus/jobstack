@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	tgfetch "jobstack/internal/fetch/telegram"
@@ -23,6 +24,7 @@ type TaskStatusItem struct {
 	BadgeClass      string
 	LastRunAgo      string
 	LastResult      string
+	IsRunning       bool
 }
 
 // ReportViewData holds view models for the tabbed WebUI and settings forms.
@@ -259,44 +261,12 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
 	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
-	// Fetch all schedule task records
-	tasksMap, _ := s.st.GetAllScheduleTasks(ctx)
-
-	schedTG := tasksMap["fetch_telegram"]
-	schedHH := tasksMap["fetch_headhunter"]
-	schedFilter := tasksMap["filter"]
-	schedRank := tasksMap["rank"]
-	schedDigest := tasksMap["digest"]
-	schedHHRaise := tasksMap["hh_raise"]
-
-	lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
-
-	taskTG := buildTaskStatus(schedTG, nil, fmt.Sprintf("+%d постов", tgCount), "", 75*time.Minute, now)
-	taskHH := buildTaskStatus(schedHH, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 75*time.Minute, now)
-	taskFilter := buildTaskStatus(schedFilter, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), "", 10*time.Minute, now)
-	taskRank := buildTaskStatus(schedRank, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), "success", 26*time.Hour, now)
-	var lastDigestCreatedPtr *time.Time
-	var digestFallbackResult string
-	var digestFallbackStatus string
-	if lastDigestCreated != nil {
-		lastDigestCreatedPtr = lastDigestCreated
-		switch lastDigestStatus {
-		case "Доставлен":
-			digestFallbackStatus = "success"
-			digestFallbackResult = fmt.Sprintf("отправлено %d вакансий", totalDigestJobs)
-		case "Ожидает отправки":
-			digestFallbackStatus = "warning"
-			digestFallbackResult = fmt.Sprintf("ожидает отправки (%d вакансий)", totalDigestJobs)
-		case "Ошибка отправки":
-			digestFallbackStatus = "error"
-			digestFallbackResult = fmt.Sprintf("ошибка отправки (%d вакансий)", totalDigestJobs)
-		default:
-			digestFallbackStatus = "warning"
-			digestFallbackResult = fmt.Sprintf("статус: %s (%d вакансий)", lastDigestStatus, totalDigestJobs)
-		}
-	}
-	taskDigest := buildTaskStatus(schedDigest, lastDigestCreatedPtr, digestFallbackResult, digestFallbackStatus, 26*time.Hour, now)
-	taskHHRaise := buildTaskStatus(schedHHRaise, nil, "поднято резюме", "", 5*time.Hour, now)
+	taskTG := s.getTaskStatus(ctx, cron.TaskFetchTelegram, now)
+	taskHH := s.getTaskStatus(ctx, cron.TaskFetchHeadHunter, now)
+	taskFilter := s.getTaskStatus(ctx, cron.TaskFilter, now)
+	taskRank := s.getTaskStatus(ctx, cron.TaskRank, now)
+	taskDigest := s.getTaskStatus(ctx, cron.TaskDigest, now)
+	taskHHRaise := s.getTaskStatus(ctx, cron.TaskHHRaise, now)
 
 	return ReportViewData{
 		ActiveTab:              activeTab,
@@ -422,6 +392,76 @@ func formatRussianDate(t time.Time) string {
 		time.December:  "декабря",
 	}
 	return fmt.Sprintf("%s, %d %s", weekdays[tLocal.Weekday()], tLocal.Day(), months[tLocal.Month()])
+}
+
+func (s *Server) getTaskStatus(ctx context.Context, taskName string, now time.Time) TaskStatusItem {
+	if s.disp != nil && s.disp.IsRunning(taskName) {
+		return TaskStatusItem{
+			IsRunning:  true,
+			BadgeClass: "checking",
+		}
+	}
+
+	var sched db.ScheduleItem
+	if sItem, err := s.st.GetScheduleTask(ctx, taskName); err == nil && sItem != nil {
+		sched = *sItem
+	}
+
+	var lastDigestCreated *time.Time
+	var totalDigestJobs int
+	var lastDigestStatus string
+	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
+		lastDigestCreated = &lastDigest.CreatedAt
+		totalDigestJobs = strings.Count(lastDigest.DigestText, "<b><a href=\"")
+		lastDigestStatus = lastDigest.Status
+	}
+
+	switch taskName {
+	case cron.TaskFetchTelegram:
+		tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
+		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d постов", tgCount), "", 75*time.Minute, now)
+
+	case cron.TaskFetchHeadHunter:
+		hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
+		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 75*time.Minute, now)
+
+	case cron.TaskFilter:
+		jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
+		return buildTaskStatus(sched, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), "", 10*time.Minute, now)
+
+	case cron.TaskRank:
+		lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
+		return buildTaskStatus(sched, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), "success", 26*time.Hour, now)
+
+	case cron.TaskDigest:
+		var lastDigestCreatedPtr *time.Time
+		var digestFallbackResult string
+		var digestFallbackStatus string
+		if lastDigestCreated != nil {
+			lastDigestCreatedPtr = lastDigestCreated
+			switch lastDigestStatus {
+			case "delivered":
+				digestFallbackStatus = "success"
+				digestFallbackResult = fmt.Sprintf("отправлено %d вакансий", totalDigestJobs)
+			case "pending_delivery":
+				digestFallbackStatus = "warning"
+				digestFallbackResult = fmt.Sprintf("ожидает отправки (%d вакансий)", totalDigestJobs)
+			case "failed":
+				digestFallbackStatus = "error"
+				digestFallbackResult = fmt.Sprintf("ошибка отправки (%d вакансий)", totalDigestJobs)
+			default:
+				digestFallbackStatus = "warning"
+				digestFallbackResult = fmt.Sprintf("статус: %s (%d вакансий)", lastDigestStatus, totalDigestJobs)
+			}
+		}
+		return buildTaskStatus(sched, lastDigestCreatedPtr, digestFallbackResult, digestFallbackStatus, 26*time.Hour, now)
+
+	case cron.TaskHHRaise:
+		return buildTaskStatus(sched, nil, "поднято резюме", "", 5*time.Hour, now)
+
+	default:
+		return buildTaskStatus(sched, nil, "", "", 0, now)
+	}
 }
 
 func buildTaskStatus(
