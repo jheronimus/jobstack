@@ -366,8 +366,16 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 		return nil, fmt.Errorf("chat completions returned 0 choices")
 	}
 
+	content := strings.TrimSpace(result.Choices[0].Message.Content)
+	if req.Type == TypeJSON && strings.HasPrefix(content, "```") {
+		content = strings.TrimPrefix(content, "```json")
+		content = strings.TrimPrefix(content, "```")
+		content = strings.TrimSuffix(content, "```")
+		content = strings.TrimSpace(content)
+	}
+
 	return &Response{
-		Text: strings.TrimSpace(result.Choices[0].Message.Content),
+		Text: content,
 		Raw:  result,
 	}, nil
 }

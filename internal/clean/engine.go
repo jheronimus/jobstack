@@ -221,8 +221,15 @@ type extractedJobFields struct {
 }
 
 func parseExtractedJSON(raw string) (extractedJobFields, error) {
+	clean := strings.TrimSpace(raw)
+	if strings.HasPrefix(clean, "```") {
+		clean = strings.TrimPrefix(clean, "```json")
+		clean = strings.TrimPrefix(clean, "```")
+		clean = strings.TrimSuffix(clean, "```")
+		clean = strings.TrimSpace(clean)
+	}
 	var res extractedJobFields
-	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &res); err != nil {
+	if err := json.Unmarshal([]byte(clean), &res); err != nil {
 		return extractedJobFields{}, err
 	}
 	return res, nil
@@ -234,7 +241,7 @@ func parseExtractedJSON(raw string) (extractedJobFields, error) {
 //    - If probability >= 0.70: keep.
 // 2. Ambiguous probability (0.30 <= p < 0.70): escalate to System 2 verification.
 func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
-	decideCtx, cancelDecide := context.WithTimeout(ctx, 20*time.Second)
+	decideCtx, cancelDecide := context.WithTimeout(ctx, 35*time.Second)
 	defer cancelDecide()
 
 	resp, err := llm.Prompt(decideCtx, st, llm.Request{
