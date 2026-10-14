@@ -15,23 +15,23 @@ import (
 
 func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	endpoint := llm.GetEndpoint(ctx, s.st)
+	cfg := llm.GetConfig(ctx, s.st)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
 	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
-	status := llm.CheckHealth(checkCtx, endpoint)
+	status := llm.CheckHealth(checkCtx, cfg.Endpoint, cfg.System1Model, cfg.System2Model)
 	if status.IsHealthy {
 		fmt.Fprintf(w, `<p><span class="status-badge ok">Доступен</span> %s (сервис: <code>%s</code>).</p>`,
 			template.HTMLEscapeString(status.Message),
-			template.HTMLEscapeString(endpoint))
+			template.HTMLEscapeString(cfg.Endpoint))
 		return
 	}
 
 	fmt.Fprintf(w, `<p><span class="status-badge error">Недоступен</span> %s (сервис: <code>%s</code>).</p>`,
 		template.HTMLEscapeString(status.Message),
-		template.HTMLEscapeString(endpoint))
+		template.HTMLEscapeString(cfg.Endpoint))
 }
 
 

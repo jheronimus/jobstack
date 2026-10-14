@@ -92,7 +92,9 @@ type ReportViewData struct {
 	AILookFor     string
 	AIAvoid       string
 	AIMinScore    string
-	LLMDEndpoint  string
+	Endpoint      string
+	System1Model  string
+	System2Model  string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -209,10 +211,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		}
 	}
 
-	// AI llmd Daemon & Provider info
-	endpoint := llm.GetEndpoint(ctx, s.st)
+	// AI LLM Router / Server & Provider info
+	llmCfg := llm.GetConfig(ctx, s.st)
 	aiCtx, cancelAI := context.WithTimeout(ctx, 10*time.Second)
-	aiHealth := llm.CheckHealth(aiCtx, endpoint)
+	aiHealth := llm.CheckHealth(aiCtx, llmCfg.Endpoint, llmCfg.System1Model, llmCfg.System2Model)
 	cancelAI()
 
 	aiBadgeClass := "error"
@@ -222,7 +224,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		aiBadgeText = "ОК"
 	}
 
-	modelName := "Laya NLI + Qwen3.5 0.8B"
+	modelName := fmt.Sprintf("%s + %s", llmCfg.System1Model, llmCfg.System2Model)
 
 	// Telegram Proxy / Bot API health
 	tgProxyHealth := tgbot.CheckHealth(ctx, "")
@@ -325,7 +327,9 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AILookFor:     aiLookFor,
 		AIAvoid:       aiAvoid,
 		AIMinScore:    aiMinScore,
-		LLMDEndpoint:  endpoint,
+		Endpoint:      llmCfg.Endpoint,
+		System1Model:  llmCfg.System1Model,
+		System2Model:  llmCfg.System2Model,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,

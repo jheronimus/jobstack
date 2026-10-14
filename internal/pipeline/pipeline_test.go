@@ -24,34 +24,46 @@ func TestPipelineRunDeliversDigest(t *testing.T) {
 
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/decide" {
+		if r.URL.Path == "/v1/systemone" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
-					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+					"is_job": map[string]any{"type": "noul", "probability": 0.95},
 				},
 			})
 			return
 		}
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/chat/completions" {
 			body, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(body), "evaluations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"text": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`,
+					"choices": []map[string]any{
+						{
+							"message": map[string]any{
+								"content": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`,
+							},
+						},
+					},
 				})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"text": `{
-					"title": "Lead PM",
-					"company": "TestCo",
-					"salary_from": 300000,
-					"salary_to": 400000,
-					"currency": "RUB",
-					"work_mode": "remote",
-					"summary": "- Lead product",
-					"score": 95,
-					"fit_reason": "Great match"
-				}`,
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": `{
+								"title": "Lead PM",
+								"company": "TestCo",
+								"salary_from": 300000,
+								"salary_to": 400000,
+								"currency": "RUB",
+								"work_mode": "remote",
+								"summary": "- Lead product",
+								"score": 95,
+								"fit_reason": "Great match"
+							}`,
+						},
+					},
+				},
 			})
 			return
 		}
@@ -67,7 +79,7 @@ func TestPipelineRunDeliversDigest(t *testing.T) {
 
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
+	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
 
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{
 		{
@@ -120,16 +132,28 @@ func TestPipelineRunWithoutCredentialsSavesToStore(t *testing.T) {
 			})
 			return
 		}
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/systemone" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"type": "noul", "probability": 0.95},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/v1/chat/completions" {
 			body, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(body), "evaluations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"text": `{"evaluations":[{"id":"hh:1","score":85,"fit_reason":"ok"}]}`,
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": `{"evaluations":[{"id":"hh:1","score":85,"fit_reason":"ok"}]}`}},
+					},
 				})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"text": `{"title":"HH Job","company":"HH Co","salary_from":100000,"score":80,"fit_reason":"ok"}`,
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"title":"HH Job","company":"HH Co","salary_from":100000,"score":80,"fit_reason":"ok"}`}},
+				},
 			})
 			return
 		}
@@ -137,7 +161,7 @@ func TestPipelineRunWithoutCredentialsSavesToStore(t *testing.T) {
 	}))
 	defer mockLLM.Close()
 
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
+	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{{
 		ID: "hh:1", Fingerprint: "f", Source: "headhunter", Category: "p",
 		Payload:     `{"description":"A job posting with enough text to be a vacancy."}`,
@@ -165,17 +189,19 @@ func TestPipelineDeliveryFailureLeavesPendingDigest(t *testing.T) {
 
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/decide" {
+		if r.URL.Path == "/v1/systemone" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
-					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+					"is_job": map[string]any{"type": "noul", "probability": 0.95},
 				},
 			})
 			return
 		}
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/chat/completions" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"text": `{"title":"PM","company":"Co","score":90,"fit_reason":"good"}`,
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"title":"PM","company":"Co","score":90,"fit_reason":"good"}`}},
+				},
 			})
 			return
 		}
@@ -196,7 +222,7 @@ func TestPipelineDeliveryFailureLeavesPendingDigest(t *testing.T) {
 
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
+	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
 
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{
 		{

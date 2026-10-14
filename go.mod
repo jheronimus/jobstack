@@ -5,7 +5,6 @@ go 1.27.2
 require (
 	github.com/chromedp/chromedp v0.16.0
 	github.com/gotd/td v0.161.0
-	github.com/jheronimus/llmd v0.0.0-20261006192407-768e9ec5bf53
 	modernc.org/sqlite v1.57.0
 )
 

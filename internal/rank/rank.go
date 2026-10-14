@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"jobstack/internal/db"
@@ -40,7 +39,6 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 	}
 
 	var (
-		mu         sync.Mutex
 		allScored  []db.Job
 		jobsToRank []db.Job
 	)
@@ -58,7 +56,7 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 		}
 	}
 
-	// Chunk unranked jobs into micro-batches of up to 2 for fast CPU LLM throughput
+	// Chunk unranked jobs into micro-batches of up to 2 for fast LLM throughput
 	chunkSize := 2
 	var chunks [][]db.Job
 	for i := 0; i < len(jobsToRank); i += chunkSize {
@@ -69,100 +67,67 @@ func (c *Classifier) RankJobsWithPrompt(ctx context.Context, jobs []db.Job, cust
 		chunks = append(chunks, jobsToRank[i:end])
 	}
 
-	// Single worker to prevent queue congestion behind llmd inference lock
-	numWorkers := 1
+	for _, chunk := range chunks {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 
-	chunkChan := make(chan []db.Job, len(chunks))
-	for _, ch := range chunks {
-		chunkChan <- ch
-	}
-	close(chunkChan)
-
-	var wg sync.WaitGroup
-	for range numWorkers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for chunk := range chunkChan {
-				if ctx.Err() != nil {
-					return
-				}
-
-				evalResp, err := CallRankLLM(ctx, c.st, chunk)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					slog.Error("rank LLM chunk failed", "error", err)
-					continue
-				}
-
-				var (
-					chunkScored   []db.Job
-					chunkRankings []db.JobRanking
-					now           = time.Now().UTC()
-				)
-
-				chunkMap := make(map[string]bool)
-				for _, cj := range chunk {
-					chunkMap[cj.AdsID] = true
-				}
-
-				for _, item := range evalResp.Evaluations {
-					id := item.AdsID
-					if !chunkMap[id] && len(chunk) > 1 {
-						continue
-					}
-					origJob, exists := jobsMap[id]
-					if !exists && len(chunk) == 1 {
-						origJob = chunk[0]
-					}
-					if origJob.AdsID == "" {
-						continue
-					}
-
-					scoreVal := item.Score
-					origJob.Score = &scoreVal
-					origJob.FitReason = strings.TrimSpace(item.FitReason)
-					origJob.Concerns = strings.TrimSpace(item.Concerns)
-					origJob.RankedAt = &now
-
-					chunkRankings = append(chunkRankings, db.JobRanking{
-						AdsID:     origJob.AdsID,
-						Score:     item.Score,
-						FitReason: strings.TrimSpace(item.FitReason),
-						RankedAt:  now,
-					})
-
-					minThreshold := GetMinScoreThreshold(ctx, c.st)
-					if item.Score < minThreshold {
-						continue
-					}
-
-					chunkScored = append(chunkScored, origJob)
-				}
-
-				if persist && len(chunkRankings) > 0 {
-					_ = c.st.SaveJobRankings(ctx, chunkRankings)
-				}
-
-				mu.Lock()
-				seen := make(map[string]bool)
-				for _, s := range allScored {
-					seen[s.AdsID] = true
-				}
-				for _, s := range chunkScored {
-					if !seen[s.AdsID] {
-						seen[s.AdsID] = true
-						allScored = append(allScored, s)
-					}
-				}
-				mu.Unlock()
+		evalResp, err := CallRankLLM(ctx, c.st, chunk)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
 			}
-		}()
-	}
+			slog.Error("rank LLM chunk failed", "error", err)
+			continue
+		}
 
-	wg.Wait()
+		var (
+			chunkRankings []db.JobRanking
+			now           = time.Now().UTC()
+		)
+
+		chunkMap := make(map[string]bool)
+		for _, cj := range chunk {
+			chunkMap[cj.AdsID] = true
+		}
+
+		for _, item := range evalResp.Evaluations {
+			id := item.AdsID
+			if id == "" && len(chunk) == 1 {
+				id = chunk[0].AdsID
+			}
+			if !chunkMap[id] {
+				continue
+			}
+			origJob, exists := jobsMap[id]
+			if !exists || origJob.AdsID == "" {
+				continue
+			}
+
+			scoreVal := item.Score
+			origJob.Score = &scoreVal
+			origJob.FitReason = strings.TrimSpace(item.FitReason)
+			origJob.Concerns = strings.TrimSpace(item.Concerns)
+			origJob.RankedAt = &now
+
+			chunkRankings = append(chunkRankings, db.JobRanking{
+				AdsID:     origJob.AdsID,
+				Score:     item.Score,
+				FitReason: strings.TrimSpace(item.FitReason),
+				RankedAt:  now,
+			})
+
+			if item.Score < minThreshold {
+				continue
+			}
+
+			allScored = append(allScored, origJob)
+		}
+
+		if persist && len(chunkRankings) > 0 {
+			_ = c.st.SaveJobRankings(ctx, chunkRankings)
+		}
+	}
 
 	// Sort by Score descending
 	slices.SortFunc(allScored, func(a, b db.Job) int {

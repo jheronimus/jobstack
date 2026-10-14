@@ -27,8 +27,8 @@ live in a unified local SQLite store.
 | `internal/browse` | Generic headless browser driver (warmup trails, jitter, Chrome DevTools) |
 | `internal/hh` | HeadHunter applicant automation only (resume raise, cookie auth verification) |
 | `internal/clean` | Rule-based filtering, LLM triage, schema normalization, bullet body cleaning |
-| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and llmd System 2 |
-| `internal/llm` | llmd client adapter, health checks, and connection management |
+| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and System 2 |
+| `internal/llm` | Pure Go LLM gateway, GBNF schema enforcement, and health checks |
 | `internal/pipeline` | Sequential Clean → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
 | `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |

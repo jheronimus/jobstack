@@ -154,37 +154,39 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 		t.Fatalf("save raw ads: %v", err)
 	}
 
-	// 2. Mock llmd server
+	// 2. Mock LLM server
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/decide" {
+		if r.URL.Path == "/v1/systemone" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
 					"is_job": map[string]any{
-						"answer":     true,
-						"confidence": 0.95,
-						"act_cost":   0.0,
-						"escalated":  false,
+						"type":        "noul",
+						"probability": 0.95,
 					},
 				},
-				"duration_ms": 10,
 			})
 			return
 		}
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/chat/completions" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"text": `{
-					"title": "Senior Product Manager",
-					"company": "Fintech Corp",
-					"salary_from": 300000,
-					"salary_to": 400000,
-					"currency": "RUB",
-					"work_mode": "remote",
-					"summary": "- Drive product roadmap\n- Lead cross-functional team",
-					"score": 85,
-					"fit_reason": "Matches target role"
-				}`,
-				"duration_ms": 150,
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": `{
+								"title": "Senior Product Manager",
+								"company": "Fintech Corp",
+								"salary_from": 300000,
+								"salary_to": 400000,
+								"currency": "RUB",
+								"work_mode": "remote",
+								"summary": "- Drive product roadmap\n- Lead cross-functional team",
+								"score": 85,
+								"fit_reason": "Matches target role"
+							}`,
+						},
+					},
+				},
 			})
 			return
 		}
@@ -192,8 +194,8 @@ func TestNormalizer_BatchProcessingWithMockLLM(t *testing.T) {
 	}))
 	defer mockServer.Close()
 
-	// 3. Configure store with llmd_endpoint
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockServer.URL)
+	// 3. Configure store with endpoint
+	_ = st.SetSetting(ctx, "endpoint", mockServer.URL)
 
 	// 4. Run Normalizer Pipeline Stage
 	norm := clean.New(st)
@@ -260,7 +262,7 @@ func TestNormalizer_DaemonErrorHandling(t *testing.T) {
 	}))
 	defer failServer.Close()
 
-	_ = st.SetSetting(ctx, "llmd_endpoint", failServer.URL)
+	_ = st.SetSetting(ctx, "endpoint", failServer.URL)
 
 	norm := clean.New(st)
 	_, saved, err := norm.ProcessPendingAds(ctx, 10)

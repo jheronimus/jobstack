@@ -235,8 +235,9 @@ func TestRenderSettingsTabs(t *testing.T) {
 				"ai_look_for",
 				"ai_avoid",
 				"ai_min_score",
-				"llmd",
-				"llmd_endpoint",
+				"endpoint",
+				"system1_model",
+				"system2_model",
 			},
 		},
 	}

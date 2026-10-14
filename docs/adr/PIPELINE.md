@@ -41,7 +41,7 @@ Jobstack executes an optimized 5-stage pipeline orchestrated by a unified backgr
 - Inserts new rows into `ads` table (`ON CONFLICT(id) DO NOTHING`).
 
 ### Stage 2: Clean (`internal/clean`)
-- Strictly 100% offline: reads `ads`, invokes local `llmd`, and writes `jobs`.
+- Strictly 100% offline: reads `ads`, invokes local LLM server, and writes `jobs`.
 - For HeadHunter postings: extracts clean bullet points (duties & requirements <= 500 chars) directly from payload JSON without LLM calls.
 - For Telegram ads: runs deterministic drop rules (resumes, spam, events), fast System 1 triage (Laya NLI), and System 2 schema normalization (Qwen3.5 0.8B).
 - Persists structured records into `jobs`.

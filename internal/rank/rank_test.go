@@ -19,7 +19,7 @@ func setupClassifierTestStore(t *testing.T, mockURL string) *db.Store {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
 
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockURL)
+	_ = st.SetSetting(ctx, "endpoint", mockURL)
 	_ = st.SetSetting(ctx, "ai_look_for", "Product Manager, Head of Product, Fintech")
 	_ = st.SetSetting(ctx, "ai_avoid", "Software Engineering, DevOps, QA")
 	_ = st.SetSetting(ctx, "ai_min_score", "70")
@@ -32,28 +32,33 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/chat/completions" {
 			resp := map[string]any{
-				"text": `{
-					"evaluations": [
-						{
-							"id": "tg:101:1",
-							"score": 90,
-							"fit_reason": "Сильное совпадение по роли Lead PM в финтех, удаленка."
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": `{
+								"evaluations": [
+									{
+										"id": "tg:101:1",
+										"score": 90,
+										"fit_reason": "Сильное совпадение по роли Lead PM в финтех, удаленка."
+									},
+									{
+										"id": "tg:101:2",
+										"score": 70,
+										"fit_reason": "Подходящий стек, но требуется частичный офис."
+									},
+									{
+										"id": "tg:101:3",
+										"score": 30,
+										"fit_reason": "Не профильная позиция (Junior QA)."
+									}
+								]
+							}`,
 						},
-						{
-							"id": "tg:101:2",
-							"score": 70,
-							"fit_reason": "Подходящий стек, но требуется частичный офис."
-						},
-						{
-							"id": "tg:101:3",
-							"score": 30,
-							"fit_reason": "Не профильная позиция (Junior QA)."
-						}
-					]
-				}`,
-				"duration_ms": 100,
+					},
+				},
 			}
 			_ = json.NewEncoder(w).Encode(resp)
 			return

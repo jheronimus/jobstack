@@ -7,16 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jheronimus/llmd"
-
 	"jobstack/internal/db"
 	"jobstack/internal/llm"
 )
 
-// CallRankLLM evaluates a batch of jobs against user criteria using llmd System 2.
+// CallRankLLM evaluates a batch of jobs against user criteria using llm.Prompt System 2.
 func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationResponse, error) {
-	client := llm.NewClient(ctx, st)
-	defer func() { _ = client.Close() }()
 
 	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
 	if strings.TrimSpace(lookFor) == "" {
@@ -76,14 +72,15 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 
 	jsonSchema := `{"type":"object","properties":{"evaluations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"score":{"type":"number"},"fit_reason":{"type":"string"},"concerns":{"type":"string"}},"required":["id","score","fit_reason"]}}},"required":["evaluations"]}`
 
-	resp, err := client.Generate(ctx, llmd.Request{
+	resp, err := llm.Prompt(ctx, st, llm.Request{
+		Type:        llm.TypeJSON,
 		System:      systemPrompt,
 		Prompt:      prompt,
 		JSONSchema:  jsonSchema,
 		Temperature: 0.1,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("llmd rank generate: %w", err)
+		return nil, fmt.Errorf("llm rank prompt: %w", err)
 	}
 
 	cleanText := strings.TrimSpace(resp.Text)

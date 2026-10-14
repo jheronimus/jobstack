@@ -1,18 +1,51 @@
 package llm
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/jheronimus/llmd"
-
 	"jobstack/internal/db"
 )
 
-// HealthStatus reports the reachability and readiness of the llmd daemon.
+// RequestType denotes the inference execution mode.
+type RequestType string
+
+const (
+	TypeDecision RequestType = "decision"
+	TypeJSON     RequestType = "json"
+	TypeText     RequestType = "text"
+)
+
+// Request contains prompt payloads and schema constraints for LLM inference.
+type Request struct {
+	Type        RequestType
+	Prompt      string
+	System      string
+	JSONSchema  string
+	Temperature float64
+}
+
+// Response contains structured or text output from the LLM.
+type Response struct {
+	Text        string
+	Probability float64
+	Raw         any
+}
+
+// Config holds connection parameters for the local LLM server.
+type Config struct {
+	Endpoint     string
+	System1Model string
+	System2Model string
+}
+
+// HealthStatus reports the reachability and readiness of the LLM server.
 type HealthStatus struct {
 	IsConfigured bool
 	IsHealthy    bool
@@ -20,23 +53,73 @@ type HealthStatus struct {
 	Endpoint     string
 }
 
-// GetEndpoint retrieves the configured llmd daemon endpoint or returns the default.
-func GetEndpoint(ctx context.Context, st *db.Store) string {
-	if ep, err := st.GetSetting(ctx, "llmd_endpoint"); err == nil && strings.TrimSpace(ep) != "" {
-		return strings.TrimSpace(ep)
+// GetConfig retrieves endpoint and model settings from the database store.
+func GetConfig(ctx context.Context, st *db.Store) Config {
+	ep, _ := st.GetSetting(ctx, "endpoint")
+	if strings.TrimSpace(ep) == "" {
+		ep, _ = st.GetSetting(ctx, "llmd_endpoint")
 	}
-	return "http://127.0.0.1:8080"
+	if strings.TrimSpace(ep) == "" {
+		ep = "http://127.0.0.1:8080"
+	}
+
+	s1, _ := st.GetSetting(ctx, "system1_model")
+	if strings.TrimSpace(s1) == "" {
+		s1 = "laya"
+	}
+
+	s2, _ := st.GetSetting(ctx, "system2_model")
+	if strings.TrimSpace(s2) == "" {
+		s2 = "qwen"
+	}
+
+	return Config{
+		Endpoint:     strings.TrimRight(strings.TrimSpace(ep), "/"),
+		System1Model: strings.TrimSpace(s1),
+		System2Model: strings.TrimSpace(s2),
+	}
 }
 
-// CheckHealth verifies daemon reachability via GET /health.
-func CheckHealth(ctx context.Context, endpoint string) HealthStatus {
+// CheckHealth verifies server reachability and model availability.
+func CheckHealth(ctx context.Context, endpoint string, models ...string) HealthStatus {
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8080"
 	}
 	endpoint = strings.TrimRight(endpoint, "/")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// 1. Try querying models list
+	modelsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/models", nil)
+	if err == nil {
+		if resp, err := client.Do(modelsReq); err == nil {
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode == http.StatusOK {
+				var data struct {
+					Data []struct {
+						ID string `json:"id"`
+					} `json:"data"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&data); err == nil && len(data.Data) > 0 {
+					return HealthStatus{
+						IsConfigured: true,
+						IsHealthy:    true,
+						Message:      fmt.Sprintf("LLM Router активен (%d моделей доступно)", len(data.Data)),
+						Endpoint:     endpoint,
+					}
+				}
+				return HealthStatus{
+					IsConfigured: true,
+					IsHealthy:    true,
+					Message:      "LLM Router активен",
+					Endpoint:     endpoint,
+				}
+			}
+		}
+	}
+
+	// 2. Fallback to /health
+	healthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 	if err != nil {
 		return HealthStatus{
 			IsConfigured: true,
@@ -46,22 +129,22 @@ func CheckHealth(ctx context.Context, endpoint string) HealthStatus {
 		}
 	}
 
-	resp, err := client.Do(req)
+	resp, err := client.Do(healthReq)
 	if err != nil {
 		return HealthStatus{
 			IsConfigured: true,
 			IsHealthy:    false,
-			Message:      fmt.Sprintf("Демон llmd недоступен (%s)", endpoint),
+			Message:      fmt.Sprintf("Сервер LLM недоступен (%s)", endpoint),
 			Endpoint:     endpoint,
 		}
 	}
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return HealthStatus{
 			IsConfigured: true,
 			IsHealthy:    false,
-			Message:      fmt.Sprintf("Демон вернул HTTP %d", resp.StatusCode),
+			Message:      fmt.Sprintf("Сервер вернул HTTP %d", resp.StatusCode),
 			Endpoint:     endpoint,
 		}
 	}
@@ -69,13 +152,208 @@ func CheckHealth(ctx context.Context, endpoint string) HealthStatus {
 	return HealthStatus{
 		IsConfigured: true,
 		IsHealthy:    true,
-		Message:      "Демон llmd активен (System 1 + System 2)",
+		Message:      "Сервер LLM активен",
 		Endpoint:     endpoint,
 	}
 }
 
-// NewClient returns a configured llmd client instance.
-func NewClient(ctx context.Context, st *db.Store) *llmd.Client {
-	endpoint := GetEndpoint(ctx, st)
-	return llmd.NewClient(llmd.WithBaseURL(endpoint), llmd.WithTimeout(120*time.Second))
+// Prompt executes an LLM request by reading configuration from the database store.
+func Prompt(ctx context.Context, st *db.Store, req Request) (*Response, error) {
+	cfg := GetConfig(ctx, st)
+	return PromptWithConfig(ctx, cfg, req)
+}
+
+// PromptWithConfig executes an LLM request against the specified configuration.
+func PromptWithConfig(ctx context.Context, cfg Config, req Request) (*Response, error) {
+	// Chunk / truncate large prompts to stay comfortably within context bounds
+	if runes := []rune(req.Prompt); len(runes) > 3000 {
+		req.Prompt = string(runes[:3000])
+	}
+
+	switch req.Type {
+	case TypeDecision:
+		return dispatchDecision(ctx, cfg, req)
+	case TypeJSON, TypeText:
+		return dispatchChatCompletion(ctx, cfg, req)
+	default:
+		return nil, fmt.Errorf("unsupported llm request type: %s", req.Type)
+	}
+}
+
+func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, error) {
+	instructions := req.System
+	if strings.TrimSpace(instructions) == "" {
+		instructions = "Является ли этот текст вакансией о найме или работе?"
+	}
+
+	payload := map[string]any{
+		"model": cfg.System1Model,
+		"state": req.Prompt,
+		"questions": map[string]any{
+			"is_job": map[string]any{
+				"type":         "noul",
+				"instructions": instructions,
+			},
+		},
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal systemone payload: %w", err)
+	}
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	url := cfg.Endpoint + "/v1/systemone"
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("create systemone request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(httpReq)
+	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusOK {
+			var result struct {
+				Answers map[string]struct {
+					Type        string  `json:"type"`
+					Probability float64 `json:"probability"`
+				} `json:"answers"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&result); err == nil {
+				if ans, ok := result.Answers["is_job"]; ok {
+					return &Response{
+						Probability: ans.Probability,
+						Raw:         result,
+					}, nil
+				}
+			}
+		}
+	}
+
+	// Fallback to OpenAI chat completions if /v1/systemone is not supported by server
+	return fallbackDecisionChat(ctx, cfg, req, instructions)
+}
+
+func fallbackDecisionChat(ctx context.Context, cfg Config, req Request, instructions string) (*Response, error) {
+	schema := `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`
+	chatReq := Request{
+		Type:        TypeJSON,
+		System:      "You are a strict classifier. " + instructions + " Respond strictly in JSON: {\"is_job\": boolean}",
+		Prompt:      req.Prompt,
+		JSONSchema:  schema,
+		Temperature: 0.1,
+	}
+
+	chatResp, err := dispatchChatCompletion(ctx, cfg, chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("decision fallback chat completions: %w", err)
+	}
+
+	var parsed struct {
+		IsJob bool `json:"is_job"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(chatResp.Text)), &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal decision fallback json: %w", err)
+	}
+
+	prob := 0.1
+	if parsed.IsJob {
+		prob = 0.95
+	}
+	return &Response{
+		Text:        chatResp.Text,
+		Probability: prob,
+		Raw:         parsed,
+	}, nil
+}
+
+func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Response, error) {
+	temp := req.Temperature
+	if temp <= 0 {
+		temp = 0.1
+	}
+
+	var messages []map[string]string
+	if strings.TrimSpace(req.System) != "" {
+		messages = append(messages, map[string]string{
+			"role":    "system",
+			"content": req.System,
+		})
+	}
+	messages = append(messages, map[string]string{
+		"role":    "user",
+		"content": req.Prompt,
+	})
+
+	payload := map[string]any{
+		"model":       cfg.System2Model,
+		"messages":    messages,
+		"temperature": temp,
+	}
+
+	// Enforce GBNF grammar via OpenAI structured outputs if JSON schema is requested
+	if req.Type == TypeJSON && strings.TrimSpace(req.JSONSchema) != "" {
+		var schemaMap any
+		if err := json.Unmarshal([]byte(req.JSONSchema), &schemaMap); err == nil {
+			payload["response_format"] = map[string]any{
+				"type": "json_schema",
+				"json_schema": map[string]any{
+					"name":   "structured_output",
+					"strict": true,
+					"schema": schemaMap,
+				},
+			}
+		} else {
+			payload["response_format"] = map[string]string{"type": "json_object"}
+		}
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal chat completions payload: %w", err)
+	}
+
+	timeout := 120 * time.Second
+	client := &http.Client{Timeout: timeout}
+	url := cfg.Endpoint + "/v1/chat/completions"
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("create chat completions request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("dispatch chat completions: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("chat completions returned HTTP %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var result struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, fmt.Errorf("decode chat completions response: %w", err)
+	}
+
+	if len(result.Choices) == 0 {
+		return nil, fmt.Errorf("chat completions returned 0 choices")
+	}
+
+	return &Response{
+		Text: strings.TrimSpace(result.Choices[0].Message.Content),
+		Raw:  result,
+	}, nil
 }

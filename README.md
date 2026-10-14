@@ -8,7 +8,7 @@ Strictly **single-user**: all user preferences, rubrics, and channels live in a 
 
 - **Ingestion**: Telegram MTProto user client (`gotd/td`) + HeadHunter search scraper (`fetch/hh`), with automatic link unfurling and HH link interception (`internal/fetch`).
 - **Automation**: HeadHunter resume auto-raise and applicant activity refresh via human browser emulation (`internal/hh`).
-- **Processing**: 100% offline rule-based filtering & schema normalization (`internal/clean`) + local System 2 LLM relevance scoring (`internal/rank` via `llmd`).
+- **Processing**: 100% offline rule-based filtering & schema normalization (`internal/clean`) + local System 2 LLM relevance scoring (`internal/rank`).
 - **Orchestration**: Unified task dispatcher (`internal/cron`) coordinating background scheduler and WebUI on-demand triggers with per-task mutual exclusion.
 - **Delivery**: Telegram Bot API digest formatting (`text/template` + HTML parse mode).
 - **WebUI & Swiper**: HTMX narrative dashboard and card-swipe review interface at `http://localhost:8000`.

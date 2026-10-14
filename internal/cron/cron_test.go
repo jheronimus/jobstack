@@ -66,37 +66,45 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	// 1. Mock LLM server (llmd daemon)
+	// 1. Mock LLM server
 	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/decide" {
+		if r.URL.Path == "/v1/systemone" {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"answers": map[string]any{
-					"is_job": map[string]any{"answer": true, "confidence": 0.95},
+					"is_job": map[string]any{"type": "noul", "probability": 0.95},
 				},
 			})
 			return
 		}
-		if r.URL.Path == "/generate" {
+		if r.URL.Path == "/v1/chat/completions" {
 			body, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(body), "evaluations") {
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"text": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`,
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": `{"evaluations":[{"id":"tg:10:1","score":95,"fit_reason":"Great match"}]}`}},
+					},
 				})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"text": `{
-					"title": "Lead PM",
-					"company": "TestCo",
-					"salary_from": 300000,
-					"salary_to": 400000,
-					"currency": "RUB",
-					"work_mode": "remote",
-					"summary": "- Lead product",
-					"score": 95,
-					"fit_reason": "Great match"
-				}`,
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": `{
+								"title": "Lead PM",
+								"company": "TestCo",
+								"salary_from": 300000,
+								"salary_to": 400000,
+								"currency": "RUB",
+								"work_mode": "remote",
+								"summary": "- Lead product",
+								"score": 95,
+								"fit_reason": "Great match"
+							}`,
+						},
+					},
+				},
 			})
 			return
 		}
@@ -115,7 +123,7 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	_ = st.SetSetting(ctx, "schedule", "11:00")
 	_ = st.SetSetting(ctx, "telegram_token", "test-token")
 	_ = st.SetSetting(ctx, "telegram_chat_id", "123456")
-	_ = st.SetSetting(ctx, "llmd_endpoint", mockLLM.URL)
+	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
 
 	// 4. Save sample raw ad
 	_, _ = st.SaveRawAds(ctx, []db.RawAd{

@@ -32,11 +32,11 @@ func TestVerifyAgainstHistoricalData(t *testing.T) {
 		t.Skipf("skipping historical test: %s does not exist", dbPath)
 	}
 
-	// Check if live llmd is available on localhost:8080
+	// Check if live LLM server is available on localhost:8080
 	client := &http.Client{Timeout: 1 * time.Second}
 	resp, err := client.Get("http://127.0.0.1:8080/health")
 	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Skip("skipping historical test: live llmd daemon not reachable on localhost:8080")
+		t.Skip("skipping historical test: live LLM server not reachable on localhost:8080")
 	}
 	_ = resp.Body.Close()
 
@@ -92,7 +92,7 @@ func TestVerifyAgainstHistoricalData(t *testing.T) {
 	}
 	defer memStore.Close()
 
-	_ = memStore.SetSetting(ctx, "llmd_endpoint", "http://127.0.0.1:8080")
+	_ = memStore.SetSetting(ctx, "endpoint", "http://127.0.0.1:8080")
 	_ = memStore.SetSetting(ctx, "ai_look_for", "Lead Product Manager, Product Marketing, Media / Content Management, Remote")
 	_ = memStore.SetSetting(ctx, "ai_avoid", "Software Engineering, DevOps, Business Analyst, MLM, Finance/Crypto")
 	_ = memStore.SetSetting(ctx, "ai_min_score", "70")

@@ -114,12 +114,22 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 		('ai_look_for', 'Product Management, Marketing, Content, Growth, Tech/Digital roles', datetime('now')),
 		('ai_avoid', 'Software Engineering, DevOps, MLM, crypto scams, cold outreach sales', datetime('now')),
 		('ai_min_score', '70', datetime('now')),
-		('llmd_endpoint', 'http://127.0.0.1:8080', datetime('now'))
+		('endpoint', 'http://127.0.0.1:8080', datetime('now')),
+		('system1_model', 'laya', datetime('now')),
+		('system2_model', 'qwen', datetime('now'))
 	ON CONFLICT(key) DO NOTHING;
 	`
 	if _, err := db.ExecContext(ctx, defaultSettings); err != nil {
 		return fmt.Errorf("init default settings: %w", err)
 	}
+
+	// Migrate legacy llmd_endpoint if present
+	_, _ = db.ExecContext(ctx, `
+		UPDATE settings
+		SET value = (SELECT value FROM settings WHERE key = 'llmd_endpoint')
+		WHERE key = 'endpoint'
+		  AND EXISTS (SELECT 1 FROM settings WHERE key = 'llmd_endpoint' AND value != '');
+	`)
 
 	const defaultSchedule = `
 	INSERT INTO schedule (task_name, period, interval_hours, first_run_time, is_enabled) VALUES

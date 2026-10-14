@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jheronimus/llmd"
-
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
 	"jobstack/internal/llm"
@@ -70,9 +68,6 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 	slog.Info("processing pending raw ads batch", "batch_size", len(pendingAds))
 
-	client := llm.NewClient(ctx, e.st)
-	defer func() { _ = client.Close() }()
-
 	var (
 		toDropIDs      []string
 		totalSavedJobs = 0
@@ -108,44 +103,31 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			continue
 		}
 
-		// 4. System 1 (Laya NLI): Fast zero-shot triage (<15ms)
-		decideText := rawText
-		if runes := []rune(decideText); len(runes) > 2500 {
-			decideText = string(runes[:2500])
+		// 3. System 1 (Decision Model Triage) with escalation
+		isJob, err := isJobAd(ctx, e.st, rawText)
+		if err != nil {
+			slog.Warn("triage check failed for ad", "id", ad.ID, "error", err)
+			toDropIDs = append(toDropIDs, ad.ID)
+			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
+			continue
 		}
-		decideCtx, cancelDecide := context.WithTimeout(ctx, 20*time.Second)
-		decideAnswers, err := client.Decide(decideCtx, decideText, map[string]llmd.DecideQuestion{
-			"is_job": {
-				Type:         "noul",
-				Instructions: "Является ли этот текст вакансией о найме или работе?",
-			},
-		})
-		cancelDecide()
-
-		if err == nil {
-			if ans, ok := decideAnswers["is_job"]; ok {
-				if isJob, ok := ans.Answer.(bool); ok && !isJob {
-					slog.Debug("system 1 rejected ad as non-job", "id", ad.ID, "confidence", ans.Confidence)
-					toDropIDs = append(toDropIDs, ad.ID)
-					_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
-					continue
-				}
-			}
+		if !isJob {
+			slog.Debug("system 1 rejected ad as non-job", "id", ad.ID)
+			toDropIDs = append(toDropIDs, ad.ID)
+			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
+			continue
 		}
 
-		// 5. System 2 (Qwen3.5 0.8B): Schema Normalization (title, company, work_mode, bulleted summary)
-		promptText := rawText
-		if runes := []rune(promptText); len(runes) > 2500 {
-			promptText = string(runes[:2500])
-		}
+		// 4. System 2 (Schema Normalization): title, company, work_mode, bulleted summary
 		genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
-		prompt := fmt.Sprintf("Extract job fields from this vacancy:\n\n%s", promptText)
+		prompt := fmt.Sprintf("Extract job fields from this vacancy:\n\n%s", rawText)
 		systemPrompt := "You are an expert job information extractor.\n" +
 			"Extract title, company, work_mode (remote/hybrid/office), and short clean bulleted summary of key responsibilities and requirements.\n" +
 			"Output strictly JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
 		jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
 
-		resp, err := client.Generate(genCtx, llmd.Request{
+		resp, err := llm.Prompt(genCtx, e.st, llm.Request{
+			Type:        llm.TypeJSON,
 			System:      systemPrompt,
 			Prompt:      prompt,
 			JSONSchema:  jsonSchema,
@@ -245,3 +227,53 @@ func parseExtractedJSON(raw string) (extractedJobFields, error) {
 	}
 	return res, nil
 }
+
+// isJobAd executes a 2-step triage check:
+// 1. System 1 (decision model) evaluates probability of being a job vacancy.
+//    - If probability < 0.30: drop.
+//    - If probability >= 0.70: keep.
+// 2. Ambiguous probability (0.30 <= p < 0.70): escalate to System 2 verification.
+func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
+	decideCtx, cancelDecide := context.WithTimeout(ctx, 20*time.Second)
+	defer cancelDecide()
+
+	resp, err := llm.Prompt(decideCtx, st, llm.Request{
+		Type:   llm.TypeDecision,
+		Prompt: rawText,
+		System: "Является ли этот текст вакансией о найме или работе?",
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 1 triage: %w", err)
+	}
+
+	if resp.Probability < 0.30 {
+		return false, nil
+	}
+	if resp.Probability >= 0.70 {
+		return true, nil
+	}
+
+	// Escalate ambiguous ad to System 2
+	escCtx, cancelEsc := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelEsc()
+
+	escResp, err := llm.Prompt(escCtx, st, llm.Request{
+		Type:        llm.TypeJSON,
+		System:      "You are a strict vacancy validator. Return JSON indicating if this text is a job vacancy or hiring offer: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Is this a job vacancy or hiring ad?\n\n%s", rawText),
+		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 2 escalation: %w", err)
+	}
+
+	var check struct {
+		IsJob bool `json:"is_job"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(escResp.Text)), &check); err != nil {
+		return false, fmt.Errorf("parse escalation response: %w", err)
+	}
+	return check.IsJob, nil
+}
+
