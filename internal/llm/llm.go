@@ -203,28 +203,42 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 	}
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	url := cfg.Endpoint + "/v1/systemone"
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("create systemone request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	for _, path := range []string{"/v1/systemone", "/decide"} {
+		url := cfg.Endpoint + path
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+		if err != nil {
+			continue
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := client.Do(httpReq)
-	if err == nil {
+		resp, err := client.Do(httpReq)
+		if err != nil {
+			continue
+		}
 		defer func() { _ = resp.Body.Close() }()
+
 		if resp.StatusCode == http.StatusOK {
 			var result struct {
 				Answers map[string]struct {
 					Type        string  `json:"type"`
 					Probability float64 `json:"probability"`
+					Confidence  float64 `json:"confidence"`
+					Answer      any     `json:"answer"`
 				} `json:"answers"`
 			}
 			if err := json.NewDecoder(resp.Body).Decode(&result); err == nil {
 				if ans, ok := result.Answers["is_job"]; ok {
+					prob := ans.Probability
+					if prob == 0 && ans.Confidence > 0 {
+						if b, ok := ans.Answer.(bool); ok && !b {
+							prob = 1.0 - ans.Confidence
+						} else {
+							prob = ans.Confidence
+						}
+					}
 					return &Response{
-						Probability: ans.Probability,
+						Probability: prob,
 						Raw:         result,
 					}, nil
 				}
@@ -232,7 +246,7 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 		}
 	}
 
-	// Fallback to OpenAI chat completions if /v1/systemone is not supported by server
+	// Fallback to OpenAI chat completions if decision endpoints are not supported by server
 	return fallbackDecisionChat(ctx, cfg, req, instructions)
 }
 
