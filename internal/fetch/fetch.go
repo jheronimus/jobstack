@@ -3,6 +3,7 @@ package fetch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/hh"
-	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/tg"
 )
 
 // Config holds runtime configuration for ingestion.
@@ -46,21 +47,38 @@ func (g *Ingestor) FetchTelegram(ctx context.Context, limitPerChannel int) (int,
 		return 0, nil
 	}
 
-	fetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
+	client := tg.Client{
 		AppID:       appID,
 		AppHash:     appHash,
 		SessionPath: sessionPath,
-	})
+	}
 
-	count, err := fetcher.FetchAllFolders(ctx, g.st, limitPerChannel)
+	posts, err := client.Get(ctx, limitPerChannel)
 	if err != nil {
-		return count, err
+		return 0, err
+	}
+
+	totalSaved := 0
+	for _, p := range posts {
+		payloadBytes, _ := json.Marshal(p)
+		rawAd := db.RawAd{
+			ID:          p.ID,
+			Source:      "telegram",
+			TGID:        fmt.Sprintf("%d:%d", p.ChannelID, p.MessageID),
+			Category:    p.Category,
+			Payload:     string(payloadBytes),
+			PublishedAt: p.Date,
+		}
+		saved, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd})
+		if err == nil {
+			totalSaved += saved
+		}
 	}
 
 	// Enrich Telegram ads (intercept HH links, unfurl external URLs)
 	_, _ = g.EnrichTelegramAds(ctx, nil)
 
-	return count, nil
+	return totalSaved, nil
 }
 
 // FetchHeadhunter ingests vacancies for the configured (or default) search queries.

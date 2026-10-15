@@ -1,0 +1,644 @@
+package tg
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gotd/td/crypto"
+	"github.com/gotd/td/session"
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/auth/qrlogin"
+	"github.com/gotd/td/tg"
+	_ "modernc.org/sqlite"
+)
+
+const (
+	DefaultAppID      = 2040
+	DefaultAppHash    = "b18441a1ff607e10a989891a5462e627"
+	DefaultBotBaseURL = "https://api.telegram.org"
+)
+
+// Post represents a single raw post retrieved from a Telegram channel.
+type Post struct {
+	ID        string    `json:"id"`
+	ChannelID int64     `json:"channel_id"`
+	Channel   string    `json:"channel"`
+	Category  string    `json:"category"`
+	MessageID int64     `json:"message_id"`
+	Text      string    `json:"text"`
+	Date      time.Time `json:"date"`
+	Views     int       `json:"views"`
+	Forwards  int       `json:"forwards"`
+	URL       string    `json:"url"`
+}
+
+// HealthStatus reports reachability and readiness of the Telegram Bot API or proxy.
+type HealthStatus struct {
+	IsConfigured bool   `json:"is_configured"`
+	IsHealthy    bool   `json:"is_healthy"`
+	Message      string `json:"message"`
+	Endpoint     string `json:"endpoint"`
+}
+
+// QRAuth represents the state of an in-progress QR login session.
+type QRAuth struct {
+	URL        string
+	Token      string
+	ExpiresAt  time.Time
+	IsComplete bool
+}
+
+// Client coordinates both Telegram Bot API and MTProto operations.
+type Client struct {
+	AppID       int
+	AppHash     string
+	SessionPath string
+
+	BotToken   string
+	ChatID     int64
+	BotBaseURL string
+	HTTPClient *http.Client
+
+	mu            sync.Mutex
+	activeQR      *QRAuth
+	phoneCodeHash map[string]string
+}
+
+// New creates a new Client configured for Telegram Bot and MTProto interactions.
+func New(botToken string, chatID int64) *Client {
+	return NewWithBaseURL(DefaultBotBaseURL, botToken, chatID)
+}
+
+// NewWithBaseURL creates a Client with a custom Telegram Bot API base URL (useful for proxies or tests).
+func NewWithBaseURL(botBaseURL, botToken string, chatID int64) *Client {
+	if botBaseURL == "" {
+		botBaseURL = DefaultBotBaseURL
+	}
+	return &Client{
+		AppID:         DefaultAppID,
+		AppHash:       DefaultAppHash,
+		BotBaseURL:    strings.TrimRight(botBaseURL, "/"),
+		BotToken:      botToken,
+		ChatID:        chatID,
+		HTTPClient:    &http.Client{Timeout: 15 * time.Second},
+		phoneCodeHash: make(map[string]string),
+	}
+}
+
+// Auth verifies that an existing session file is present and actively authenticated.
+func (c *Client) Auth(ctx context.Context) error {
+	sessionPath := c.SessionPath
+	if sessionPath == "" {
+		return errors.New("telegram session path is empty")
+	}
+
+	fi, err := os.Stat(sessionPath)
+	if err != nil || fi.Size() == 0 {
+		return errors.New("telegram session file does not exist or is empty")
+	}
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return fmt.Errorf("load session storage: %w", err)
+	}
+
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	tgClient := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	return tgClient.Run(ctx, func(ctx context.Context) error {
+		status, err := tgClient.Auth().Status(ctx)
+		if err != nil {
+			return fmt.Errorf("check auth status: %w", err)
+		}
+		if !status.Authorized {
+			return errors.New("session exists but is not authorized")
+		}
+		return nil
+	})
+}
+
+// Get connects to Telegram via MTProto, discovers channels in account folders, and fetches recent posts.
+func (c *Client) Get(ctx context.Context, limitPerChannel int) ([]Post, error) {
+	if limitPerChannel <= 0 {
+		limitPerChannel = 50
+	}
+
+	if c.SessionPath == "" {
+		return nil, errors.New("cannot fetch telegram posts: session path not configured")
+	}
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	tgClient := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	var posts []Post
+
+	err = tgClient.Run(ctx, func(ctx context.Context) error {
+		api := tgClient.API()
+
+		filtersRes, err := api.MessagesGetDialogFilters(ctx)
+		if err != nil {
+			slog.Warn("failed to load telegram dialog filters", "error", err)
+		}
+
+		type targetChannel struct {
+			ID         int64
+			AccessHash int64
+			Title      string
+			Category   string
+		}
+
+		var targets []targetChannel
+		seenChannels := make(map[int64]bool)
+
+		if filtersRes != nil {
+			for _, filterClass := range filtersRes.Filters {
+				var (
+					folderTitle  string
+					includePeers []tg.InputPeerClass
+				)
+
+				switch df := filterClass.(type) {
+				case *tg.DialogFilter:
+					folderTitle = df.Title.Text
+					includePeers = append(includePeers, df.IncludePeers...)
+					includePeers = append(includePeers, df.PinnedPeers...)
+				case *tg.DialogFilterChatlist:
+					folderTitle = df.Title.Text
+					includePeers = append(includePeers, df.IncludePeers...)
+					includePeers = append(includePeers, df.PinnedPeers...)
+				}
+
+				if folderTitle == "" || len(includePeers) == 0 {
+					continue
+				}
+
+				for _, peer := range includePeers {
+					chPeer, ok := peer.(*tg.InputPeerChannel)
+					if ok && !seenChannels[chPeer.ChannelID] {
+						seenChannels[chPeer.ChannelID] = true
+						targets = append(targets, targetChannel{
+							ID:         chPeer.ChannelID,
+							AccessHash: chPeer.AccessHash,
+							Category:   folderTitle,
+						})
+					}
+				}
+			}
+		}
+
+		// 2. Fetch history for each target channel
+		for _, target := range targets {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+
+			history, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+				Peer: &tg.InputPeerChannel{
+					ChannelID:  target.ID,
+					AccessHash: target.AccessHash,
+				},
+				Limit: limitPerChannel,
+			})
+			if err != nil {
+				slog.Warn("failed to fetch telegram channel history", "channel_id", target.ID, "error", err)
+				continue
+			}
+
+			var msgs []tg.MessageClass
+			switch h := history.(type) {
+			case *tg.MessagesChannelMessages:
+				msgs = h.Messages
+			case *tg.MessagesMessages:
+				msgs = h.Messages
+			case *tg.MessagesMessagesSlice:
+				msgs = h.Messages
+			}
+
+			for _, m := range msgs {
+				msg, ok := m.(*tg.Message)
+				if !ok || strings.TrimSpace(msg.Message) == "" {
+					continue
+				}
+
+				text := msg.Message
+				for _, ent := range msg.Entities {
+					if textURL, ok := ent.(*tg.MessageEntityTextURL); ok && textURL.URL != "" {
+						if !strings.Contains(text, textURL.URL) {
+							text += "\n" + textURL.URL
+						}
+					}
+				}
+
+				postID := fmt.Sprintf("tg:%d:%d", target.ID, msg.ID)
+				postURL := fmt.Sprintf("https://t.me/c/%d/%d", target.ID, msg.ID)
+
+				posts = append(posts, Post{
+					ID:        postID,
+					ChannelID: target.ID,
+					Category:  target.Category,
+					MessageID: int64(msg.ID),
+					Text:      text,
+					Date:      time.Unix(int64(msg.Date), 0).UTC(),
+					Views:     msg.Views,
+					Forwards:  msg.Forwards,
+					URL:       postURL,
+				})
+			}
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		return nil, fmt.Errorf("telegram mtproto run: %w", err)
+	}
+
+	return posts, nil
+}
+
+// Send delivers a text message to the configured ChatID via Telegram Bot API with HTML parse mode.
+func (c *Client) Send(ctx context.Context, message string) error {
+	if c.BotToken == "" {
+		return errors.New("telegram bot token is empty")
+	}
+	if c.ChatID == 0 {
+		return errors.New("telegram chat ID is zero")
+	}
+
+	return c.sendMessage(ctx, c.ChatID, message, "HTML")
+}
+
+func (c *Client) sendMessage(ctx context.Context, chatID int64, text, parseMode string) error {
+	baseURL := c.BotBaseURL
+	if baseURL == "" {
+		baseURL = DefaultBotBaseURL
+	}
+
+	payload := map[string]any{
+		"chat_id": chatID,
+		"text":    text,
+	}
+	if parseMode != "" {
+		payload["parse_mode"] = parseMode
+	}
+
+	jsonBytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+
+	apiURL := fmt.Sprintf("%s/bot%s/sendMessage", baseURL, c.BotToken)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(jsonBytes))
+	if err != nil {
+		return fmt.Errorf("create send request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("send message: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		if parseMode != "" {
+			slog.Warn("telegram HTML parse error, retrying as plain text", "status", resp.StatusCode)
+			return c.sendMessage(ctx, chatID, text, "")
+		}
+		return fmt.Errorf("telegram API error HTTP %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var tgResp struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(respBody, &tgResp); err == nil && !tgResp.OK {
+		return fmt.Errorf("telegram API error: %s", tgResp.Description)
+	}
+
+	return nil
+}
+
+// CheckHealth verifies reachability of the Telegram Bot API or proxy endpoint.
+func (c *Client) CheckHealth(ctx context.Context) (HealthStatus, error) {
+	baseURL := c.BotBaseURL
+	if baseURL == "" {
+		baseURL = DefaultBotBaseURL
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL, nil)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("create health request: %v", err),
+			Endpoint:     baseURL,
+		}, err
+	}
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Telegram API недоступен (%s)", baseURL),
+			Endpoint:     baseURL,
+		}, err
+	}
+	_ = resp.Body.Close()
+
+	return HealthStatus{
+		IsConfigured: true,
+		IsHealthy:    true,
+		Message:      "Telegram API и прокси активны",
+		Endpoint:     baseURL,
+	}, nil
+}
+
+// Streamlined QR & Phone authentication methods for WebUI integration
+
+// StartQRAuth begins an interactive QR login flow via MTProto.
+func (c *Client) StartQRAuth(ctx context.Context) (*QRAuth, error) {
+	c.mu.Lock()
+	if c.activeQR != nil && time.Now().Before(c.activeQR.ExpiresAt) && !c.activeQR.IsComplete {
+		defer c.mu.Unlock()
+		return c.activeQR, nil
+	}
+
+	qrSession := &QRAuth{
+		ExpiresAt: time.Now().Add(60 * time.Second),
+	}
+	c.activeQR = qrSession
+	c.mu.Unlock()
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	dispatcher := tg.NewUpdateDispatcher()
+	tgClient := telegram.NewClient(c.AppID, c.AppHash, telegram.Options{
+		SessionStorage: storage,
+		UpdateHandler:  dispatcher,
+	})
+
+	loggedIn := qrlogin.OnLoginToken(dispatcher)
+
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		_ = tgClient.Run(bgCtx, func(ctx context.Context) error {
+			qrObj := tgClient.QR()
+			show := func(ctx context.Context, token qrlogin.Token) error {
+				c.mu.Lock()
+				qrSession.URL = token.URL()
+				qrSession.Token = token.String()
+				qrSession.ExpiresAt = token.Expires()
+				c.mu.Unlock()
+				return nil
+			}
+
+			_, err := qrObj.Auth(ctx, loggedIn, show)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+
+			if err != nil {
+				return err
+			}
+
+			qrSession.IsComplete = true
+			return nil
+		})
+	}()
+
+	for i := 0; i < 30; i++ {
+		time.Sleep(100 * time.Millisecond)
+		c.mu.Lock()
+		if qrSession.URL != "" {
+			c.mu.Unlock()
+			break
+		}
+		c.mu.Unlock()
+	}
+
+	return qrSession, nil
+}
+
+// StartPhoneAuth requests a login SMS/Telegram verification code for a phone number.
+func (c *Client) StartPhoneAuth(ctx context.Context, phone string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	tgClient := telegram.NewClient(c.AppID, c.AppHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	var codeHash string
+	err = tgClient.Run(ctx, func(ctx context.Context) error {
+		sent, err := tgClient.Auth().SendCode(ctx, phone, auth.SendCodeOptions{})
+		if err != nil {
+			return err
+		}
+		switch s := sent.(type) {
+		case *tg.AuthSentCode:
+			codeHash = s.PhoneCodeHash
+		case *tg.AuthSentCodeSuccess:
+			codeHash = "success"
+		default:
+			return errors.New("unexpected auth response from telegram")
+		}
+		return nil
+	})
+
+	if err != nil {
+		return "", err
+	}
+
+	c.phoneCodeHash[phone] = codeHash
+	return codeHash, nil
+}
+
+// SubmitCode completes phone authentication using the received code.
+func (c *Client) SubmitCode(ctx context.Context, phone, code, phoneCodeHash string) error {
+	c.mu.Lock()
+	if phoneCodeHash == "" {
+		phoneCodeHash = c.phoneCodeHash[phone]
+	}
+	c.mu.Unlock()
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return err
+	}
+
+	tgClient := telegram.NewClient(c.AppID, c.AppHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	return tgClient.Run(ctx, func(ctx context.Context) error {
+		_, err := tgClient.Auth().SignIn(ctx, phone, code, phoneCodeHash)
+		return err
+	})
+}
+
+// SubmitPassword completes 2FA cloud password authentication.
+func (c *Client) SubmitPassword(ctx context.Context, password string) error {
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return err
+	}
+
+	tgClient := telegram.NewClient(c.AppID, c.AppHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	return tgClient.Run(ctx, func(ctx context.Context) error {
+		_, err := tgClient.Auth().Password(ctx, password)
+		return err
+	})
+}
+
+// Package-level conveniences
+
+// Auth checks if a session file is authorized.
+func Auth(ctx context.Context, sessionPath string) error {
+	return (&Client{SessionPath: sessionPath}).Auth(ctx)
+}
+
+// Send delivers a message via Telegram Bot API.
+func Send(ctx context.Context, botToken string, chatID int64, message string) error {
+	return New(botToken, chatID).Send(ctx, message)
+}
+
+// CheckHealth checks Bot API availability.
+func CheckHealth(ctx context.Context, botBaseURL string) (HealthStatus, error) {
+	return NewWithBaseURL(botBaseURL, "", 0).CheckHealth(ctx)
+}
+
+// Internal session loaders
+
+func (c *Client) buildSessionStorage(ctx context.Context) (session.Storage, error) {
+	if c.SessionPath == "" {
+		return nil, errors.New("empty session path")
+	}
+
+	if strings.HasSuffix(c.SessionPath, ".session") {
+		sessData, err := loadTelethonSession(ctx, c.SessionPath)
+		if err == nil && sessData != nil {
+			memStorage := &session.StorageMemory{}
+			loader := &session.Loader{Storage: memStorage}
+			if err := loader.Save(ctx, sessData); err != nil {
+				return nil, fmt.Errorf("save session to memory: %w", err)
+			}
+			return memStorage, nil
+		}
+	}
+
+	dir := filepath.Dir(c.SessionPath)
+	_ = os.MkdirAll(dir, 0755)
+	return &session.FileStorage{Path: c.SessionPath}, nil
+}
+
+func loadTelethonSession(ctx context.Context, sessionPath string) (*session.Data, error) {
+	dsn := sessionPath
+	if !strings.Contains(dsn, "mode=ro") && !strings.Contains(dsn, ":memory:") {
+		if strings.Contains(dsn, "?") {
+			dsn += "&mode=ro"
+		} else {
+			dsn += "?mode=ro"
+		}
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+
+	var (
+		serverAddr string
+		port       int
+		authKey    []byte
+	)
+
+	err = db.QueryRowContext(ctx, "SELECT server_address, port, auth_key FROM sessions LIMIT 1").Scan(&serverAddr, &port, &authKey)
+	if err != nil {
+		return nil, err
+	}
+	if len(authKey) != 256 {
+		return nil, fmt.Errorf("invalid auth key length: %d", len(authKey))
+	}
+
+	var key crypto.Key
+	copy(key[:], authKey)
+	authKeyWithID := key.WithID()
+
+	dc := 2
+	switch {
+	case strings.HasPrefix(serverAddr, "149.154.175.50"):
+		dc = 1
+	case strings.HasPrefix(serverAddr, "149.154.167.50") || strings.HasPrefix(serverAddr, "149.154.167.51"):
+		dc = 2
+	case strings.HasPrefix(serverAddr, "149.154.175.100"):
+		dc = 3
+	case strings.HasPrefix(serverAddr, "149.154.167.91"):
+		dc = 4
+	case strings.HasPrefix(serverAddr, "91.108.56.165"):
+		dc = 5
+	}
+
+	return &session.Data{
+		DC:        dc,
+		Addr:      fmt.Sprintf("%s:%d", serverAddr, port),
+		AuthKey:   authKeyWithID.Value[:],
+		AuthKeyID: authKeyWithID.ID[:],
+	}, nil
+}

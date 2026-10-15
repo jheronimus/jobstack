@@ -16,7 +16,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	"jobstack/internal/rank"
-	"jobstack/internal/telegram"
+	"jobstack/internal/tg"
 )
 
 func TestVerifyAgainstHistoricalData(t *testing.T) {
@@ -144,8 +144,7 @@ func TestVerifyAgainstHistoricalData(t *testing.T) {
 	if tgToken != "" && tgChatIDStr != "" {
 		chatID, err := strconv.ParseInt(tgChatIDStr, 10, 64)
 		if err == nil {
-			bot := telegram.NewBot(telegram.BotConfig{Token: tgToken})
-			err = bot.DeliverDigest(ctx, memStore, chatID, digestHTML)
+			err = tg.Send(ctx, tgToken, chatID, digestHTML)
 			if err != nil {
 				t.Logf("Failed to deliver test digest to Telegram: %v", err)
 			} else {

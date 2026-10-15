@@ -11,10 +11,10 @@ import (
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/fetch"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
-	tgbot "jobstack/internal/telegram"
+	"jobstack/internal/tg"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -187,7 +187,11 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		tgChannelsCount = 14
 	}
 
-	tgStatus := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+	sessionPath := fetch.ResolveSessionFile(s.cfg.ConfigDir)
+	tgSessionActive := false
+	if sessionPath != "" {
+		tgSessionActive = (tg.Auth(ctx, sessionPath) == nil)
+	}
 
 	// HeadHunter status
 	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
@@ -231,7 +235,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	modelName := fmt.Sprintf("%s + %s", llmCfg.System1Model, llmCfg.System2Model)
 
 	// Telegram Proxy / Bot API health
-	tgProxyHealth := tgbot.CheckHealth(ctx, "")
+	tgProxyHealth, _ := tg.CheckHealth(ctx, "")
 	tgProxyBadgeClass := "error"
 	tgProxyBadgeText := "Недоступен"
 	if tgProxyHealth.IsHealthy {
@@ -287,8 +291,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		TelegramProxyBadgeClass: tgProxyBadgeClass,
 		TelegramProxyBadgeText:  tgProxyBadgeText,
 		TelegramProxyMessage:    tgProxyHealth.Message,
-		TelegramSessionActive:   tgStatus.IsAuthorized,
-		TelegramSessionPath:     tgStatus.SessionPath,
+		TelegramSessionActive:   tgSessionActive,
+		TelegramSessionPath:     sessionPath,
 		TelegramChannelsCount:   tgChannelsCount,
 		TelegramFoldersCount:   tgFoldersCount,
 		HHCookiesSet:           hhCookiesSet,

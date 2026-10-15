@@ -10,7 +10,7 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/pipeline"
-	tgbot "jobstack/internal/telegram"
+	"jobstack/internal/tg"
 )
 
 // AppLocation defines the fixed GMT+3 timezone for Jobstack.
@@ -168,7 +168,7 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 
 // DeliverPendingDigestIfReady checks proxy reachability and delivers any pending digest.
 func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, error) {
-	tgHealth := tgbot.CheckHealth(ctx, s.cfg.TelegramBotBaseURL)
+	tgHealth, _ := tg.CheckHealth(ctx, s.cfg.TelegramBotBaseURL)
 	if !tgHealth.IsHealthy {
 		return false, nil
 	}

@@ -23,7 +23,7 @@ live in a unified local SQLite store.
 | Package | Role |
 |---|---|
 | `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `schedule`, `verdicts`) |
-| `internal/fetch` | Raw ad ingestion coordinator (`fetch/telegram`, `hh.Get`) |
+| `internal/fetch` | Raw ad ingestion coordinator (`tg.Get`, `hh.Get`) |
 | `internal/scraper` | Plain HTTP text scraper with OpenGraph fallback |
 | `internal/hh` | Pure HeadHunter web API client (`Auth`, `Get`, `Raise`, zero DB deps) |
 | `internal/clean` | Rule-based filtering, LLM triage, schema normalization, bullet body cleaning |
@@ -32,7 +32,7 @@ live in a unified local SQLite store.
 | `internal/pipeline` | Sequential Clean → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
 | `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
-| `internal/telegram` | Telegram Bot API delivery and command handling |
+| `internal/tg` | Pure Telegram MTProto & Bot client (`Auth`, `Get`, `Send`, `CheckHealth`, zero DB deps) |
 | `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
 | `internal/mcp` | Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio for AI agent workflows |
 | `internal/cron` | 1-minute ticker scheduler and unified task dispatcher |

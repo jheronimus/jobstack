@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"jobstack/internal/fetch"
-	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
+	"jobstack/internal/tg"
 )
 
 func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
@@ -57,14 +57,19 @@ func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request) {
-	status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+	ctx := r.Context()
+	sessionPath := fetch.ResolveSessionFile(s.cfg.ConfigDir)
+	isAuthorized := false
+	if sessionPath != "" {
+		isAuthorized = (tg.Auth(ctx, sessionPath) == nil)
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if status.IsAuthorized {
+	if isAuthorized {
 		fmt.Fprintf(w, `
 		<p><span class="status-badge ok">Авторизован</span> Сессия Telegram активна (файл: <code>%s</code>).</p>
 		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status" style="margin-top: 0.5rem;">Переавторизоваться через QR</button>
-		`, template.HTMLEscapeString(status.SessionPath))
+		`, template.HTMLEscapeString(sessionPath))
 		return
 	}
 
@@ -82,15 +87,13 @@ func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request
 	`)
 }
 
-// tgClientConfig resolves the Telegram app credentials and session path from
-// the environment and settings for the auth flows.
-func (s *Server) tgClientConfig(ctx context.Context) tgfetch.ClientConfig {
+func (s *Server) tgClient(ctx context.Context) *tg.Client {
 	appID, appHash := fetch.ResolveAppCredentials(ctx, s.st)
 	sessionPath := fetch.ResolveSessionFile(s.cfg.ConfigDir)
 	if sessionPath == "" {
 		sessionPath = s.cfg.ConfigDir + "/telegram.session"
 	}
-	return tgfetch.ClientConfig{
+	return &tg.Client{
 		AppID:       appID,
 		AppHash:     appHash,
 		SessionPath: sessionPath,
@@ -99,9 +102,9 @@ func (s *Server) tgClientConfig(ctx context.Context) tgfetch.ClientConfig {
 
 func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	qrSession, err := s.authMgr.GetQRAuth(ctx, cfg)
+	qrSession, err := client.StartQRAuth(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
@@ -130,9 +133,9 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	phone := r.FormValue("phone")
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	_, err := s.authMgr.StartPhoneAuth(ctx, cfg, phone)
+	_, err := client.StartPhoneAuth(ctx, phone)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка отправки кода на %s: %s</div>`,
@@ -165,9 +168,13 @@ func (s *Server) handleTelegramAuthCode(w http.ResponseWriter, r *http.Request) 
 	code := r.FormValue("code")
 	password := r.FormValue("password")
 
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	err := s.authMgr.SubmitPhoneCode(ctx, cfg, phone, code, password)
+	err := client.SubmitCode(ctx, phone, code, "")
+	if err == nil && password != "" {
+		err = client.SubmitPassword(ctx, password)
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))

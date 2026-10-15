@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 )
 
@@ -38,13 +37,12 @@ type Config struct {
 
 // Server implements the WebUI and API HTTP endpoints.
 type Server struct {
-	st      *db.Store
-	cfg     Config
-	mux     *http.ServeMux
-	tmpl    *template.Template
-	static  http.Handler
-	authMgr *tgfetch.AuthManager
-	disp    TaskDispatcher
+	st     *db.Store
+	cfg    Config
+	mux    *http.ServeMux
+	tmpl   *template.Template
+	static http.Handler
+	disp   TaskDispatcher
 }
 
 // New creates and initializes a new WebUI Server.
@@ -57,13 +55,12 @@ func New(st *db.Store, cfg Config) *Server {
 	}
 
 	s := &Server{
-		st:      st,
-		cfg:     cfg,
-		mux:     http.NewServeMux(),
-		tmpl:    tmpl,
-		static:  http.FileServer(http.FS(staticSub)),
-		authMgr: tgfetch.NewAuthManager(),
-		disp:    cfg.Dispatcher,
+		st:     st,
+		cfg:    cfg,
+		mux:    http.NewServeMux(),
+		tmpl:   tmpl,
+		static: http.FileServer(http.FS(staticSub)),
+		disp:   cfg.Dispatcher,
 	}
 
 	s.registerRoutes()
@@ -97,11 +94,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/telegram/auth/qr", s.handleTelegramAuthQR)
 	s.mux.HandleFunc("POST /api/telegram/auth/phone", s.handleTelegramAuthPhone)
 	s.mux.HandleFunc("POST /api/telegram/auth/code", s.handleTelegramAuthCode)
-	s.mux.HandleFunc("GET /api/telegram/browser", s.handleTelegramBrowser)
-	s.mux.HandleFunc("GET /api/telegram/channels/export", s.handleTelegramExportChannels)
-	s.mux.HandleFunc("POST /api/telegram/channels/add", s.handleTelegramAddChannel)
-	s.mux.HandleFunc("POST /api/telegram/channels/move", s.handleTelegramMoveChannel)
-	s.mux.HandleFunc("POST /api/telegram/channels/leave", s.handleTelegramLeaveChannel)
 }
 
 // ServeHTTP implements http.Handler.
