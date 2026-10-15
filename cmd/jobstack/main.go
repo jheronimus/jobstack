@@ -12,14 +12,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
-	applicant "jobstack/internal/hh"
+	"jobstack/internal/hh"
 	"jobstack/internal/mcp"
 	"jobstack/internal/server"
 )
@@ -90,27 +88,30 @@ func main() {
 
 	if *searchHHFlag != "" {
 		cookies, _ := st.GetSetting(ctx, "hh_cookies")
-		var sess *applicant.HumanSession
-		if strings.TrimSpace(cookies) != "" {
-			sess = applicant.NewHumanSession(applicant.SessionConfig{Cookies: cookies})
-		}
-		fetcher := hh.NewFetcher(hh.Config{Session: sess})
-		postings, err := fetcher.SearchVacancies(ctx, *searchHHFlag, 20)
+		client := hh.New(cookies)
+		jobs, err := client.Get(ctx, *searchHHFlag, 20)
 		if err != nil {
 			slog.Error("search failed", "error", err)
 			os.Exit(1)
 		}
 		var items []mcp.JobItem
-		for _, p := range postings {
-			job := hh.JobPostingToJob(p)
+		for _, j := range jobs {
+			salStr := ""
+			if j.SalaryMin > 0 && j.SalaryMax > 0 {
+				salStr = fmt.Sprintf("%d – %d %s", j.SalaryMin, j.SalaryMax, j.SalaryCurrency)
+			} else if j.SalaryMin > 0 {
+				salStr = fmt.Sprintf("от %d %s", j.SalaryMin, j.SalaryCurrency)
+			} else if j.SalaryMax > 0 {
+				salStr = fmt.Sprintf("до %d %s", j.SalaryMax, j.SalaryCurrency)
+			}
 			items = append(items, mcp.JobItem{
-				ID:          job.AdsID,
-				Title:       job.Title,
-				Company:     job.Employer,
-				Location:    job.Location,
-				Salary:      job.Salary,
-				URL:         p.URL,
-				Description: p.Description,
+				ID:          "hh:" + j.ID,
+				Title:       j.Title,
+				Company:     j.Employer,
+				Location:    j.Location,
+				Salary:      salStr,
+				URL:         j.URL,
+				Description: j.Description,
 			})
 		}
 		enc := json.NewEncoder(os.Stdout)

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 	"jobstack/internal/scraper"
 )
 
@@ -22,9 +22,9 @@ var (
 // EnrichTelegramAds inspects pending raw Telegram ads:
 // 1. Intercepts HeadHunter vacancy links by fetching full vacancy data and saving an HH raw ad.
 // 2. Unfurls external web vacancy links (e.g. Notion, Telegra.ph) for short messages.
-func (g *Ingestor) EnrichTelegramAds(ctx context.Context, hhFetcher *hh.Fetcher) (int, error) {
-	if hhFetcher == nil {
-		hhFetcher = hh.NewFetcher(hh.Config{})
+func (g *Ingestor) EnrichTelegramAds(ctx context.Context, hhClient *hh.Client) (int, error) {
+	if hhClient == nil {
+		hhClient = hh.New("")
 	}
 
 	pending, err := g.st.GetPendingRawAds(ctx, 200)
@@ -48,22 +48,28 @@ func (g *Ingestor) EnrichTelegramAds(ctx context.Context, hhFetcher *hh.Fetcher)
 			for _, match := range hhMatches {
 				vid := match[1]
 				fetchCtx, cancelFetch := context.WithTimeout(ctx, 5*time.Second)
-				posting, err := hhFetcher.FetchVacancy(fetchCtx, vid)
+				job, err := hhClient.GetByID(fetchCtx, vid)
 				cancelFetch()
 				if err != nil {
 					slog.Warn("failed to fetch intercepted HH vacancy from TG ad", "vacancy_id", vid, "error", err)
 					continue
 				}
 
-				rawAd, err := hh.BuildRawAd(posting, ad.Category)
-				if err == nil {
-					rawAd.TGID = tgID
-					rawAd.ProcessedAt = nil // Leave pending for offline clean step
-					if _, err := g.st.SaveRawAds(ctx, []db.RawAd{*rawAd}); err == nil {
-						intercepted = true
-						enrichedCount++
-						slog.Info("intercepted HH vacancy from Telegram ad", "vacancy_id", vid, "ad_id", ad.ID)
-					}
+				payloadBytes, _ := json.Marshal(job)
+				rawAd := db.RawAd{
+					ID:          "hh:" + job.ID,
+					Source:      "headhunter",
+					HHID:        job.ID,
+					Category:    ad.Category,
+					Payload:     string(payloadBytes),
+					TGID:        tgID,
+					PublishedAt: job.PublishedAt,
+				}
+
+				if _, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd}); err == nil {
+					intercepted = true
+					enrichedCount++
+					slog.Info("intercepted HH vacancy from Telegram ad", "vacancy_id", vid, "ad_id", ad.ID)
 				}
 			}
 

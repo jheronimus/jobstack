@@ -10,7 +10,7 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/fetch"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 )
 
 func TestEnrichTelegramAds_HHInterception(t *testing.T) {
@@ -87,12 +87,10 @@ func TestEnrichTelegramAds_HHInterception(t *testing.T) {
 		t.Fatalf("failed to save raw telegram ad: %v", err)
 	}
 
-	testFetcher := hh.NewFetcher(hh.Config{
-		BaseURL: hhServer.URL,
-	})
+	testClient := hh.NewWithBaseURL(hhServer.URL, "")
 	ingestor := fetch.New(st, fetch.Config{})
 
-	enriched, err := ingestor.EnrichTelegramAds(ctx, testFetcher)
+	enriched, err := ingestor.EnrichTelegramAds(ctx, testClient)
 	if err != nil {
 		t.Fatalf("EnrichTelegramAds failed: %v", err)
 	}

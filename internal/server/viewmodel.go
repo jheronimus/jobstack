@@ -194,21 +194,25 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
 
-	automator := hh.New(s.st)
-	hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
-	hhStatus := automator.CheckSessionStatus(hhCheckCtx)
-	cancelHHCheck()
-
+	hhCookiesSet := strings.TrimSpace(hhCookies) != ""
+	hhSessionActive := false
 	hhBadgeClass := "warn"
 	hhBadgeText := "Без куки"
-	if hhStatus.HasCookies {
-		if hhStatus.IsAuthorized {
+	hhStatusMessage := "Куки HeadHunter не настроены"
+
+	if hhCookiesSet {
+		hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
+		if err := hh.Auth(hhCheckCtx, hhCookies); err == nil {
+			hhSessionActive = true
 			hhBadgeClass = "ok"
 			hhBadgeText = "ОК"
+			hhStatusMessage = "Сессия активна"
 		} else {
 			hhBadgeClass = "error"
 			hhBadgeText = "Требует вход"
+			hhStatusMessage = err.Error()
 		}
+		cancelHHCheck()
 	}
 
 	// AI LLM Router / Server & Provider info
@@ -287,11 +291,11 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		TelegramSessionPath:     tgStatus.SessionPath,
 		TelegramChannelsCount:   tgChannelsCount,
 		TelegramFoldersCount:   tgFoldersCount,
-		HHCookiesSet:           hhStatus.HasCookies,
-		HHSessionActive:        hhStatus.IsAuthorized,
+		HHCookiesSet:           hhCookiesSet,
+		HHSessionActive:        hhSessionActive,
 		HHStatusBadgeClass:     hhBadgeClass,
 		HHStatusBadgeText:      hhBadgeText,
-		HHStatusMessage:        hhStatus.Message,
+		HHStatusMessage:        hhStatusMessage,
 		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		PendingAdsCount:        pendingCount,
 		TotalJobsCount:         totalJobs,

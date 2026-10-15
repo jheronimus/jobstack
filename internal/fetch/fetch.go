@@ -3,13 +3,14 @@ package fetch
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 	tgfetch "jobstack/internal/fetch/telegram"
 )
 
@@ -74,8 +75,38 @@ func (g *Ingestor) FetchHeadhunter(ctx context.Context, limitPerQuery int) (int,
 		queryList = []string{"product manager", "маркетолог", "руководитель проектов"}
 	}
 
-	fetcher := hh.NewFetcher(hh.Config{})
-	return fetcher.FetchAllQueries(ctx, g.st, queryList, limitPerQuery)
+	totalSaved := 0
+	for _, q := range queryList {
+		jobs, err := hh.Get(ctx, q, limitPerQuery)
+		if err != nil {
+			slog.Warn("failed to fetch HH vacancies", "query", q, "error", err)
+			continue
+		}
+
+		for _, j := range jobs {
+			adID := "hh:" + j.ID
+			existing, _ := g.st.GetRawAd(ctx, adID)
+			if existing != nil {
+				continue
+			}
+
+			payloadBytes, _ := json.Marshal(j)
+			rawAd := db.RawAd{
+				ID:          adID,
+				Source:      "headhunter",
+				HHID:        j.ID,
+				Category:    q,
+				Payload:     string(payloadBytes),
+				PublishedAt: j.PublishedAt,
+			}
+
+			saved, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd})
+			if err == nil {
+				totalSaved += saved
+			}
+		}
+	}
+	return totalSaved, nil
 }
 
 // ParseQueries parses an hh_queries setting value, which may be a JSON array,

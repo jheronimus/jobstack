@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 	"jobstack/internal/mcp"
 )
 
@@ -299,10 +299,9 @@ func TestSearchHH(t *testing.T) {
 	defer ts.Close()
 
 	st := setupTestStore(t)
-	hhFetcher := hh.NewFetcher(hh.Config{
-		BaseURL: ts.URL,
-	})
-	srv := mcp.NewServerWithFetcher(st, hhFetcher)
+	hhClient := hh.NewWithBaseURL(ts.URL, "")
+	hhClient.FastSleep = true
+	srv := mcp.NewServerWithClient(st, hhClient)
 
 	req := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"search_hh","arguments":{"query":"Staff PM","limit":5}}}`
 	resp := runRPC(t, srv, req)

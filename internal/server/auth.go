@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"strings"
 	"time"
 
 	"jobstack/internal/fetch"
@@ -37,21 +38,22 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	automator := hh.New(s.st)
-	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-
-	status := automator.CheckSessionStatus(checkCtx)
+	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	cookies = strings.TrimSpace(cookies)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if !status.HasCookies {
+	if cookies == "" {
 		fmt.Fprint(w, `<p><span class="status-badge warn">Без куки</span> Куки HeadHunter не настроены. Укажите куки в форме ниже.</p>`)
 		return
 	}
-	if status.IsAuthorized {
-		fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> %s</p>`, template.HTMLEscapeString(status.Message))
+
+	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	if err := hh.Auth(checkCtx, cookies); err != nil {
+		fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
-	fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(status.Message))
+	fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> Сессия HeadHunter активна и авторизована</p>`)
 }
 
 func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request) {
