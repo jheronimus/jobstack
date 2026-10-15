@@ -30,6 +30,6 @@ if [ ! -f "$QWEN_FILE" ]; then
 		"https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
 fi
 
-ln -sf "$QWEN_FILE" "$TARGET_DIR/qwen.gguf"
+(cd "$TARGET_DIR" && ln -sf "$(basename "$QWEN_FILE")" qwen.gguf)
 
 echo "=== All models ready in $TARGET_DIR ==="
