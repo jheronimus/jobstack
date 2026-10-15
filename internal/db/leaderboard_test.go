@@ -90,34 +90,6 @@ func TestReportBug_Upsert(t *testing.T) {
 	}
 }
 
-func TestBug_PrunedWithAd(t *testing.T) {
-	ctx := context.Background()
-	st := setupTestStore(t)
-
-	now := time.Now().UTC().Truncate(time.Second)
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
-		{ID: "tg:101:78", Fingerprint: "fp78", Source: "telegram", Payload: "{}", PublishedAt: now.Add(-48 * time.Hour)},
-	}); err != nil {
-		t.Fatalf("SaveRawAds failed: %v", err)
-	}
-	if err := st.ReportBug(ctx, db.BugReport{AdsID: "tg:101:78", Note: "nope", FiledAt: now}); err != nil {
-		t.Fatalf("ReportBug failed: %v", err)
-	}
-
-	cutoff := now.Add(-24 * time.Hour)
-	pruned, err := st.PruneOldAds(ctx, cutoff)
-	if err != nil {
-		t.Fatalf("PruneOldAds failed: %v", err)
-	}
-	if pruned != 1 {
-		t.Fatalf("expected 1 pruned ad, got %d", pruned)
-	}
-	// ON DELETE CASCADE removes the bug row too.
-	gone, err := st.BugReportByAdsID(ctx, "tg:101:78")
-	if err != nil || gone != nil {
-		t.Fatalf("expected bug row cascaded away, got %v (err: %v)", gone, err)
-	}
-}
 
 // setupServableFixture creates n fresh processed Telegram ads+normalized jobs
 // plus one processed HeadHunter ad+job that are both servable. Returns all ads IDs.

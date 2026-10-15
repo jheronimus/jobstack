@@ -243,14 +243,6 @@ func (s *Store) SetAdProcessedAt(ctx context.Context, id string, at time.Time) e
 	return nil
 }
 
-// PruneOldAds deletes raw ads published before the given cutoff timestamp.
-func (s *Store) PruneOldAds(ctx context.Context, olderThan time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, "DELETE FROM ads WHERE published_at < ?;", olderThan.UTC().Format(time.RFC3339))
-	if err != nil {
-		return 0, fmt.Errorf("prune old ads: %w", err)
-	}
-	return res.RowsAffected()
-}
 
 func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*RawAd, error) {
 	var (
