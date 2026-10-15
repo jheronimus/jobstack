@@ -377,6 +377,70 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	return jobs, nil
 }
 
+// GetJobsBetween retrieves normalized jobs belonging to ads processed or published between since and until.
+func (s *Store) GetJobsBetween(ctx context.Context, since *time.Time, until *time.Time, limit int) ([]Job, error) {
+	if until == nil {
+		return s.GetJobsSince(ctx, since, limit)
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	untilStr := until.UTC().Format(time.RFC3339)
+	if since == nil {
+		const query = `
+		SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.fit_reason, j.ranked_at,
+		       a.hh_id, a.tg_id, a.source, j.extra_urls
+		FROM jobs j
+		JOIN ads a ON j.ads_id = a.id
+		WHERE (a.processed_at <= ? OR a.published_at <= ?)
+		ORDER BY a.published_at DESC
+		LIMIT ?;
+		`
+		rows, err := s.db.QueryContext(ctx, query, untilStr, untilStr, limit)
+		if err != nil {
+			return nil, fmt.Errorf("query jobs until: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+
+		var jobs []Job
+		for rows.Next() {
+			j, err := scanJob(rows)
+			if err != nil {
+				return nil, fmt.Errorf("scan job: %w", err)
+			}
+			jobs = append(jobs, j)
+		}
+		return jobs, nil
+	}
+
+	const query = `
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source, j.extra_urls
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE (a.processed_at >= ? OR a.published_at >= ?)
+	  AND (a.processed_at <= ? OR a.published_at <= ?)
+	ORDER BY a.published_at DESC
+	LIMIT ?;
+	`
+	sinceStr := since.UTC().Format(time.RFC3339)
+	rows, err := s.db.QueryContext(ctx, query, sinceStr, sinceStr, untilStr, untilStr, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query jobs between: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var jobs []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan job: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
 func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
 	var j Job
 	var score sql.NullInt64

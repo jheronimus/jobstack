@@ -21,6 +21,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
 	"jobstack/internal/mcp"
+	"jobstack/internal/pipeline"
 	"jobstack/internal/server"
 )
 
@@ -29,6 +30,7 @@ const version = "1.0.0 (go-rewrite)"
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
+	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
 	filterFlag := flag.Bool("filter", false, "Process pending unprocessed raw ads and exit")
 	rankFlag := flag.Bool("rank", false, "Rank all unranked jobs in batches and exit")
 	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
@@ -135,6 +137,25 @@ func main() {
 
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
+		var until *time.Time
+		if *digestUntilFlag != "" {
+			t, err := time.Parse(time.RFC3339, *digestUntilFlag)
+			if err != nil {
+				slog.Error("invalid digest-until timestamp, must be RFC3339", "error", err)
+				os.Exit(1)
+			}
+			until = &t
+		}
+		if until != nil {
+			p := pipeline.New(st, pipeline.Config{Until: until})
+			res, err := p.Run(ctx)
+			if err != nil {
+				slog.Error("digest pipeline failed", "error", err)
+				os.Exit(1)
+			}
+			slog.Info("digest pipeline completed", "delivered", res.Delivered, "scored", res.ScoredJobs)
+			return
+		}
 		if err := sched.Dispatcher().Run(ctx, cron.TaskDigest); err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)

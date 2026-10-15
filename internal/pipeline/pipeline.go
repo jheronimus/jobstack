@@ -26,6 +26,7 @@ type Result struct {
 // Config holds runtime configuration for the pipeline.
 type Config struct {
 	TelegramBotBaseURL string
+	Until              *time.Time
 }
 
 // Pipeline executes the sequential Filter → Rank → Digest → Deliver cycle.
@@ -74,12 +75,12 @@ func (p *Pipeline) BuildDigest(ctx context.Context) (*db.Digest, Result, error) 
 		since = &t
 	}
 
-	candidateJobs, err := p.st.GetJobsSince(ctx, since, 200)
+	candidateJobs, err := p.st.GetJobsBetween(ctx, since, p.cfg.Until, 200)
 	if err != nil {
 		return nil, res, fmt.Errorf("retrieve normalized jobs: %w", err)
 	}
 
-	if len(candidateJobs) == 0 {
+	if len(candidateJobs) == 0 && p.cfg.Until == nil {
 		candidateJobs, err = p.st.GetJobsSince(ctx, nil, 50)
 		if err != nil {
 			return nil, res, fmt.Errorf("retrieve recent jobs: %w", err)
@@ -215,6 +216,10 @@ func (p *Pipeline) Run(ctx context.Context) (Result, error) {
 	}
 
 	res.Delivered = true
+	if p.cfg.Until != nil {
+		_ = p.st.UpdateScheduleLastRun(ctx, "digest", *p.cfg.Until)
+		_ = p.st.RecordTaskRun(context.Background(), "digest", *p.cfg.Until, "success", fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
+	}
 	slog.Info("pipeline finished and digest delivered")
 	return res, nil
 }

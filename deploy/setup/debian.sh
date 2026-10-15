@@ -54,10 +54,18 @@ printf '%s\n' \
 	>/etc/sudoers.d/jobstack
 chmod 0440 /etc/sudoers.d/jobstack
 
-# Keep a fresh copy of deploy/ on the host for `just update`.
+# Keep a fresh copy of deploy/ and scripts/ on the host for maintenance.
 mkdir -p "$src"
 cp -a "$deploy" "$src/"
+if [ -d "$staging/scripts" ]; then
+	cp -a "$staging/scripts" "$src/"
+fi
 chown -R agent:agent "$src"
+
+# Download AI models for llama.cpp and System 1
+if [ -f "$src/scripts/get-models.sh" ]; then
+	su -s /bin/bash agent -c "$src/scripts/get-models.sh" || true
+fi
 
 install_caddyfile "$host" "$deploy/caddy/Caddyfile.jobstack"
 systemctl enable caddy

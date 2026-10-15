@@ -60,6 +60,11 @@ tasks:
       - git config core.hooksPath scripts/hooks
       - echo "Git pre-push hook configured successfully!"
 
+  get-models:
+    desc: Download and setup required AI models for llama.cpp and System 1
+    cmds:
+      - ./scripts/get-models.sh
+
   run:
     desc: Run daemon locally in foreground
     deps: [build]
