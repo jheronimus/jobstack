@@ -14,6 +14,7 @@ import (
 	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
+	"jobstack/internal/rank"
 	tgbot "jobstack/internal/telegram"
 )
 
@@ -89,10 +90,11 @@ type ReportViewData struct {
 	HHQueries string
 
 	// AI Settings Tab
-	AILookFor     string
-	AIAvoid       string
-	AIMinScore    string
-	Endpoint      string
+	AILookFor      string
+	AIAvoid        string
+	AIMinScore     string
+	AISystemPrompt string
+	Endpoint       string
 	System1Model  string
 	System2Model  string
 
@@ -256,6 +258,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	if aiMinScore == "" {
 		aiMinScore = "70"
 	}
+	aiSystemPrompt, _ := s.st.GetSetting(ctx, "ai_system_prompt")
+	if strings.TrimSpace(aiSystemPrompt) == "" {
+		aiSystemPrompt = rank.DefaultAISystemPrompt
+	}
 
 	nextHours := calculateHoursUntil(now, schedule)
 
@@ -324,10 +330,11 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHCookies: hhCookies,
 		HHQueries: hhQueries,
 
-		AILookFor:     aiLookFor,
-		AIAvoid:       aiAvoid,
-		AIMinScore:    aiMinScore,
-		Endpoint:      llmCfg.Endpoint,
+		AILookFor:      aiLookFor,
+		AIAvoid:        aiAvoid,
+		AIMinScore:     aiMinScore,
+		AISystemPrompt: aiSystemPrompt,
+		Endpoint:       llmCfg.Endpoint,
 		System1Model:  llmCfg.System1Model,
 		System2Model:  llmCfg.System2Model,
 

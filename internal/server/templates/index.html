@@ -337,6 +337,12 @@
 
       <form hx-post="settings/save" hx-target="#action-banner" style="margin-bottom: 2rem;">
         <div class="form-group" style="margin-bottom: 1.25rem;">
+          <label>Системный промпт для ранжирования (System 2)</label>
+          <span class="form-hint">Инструкция для LLM по критериям оценки и стилю обоснования (требование формата JSON и схема зафиксированы в коде).</span>
+          <textarea name="ai_system_prompt" rows="5">{{ .AISystemPrompt }}</textarea>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 1.25rem;">
           <label>Искать (целевые роли и ключевые слова)</label>
           <span class="form-hint">Какие роли вам интересны (например: Product Marketing, Growth Lead, Content Strategy, Remote).</span>
           <textarea name="ai_look_for" rows="3">{{ .AILookFor }}</textarea>

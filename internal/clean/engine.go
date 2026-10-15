@@ -120,10 +120,11 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 		// 4. System 2 (Schema Normalization): title, company, work_mode, bulleted summary
 		genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
-		prompt := fmt.Sprintf("Extract job fields from this vacancy:\n\n%s", rawText)
-		systemPrompt := "You are an expert job information extractor.\n" +
-			"Extract title, company, work_mode (remote/hybrid/office), and short clean bulleted summary of key responsibilities and requirements.\n" +
-			"Output strictly JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+		prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", rawText)
+		systemPrompt := "Ты эксперт по анализу вакансий.\n" +
+			"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и краткий маркированный список обязанностей и требований (summary).\n" +
+			"Все текстовые поля пиши на русском языке.\n" +
+			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
 		jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
 
 		resp, err := llm.Prompt(genCtx, e.st, llm.Request{
@@ -266,8 +267,8 @@ func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 
 	escResp, err := llm.Prompt(escCtx, st, llm.Request{
 		Type:        llm.TypeJSON,
-		System:      "You are a strict vacancy validator. Return JSON indicating if this text is a job vacancy or hiring offer: {\"is_job\": boolean}",
-		Prompt:      fmt.Sprintf("Is this a job vacancy or hiring ad?\n\n%s", rawText),
+		System:      "Ты строгий валидатор вакансий. Определи, является ли этот текст вакансией о найме или работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Является ли этот текст вакансией или предложением о работе?\n\n%s", rawText),
 		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
 		Temperature: 0.1,
 	})

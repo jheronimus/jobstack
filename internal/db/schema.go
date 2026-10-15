@@ -114,6 +114,11 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 		('ai_look_for', 'Product Management, Marketing, Content, Growth, Tech/Digital roles', datetime('now')),
 		('ai_avoid', 'Software Engineering, DevOps, MLM, crypto scams, cold outreach sales', datetime('now')),
 		('ai_min_score', '70', datetime('now')),
+		('ai_system_prompt', 'Ты строгий оценщик вакансий для кандидата.
+Оценивай каждую вакансию от 0 до 100 по соответствию целевым критериям.
+Ставь высокий балл (>=75) ТОЛЬКО если роль точно соответствует целевым критериям.
+Ставь низкий балл (<40), если роль подпадает под критерии исключения или является нерелевантной разработкой.
+Поле fit_reason пиши строго на русском языке кратко (1-2 предложения), объясняя почему вакансия подходит или отклонена.', datetime('now')),
 		('endpoint', 'http://127.0.0.1:8080', datetime('now')),
 		('system1_model', 'laya', datetime('now')),
 		('system2_model', 'qwen', datetime('now'))

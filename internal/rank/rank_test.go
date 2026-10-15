@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"jobstack/internal/db"
@@ -143,3 +144,81 @@ func TestClassifyJobs_DaemonError(t *testing.T) {
 		t.Errorf("expected 0 scored on error, got %+v", scored)
 	}
 }
+
+func TestCallRankLLM_RussianPromptAndCustomSystemPrompt(t *testing.T) {
+	ctx := context.Background()
+
+	var receivedSystem, receivedPrompt string
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		for _, m := range body.Messages {
+			if m.Role == "system" {
+				receivedSystem = m.Content
+			}
+			if m.Role == "user" {
+				receivedPrompt = m.Content
+			}
+		}
+
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{
+					"message": map[string]any{
+						"content": `{"evaluations":[{"id":"tg:301:1","score":85,"fit_reason":"Отличный фит для продуктового маркетинга"}]}`,
+					},
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer mockServer.Close()
+
+	st := setupClassifierTestStore(t, mockServer.URL)
+	defer func() { _ = st.Close() }()
+
+	customPrompt := "Кастомная инструкция: оценивай с фокусом на продуктовый маркетинг."
+	_ = st.SetSetting(ctx, "ai_system_prompt", customPrompt)
+
+	jobs := []db.Job{
+		{
+			AdsID:    "tg:301:1",
+			Title:    "Product Marketing Manager",
+			Employer: "Acme",
+			WorkMode: "remote",
+			Body:     "Lead go-to-market strategies",
+		},
+	}
+
+	evalResp, err := rank.CallRankLLM(ctx, st, jobs)
+	if err != nil {
+		t.Fatalf("CallRankLLM failed: %v", err)
+	}
+
+	if len(evalResp.Evaluations) != 1 {
+		t.Fatalf("expected 1 evaluation, got %d", len(evalResp.Evaluations))
+	}
+	if evalResp.Evaluations[0].FitReason != "Отличный фит для продуктового маркетинга" {
+		t.Errorf("unexpected fit_reason: %s", evalResp.Evaluations[0].FitReason)
+	}
+
+	if !strings.Contains(receivedSystem, customPrompt) {
+		t.Errorf("expected received system prompt to contain custom prompt, got: %s", receivedSystem)
+	}
+	if !strings.Contains(receivedSystem, "ЦЕЛЕВЫЕ КРИТЕРИИ (ИСКАТЬ):") {
+		t.Errorf("expected received system prompt to contain criteria header, got: %s", receivedSystem)
+	}
+	if !strings.Contains(receivedSystem, "Ответ строго в формате JSON по заданной схеме.") {
+		t.Errorf("expected received system prompt to contain hardcoded JSON instruction, got: %s", receivedSystem)
+	}
+	if !strings.Contains(receivedPrompt, "Оцени эти вакансии и верни JSON-объект с ключом 'evaluations':") {
+		t.Errorf("expected Russian user prompt wrapper, got: %s", receivedPrompt)
+	}
+}
+

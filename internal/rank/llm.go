@@ -11,8 +11,20 @@ import (
 	"jobstack/internal/llm"
 )
 
+// DefaultAISystemPrompt is the baseline System 2 prompt for candidate evaluation in Russian.
+const DefaultAISystemPrompt = `Ты строгий оценщик вакансий для кандидата.
+Оценивай каждую вакансию от 0 до 100 по соответствию целевым критериям.
+Ставь высокий балл (>=75) ТОЛЬКО если роль точно соответствует целевым критериям.
+Ставь низкий балл (<40), если роль подпадает под критерии исключения или является нерелевантной разработкой.
+Поле fit_reason пиши строго на русском языке кратко (1-2 предложения), объясняя почему вакансия подходит или отклонена.`
+
 // CallRankLLM evaluates a batch of jobs against user criteria using llm.Prompt System 2.
 func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationResponse, error) {
+
+	systemPrompt, _ := st.GetSetting(ctx, "ai_system_prompt")
+	if strings.TrimSpace(systemPrompt) == "" {
+		systemPrompt = DefaultAISystemPrompt
+	}
 
 	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
 	if strings.TrimSpace(lookFor) == "" {
@@ -24,15 +36,12 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 		avoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
 	}
 
-	systemPrompt := fmt.Sprintf(
-		"You are a strict job candidate evaluator.\n"+
-			"TARGET CRITERIA (LOOK FOR): %s\n"+
-			"EXCLUSIONS (AVOID): %s\n\n"+
-			"Score each job from 0 to 100 based on fit with TARGET CRITERIA.\n"+
-			"Give high scores (>=75) ONLY if the role matches the target.\n"+
-			"Give low scores (<40) if the role matches avoid criteria or is irrelevant technical engineering.\n"+
-			"Output strictly JSON.",
-		lookFor, avoid,
+	fullSystemPrompt := fmt.Sprintf(
+		"%s\n\n"+
+			"ЦЕЛЕВЫЕ КРИТЕРИИ (ИСКАТЬ):\n%s\n\n"+
+			"ИСКЛЮЧЕНИЯ (ИЗБЕГАТЬ):\n%s\n\n"+
+			"Ответ строго в формате JSON по заданной схеме. Обязательно заполни поля id, score, fit_reason.",
+		strings.TrimSpace(systemPrompt), lookFor, avoid,
 	)
 
 	type inputItem struct {
@@ -66,7 +75,7 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 	}
 
 	prompt := fmt.Sprintf(
-		"Evaluate these jobs and return a JSON object with key 'evaluations':\n%s",
+		"Оцени эти вакансии и верни JSON-объект с ключом 'evaluations':\n%s",
 		string(promptBytes),
 	)
 
@@ -74,7 +83,7 @@ func CallRankLLM(ctx context.Context, st *db.Store, jobs []db.Job) (*EvaluationR
 
 	resp, err := llm.Prompt(ctx, st, llm.Request{
 		Type:        llm.TypeJSON,
-		System:      systemPrompt,
+		System:      fullSystemPrompt,
 		Prompt:      prompt,
 		JSONSchema:  jsonSchema,
 		Temperature: 0.1,

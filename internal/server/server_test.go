@@ -232,6 +232,7 @@ func TestRenderSettingsTabs(t *testing.T) {
 			tab: "settings",
 			expected: []string{
 				"Критерии поиска и ранжирования",
+				"ai_system_prompt",
 				"ai_look_for",
 				"ai_avoid",
 				"ai_min_score",
