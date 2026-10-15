@@ -87,7 +87,7 @@ func TestDeck_FreshestFirstAndLimit(t *testing.T) {
 }
 
 func TestDeck_OnlyTodayWindow(t *testing.T) {
-	swp, store := setup(t)
+	_, store := setup(t)
 	ctx := context.Background()
 
 	// Fixed "now" clock: Wednesday, 2026-09-09 15:30 GMT+3.
@@ -100,7 +100,7 @@ func TestDeck_OnlyTodayWindow(t *testing.T) {
 	// yesterday processed at 22:00 GMT+3 previous day (19:00 UTC 2026-09-08) — not today.
 	seedJob(t, store, "yesterday", time.Date(2026, 9, 8, 19, 0, 0, 0, time.UTC))
 
-	swp = swiper.New(store, clock)
+	swp := swiper.New(store, clock)
 	deck, err := swp.Deck(ctx, 10)
 	if err != nil {
 		t.Fatalf("Deck failed: %v", err)

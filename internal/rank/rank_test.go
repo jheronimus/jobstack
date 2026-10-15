@@ -99,9 +99,9 @@ func TestClassifyJobs_MockLLMSuccess(t *testing.T) {
 	}
 
 	cls := rank.New(st)
-	scoredJobs, err := cls.ClassifyJobs(ctx, jobs)
+	scoredJobs, err := cls.RankJobs(ctx, jobs)
 	if err != nil {
-		t.Fatalf("ClassifyJobs failed: %v", err)
+		t.Fatalf("RankJobs failed: %v", err)
 	}
 
 	if len(scoredJobs) != 2 {
@@ -128,7 +128,7 @@ func TestClassifyJobs_DaemonError(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	cls := rank.New(st)
-	scored, err := cls.ClassifyJobs(ctx, []db.Job{
+	scored, err := cls.RankJobs(ctx, []db.Job{
 		{
 			AdsID:    "tg:201:1",
 			Title:    "Product Director",

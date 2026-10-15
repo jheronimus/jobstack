@@ -16,44 +16,10 @@ import (
 
 var (
 	vacancyLinkRegex       = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
-	hhURLRegex             = regexp.MustCompile(`(?i)(?:https?://)?(?:[a-z0-9-]+\.)?(?:hh\.ru|hh\.kz|rabota\.by|hh\.uz)/(?:[^/\s"'>)]+/)*(?:vacancy|applicant/vacancy)/(\d+)`)
 	jsonLDScriptRegex      = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
 	htmlTagRegex           = regexp.MustCompile(`<[^>]*>`)
 	whitespaceRegex        = regexp.MustCompile(`\s+`)
 )
-
-// NormalizeURL strips tracking queries (UTM tags, hhtmFrom, etc.) and returns canonical URL https://hh.ru/vacancy/{id}.
-func NormalizeURL(rawURL string) (canonicalURL string, vacancyID string, ok bool) {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" {
-		return "", "", false
-	}
-
-	matches := hhURLRegex.FindStringSubmatch(trimmed)
-	if len(matches) >= 2 {
-		vid := matches[1]
-		return fmt.Sprintf("https://hh.ru/vacancy/%s", vid), vid, true
-	}
-	return "", "", false
-}
-
-// ExtractHHVacancyLinks searches text for any HeadHunter vacancy URLs and returns unique canonical URLs.
-func ExtractHHVacancyLinks(text string) []string {
-	var results []string
-	seen := make(map[string]bool)
-
-	allLinks := hhURLRegex.FindAllStringSubmatch(text, -1)
-	for _, m := range allLinks {
-		if len(m) >= 2 {
-			vid := m[1]
-			if !seen[vid] {
-				seen[vid] = true
-				results = append(results, fmt.Sprintf("https://hh.ru/vacancy/%s", vid))
-			}
-		}
-	}
-	return results
-}
 
 // JobPosting holds structured vacancy details extracted from HeadHunter JSON-LD schema.
 type JobPosting struct {

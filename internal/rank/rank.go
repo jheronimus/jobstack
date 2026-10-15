@@ -171,8 +171,3 @@ func (c *Classifier) BackfillUnrankedJobs(ctx context.Context, batchSize int) (i
 	return totalProcessed, totalScored, nil
 }
 
-// ClassifyJobs is an alias for RankJobs.
-func (c *Classifier) ClassifyJobs(ctx context.Context, jobs []db.Job) ([]db.Job, error) {
-	return c.RankJobs(ctx, jobs)
-}
-

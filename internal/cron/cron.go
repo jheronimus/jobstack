@@ -186,23 +186,6 @@ func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, erro
 	return true, nil
 }
 
-// RunPipelineOnce executes the complete sequential pipeline: Filtering -> Ranking -> Digest -> Delivery.
-func (s *Scheduler) RunPipelineOnce(ctx context.Context) error {
-	return s.disp.Run(ctx, TaskDigest)
-}
-
-// RunFetchOnce triggers an on-demand feed fetch across Telegram channels and HeadHunter searches.
-func (s *Scheduler) RunFetchOnce(ctx context.Context) error {
-	_ = s.disp.Run(ctx, TaskFetchTelegram)
-	return s.disp.Run(ctx, TaskFetchHeadHunter)
-}
-
-// RunHHRaiseOnce executes the HeadHunter resume auto-raise action.
-func (s *Scheduler) RunHHRaiseOnce(ctx context.Context) error {
-	_, err := s.disp.RunHHRaise(ctx)
-	return err
-}
-
 func getRandomJitter(max time.Duration) time.Duration {
 	if max <= 0 {
 		return 0

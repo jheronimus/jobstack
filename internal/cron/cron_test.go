@@ -142,9 +142,9 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	})
 
 	// 5. Run full pipeline once
-	err = sched.RunPipelineOnce(ctx)
+	err = sched.Dispatcher().Run(ctx, cron.TaskDigest)
 	if err != nil {
-		t.Fatalf("RunPipelineOnce failed: %v", err)
+		t.Fatalf("Run TaskDigest failed: %v", err)
 	}
 
 	// Verify digest created and recorded

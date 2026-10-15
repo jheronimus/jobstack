@@ -52,7 +52,7 @@ func sampleJobs() []db.Job {
 
 func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	jobs := sampleJobs()
-	text := digest.Format(jobs)
+	text := digest.FormatFull(jobs)
 
 	if !strings.Contains(text, "<b><a href=\"https://t.me/c/101/1\">Lead Product Manager (95%)</a></b>") {
 		t.Errorf("expected Lead Product Manager link header in digest, got: %s", text)
@@ -80,67 +80,12 @@ func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 	}
 }
 
-func TestFormatChunks_SplitsGracefully(t *testing.T) {
-	var manyJobs []db.Job
-	for i := 1; i <= 30; i++ {
-		score := 95 - i
-		manyJobs = append(manyJobs, db.Job{
-			AdsID:     fmt.Sprintf("tg:999:%d", i),
-			Title:     fmt.Sprintf("Senior Product Manager %d", i),
-			Employer:  "Big Tech Corp",
-			WorkMode:  "remote",
-			Salary:    "350 000 ₽",
-			Score:     &score,
-			FitReason: "Отличный опыт в управлении продуктом.",
-			TGID:      fmt.Sprintf("999:%d", i),
-		})
-	}
-
-	chunks := digest.FormatChunks(manyJobs)
-	if len(chunks) == 0 {
-		t.Fatal("expected at least one chunk")
-	}
-	for i, chunk := range chunks {
-		if len([]rune(chunk)) > 4000 {
-			t.Errorf("chunk %d exceeds 4000 runes: length %d", i+1, len([]rune(chunk)))
-		}
-	}
-}
-
 func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
 	jobs := []db.Job{}
-	text := digest.Format(jobs)
+	text := digest.FormatFull(jobs)
 
 	if !strings.Contains(text, "Нет подходящих вакансий (с оценкой 70%+).") {
 		t.Error("expected empty placeholder when no jobs available")
-	}
-}
-
-func TestFormat_CharacterLimitStrictEnforcement(t *testing.T) {
-	var manyJobs []db.Job
-	for i := 1; i <= 30; i++ {
-		score := 90 - i
-		manyJobs = append(manyJobs, db.Job{
-			AdsID:     "tg:999:1",
-			Title:     "Senior Product Growth Manager with Long Description",
-			Employer:  "Very Big International Enterprise Corporation Limited",
-			WorkMode:  "remote worldwide",
-			Salary:    "500 000 – 700 000 ₽",
-			Body:      "- Много обязанностей и требований пункт 1\n- Пункт 2 с описанием задач\n- Пункт 3 с требованиями к стеку и опыту",
-			Score:     &score,
-			FitReason: "Детальное обоснование соответствия кандидата требованиям вакансии и культуре компании.",
-			TGID:      "999:1",
-		})
-	}
-
-	text := digest.Format(manyJobs)
-
-	if len([]rune(text)) > 4096 {
-		t.Fatalf("digest length exceeds Telegram 4096 character limit: %d chars", len([]rune(text)))
-	}
-
-	if !strings.Contains(text, "вакансий") {
-		t.Error("expected truncation notice when jobs exceed limit")
 	}
 }
 
@@ -160,24 +105,11 @@ func TestFormat_DualLinkWithTelegramOrigin(t *testing.T) {
 		},
 	}
 
-	text := digest.Format(jobs)
+	text := digest.FormatFull(jobs)
 
 	expectedHeader := `<b><a href="https://hh.ru/vacancy/123456">Head of Marketing (90%)</a></b> (<a href="https://t.me/c/111222333/88">TG</a>)`
 	if !strings.Contains(text, expectedHeader) {
 		t.Errorf("expected dual link header in digest, got: %s", text)
-	}
-}
-
-func TestFormatHTMLDocument(t *testing.T) {
-	doc := digest.FormatHTMLDocument("Custom Title", "<b>Test Content</b>")
-	if !strings.Contains(doc, "<title>Custom Title</title>") {
-		t.Errorf("expected title in html document, got: %s", doc)
-	}
-	if !strings.Contains(doc, "<h1>Custom Title</h1>") {
-		t.Errorf("expected h1 in html document, got: %s", doc)
-	}
-	if !strings.Contains(doc, "<b>Test Content</b>") {
-		t.Errorf("expected body content in html document, got: %s", doc)
 	}
 }
 

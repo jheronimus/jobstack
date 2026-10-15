@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/tg"
 )
 
@@ -18,88 +17,7 @@ type ChannelInfo struct {
 	Broadcast  bool   `json:"broadcast"`
 }
 
-// LeaveResult reports the outcome of a single leave-channel operation.
-type LeaveResult struct {
-	ChannelID int64
-	Title     string
-	Err       error
-}
-
 const dialogPageSize = 100
-
-// ListChannels connects via MTProto and returns all channels and supergroups found in the account's dialogs.
-func (f *Fetcher) ListChannels(ctx context.Context) ([]ChannelInfo, error) {
-	storage, err := f.buildSessionStorage(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	client := telegram.NewClient(f.cfg.AppID, f.cfg.AppHash, telegram.Options{
-		SessionStorage: storage,
-	})
-
-	var channels []ChannelInfo
-	err = client.Run(ctx, func(ctx context.Context) error {
-		chats, err := fetchAllDialogChats(ctx, client.API())
-		if err != nil {
-			return err
-		}
-		channels = ChannelsFromChats(chats)
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mtproto client run: %w", err)
-	}
-	return channels, nil
-}
-
-// LeaveChannels makes the account leave the specified channels. Access hashes are resolved from live dialogs first.
-func (f *Fetcher) LeaveChannels(ctx context.Context, ids []int64) ([]LeaveResult, error) {
-	storage, err := f.buildSessionStorage(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	client := telegram.NewClient(f.cfg.AppID, f.cfg.AppHash, telegram.Options{
-		SessionStorage: storage,
-	})
-
-	results := make([]LeaveResult, 0, len(ids))
-	err = client.Run(ctx, func(ctx context.Context) error {
-		api := client.API()
-
-		chats, err := fetchAllDialogChats(ctx, api)
-		if err != nil {
-			return err
-		}
-		byID := make(map[int64]ChannelInfo)
-		for _, ch := range ChannelsFromChats(chats) {
-			byID[ch.ID] = ch
-		}
-
-		for _, id := range ids {
-			info, ok := byID[id]
-			res := LeaveResult{ChannelID: id, Title: info.Title}
-			if !ok {
-				res.Err = fmt.Errorf("channel %d not found in account dialogs", id)
-				results = append(results, res)
-				continue
-			}
-			if _, err := api.ChannelsLeaveChannel(ctx, &tg.InputChannel{
-				ChannelID:  info.ID,
-				AccessHash: info.AccessHash,
-			}); err != nil {
-				res.Err = fmt.Errorf("leave channel: %w", err)
-			}
-			results = append(results, res)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mtproto client run: %w", err)
-	}
-	return results, nil
-}
 
 // fetchAllDialogChats paginates messages.getDialogs and accumulates all chat objects visible to the account.
 func fetchAllDialogChats(ctx context.Context, api *tg.Client) ([]tg.ChatClass, error) {

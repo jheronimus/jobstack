@@ -70,11 +70,6 @@ func FindBrowserBinary() string {
 	return ""
 }
 
-// HasBrowserBinary checks if a headless browser or Chromium binary is available.
-func HasBrowserBinary() bool {
-	return FindBrowserBinary() != ""
-}
-
 var (
 	htmlScriptStyleRegex = regexp.MustCompile(`(?is)<(?:script|style|svg|noscript)[^>]*>.*?</(?:script|style|svg|noscript)>`)
 	htmlTagRegex         = regexp.MustCompile(`<[^>]*>`)
