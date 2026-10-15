@@ -12,6 +12,7 @@ if command -v llama-server >/dev/null 2>&1; then
 		--port 8081 \
 		--ctx-size 4096 \
 		--n-predict 2048 \
+		--reasoning off \
 		&
 fi
 

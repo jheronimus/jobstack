@@ -353,7 +353,8 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 	var result struct {
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content          string `json:"content"`
+				ReasoningContent string `json:"reasoning_content"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
@@ -367,6 +368,9 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 	}
 
 	content := strings.TrimSpace(result.Choices[0].Message.Content)
+	if content == "" {
+		content = strings.TrimSpace(result.Choices[0].Message.ReasoningContent)
+	}
 	if req.Type == TypeJSON && strings.HasPrefix(content, "```") {
 		content = strings.TrimPrefix(content, "```json")
 		content = strings.TrimPrefix(content, "```")
