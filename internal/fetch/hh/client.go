@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
+	applicant "jobstack/internal/hh"
 )
 
 const (
@@ -22,7 +22,7 @@ const (
 // Fetcher handles HTTP retrieval of HeadHunter search pages and vacancy details.
 type Fetcher struct {
 	client    *http.Client
-	session   *browse.HumanSession
+	session   *applicant.HumanSession
 	baseURL   string
 	userAgent string
 	area      string
@@ -36,7 +36,7 @@ type Config struct {
 	Area      string
 	Timeout   time.Duration
 	Delay     time.Duration
-	Session   *browse.HumanSession
+	Session   *applicant.HumanSession
 }
 
 // NewFetcher creates a new HeadHunter fetcher client.

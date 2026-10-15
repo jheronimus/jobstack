@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
+	applicant "jobstack/internal/hh"
 )
 
 const sampleSearchHTML = `
@@ -343,7 +343,7 @@ func TestSearchVacancies(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	sess := browse.NewHumanSession(browse.SessionConfig{
+	sess := applicant.NewHumanSession(applicant.SessionConfig{
 		BaseURL:   ts.URL,
 		Cookies:   "hhtoken=test-token",
 		FastSleep: true,

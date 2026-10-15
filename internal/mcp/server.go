@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
+	applicant "jobstack/internal/hh"
 )
 
 const (
@@ -29,11 +29,11 @@ type Server struct {
 
 // NewServer creates a new MCP Server instance.
 func NewServer(st *db.Store) *Server {
-	var sess *browse.HumanSession
+	var sess *applicant.HumanSession
 	if st != nil {
 		cookies, _ := st.GetSetting(context.Background(), "hh_cookies")
 		if strings.TrimSpace(cookies) != "" {
-			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
+			sess = applicant.NewHumanSession(applicant.SessionConfig{Cookies: cookies})
 		}
 	}
 	return NewServerWithFetcher(st, hh.NewFetcher(hh.Config{Session: sess}))

@@ -16,10 +16,10 @@ import (
 	"syscall"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
+	applicant "jobstack/internal/hh"
 	"jobstack/internal/mcp"
 	"jobstack/internal/server"
 )
@@ -90,9 +90,9 @@ func main() {
 
 	if *searchHHFlag != "" {
 		cookies, _ := st.GetSetting(ctx, "hh_cookies")
-		var sess *browse.HumanSession
+		var sess *applicant.HumanSession
 		if strings.TrimSpace(cookies) != "" {
-			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
+			sess = applicant.NewHumanSession(applicant.SessionConfig{Cookies: cookies})
 		}
 		fetcher := hh.NewFetcher(hh.Config{Session: sess})
 		postings, err := fetcher.SearchVacancies(ctx, *searchHHFlag, 20)

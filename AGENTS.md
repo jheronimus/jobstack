@@ -24,8 +24,8 @@ live in a unified local SQLite store.
 |---|---|
 | `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `schedule`, `verdicts`) |
 | `internal/fetch` | Raw ad ingestion coordinator & adapters (`fetch/telegram`, `fetch/hh` unauthenticated search) |
-| `internal/browse` | Generic headless browser driver (warmup trails, jitter, Chrome DevTools) |
-| `internal/hh` | HeadHunter applicant automation only (resume raise, cookie auth verification) |
+| `internal/scraper` | Plain HTTP text scraper with OpenGraph fallback |
+| `internal/hh` | HeadHunter applicant automation & HTTP session (resume raise, cookie auth) |
 | `internal/clean` | Rule-based filtering, LLM triage, schema normalization, bullet body cleaning |
 | `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and System 2 |
 | `internal/llm` | Pure Go LLM gateway, GBNF schema enforcement, and health checks |

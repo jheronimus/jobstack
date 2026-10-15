@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
+	"jobstack/internal/scraper"
 )
 
 var (
@@ -79,7 +79,7 @@ func (g *Ingestor) EnrichTelegramAds(ctx context.Context, hhFetcher *hh.Fetcher)
 		if len(extLinks) > 0 && len([]rune(strings.TrimSpace(rawText))) < 600 {
 			for _, link := range extLinks {
 				unfurlCtx, cancelUnfurl := context.WithTimeout(ctx, 8*time.Second)
-				pageText, err := browse.FetchWebpageText(unfurlCtx, link)
+				pageText, err := scraper.GetText(unfurlCtx, link)
 				cancelUnfurl()
 				if err == nil && len([]rune(pageText)) >= 100 {
 					newPayload := updatePayloadText(ad.Payload, rawText+"\n\n"+pageText)

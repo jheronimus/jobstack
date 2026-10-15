@@ -8,8 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
 )
 
@@ -63,7 +61,7 @@ func (a *Automator) CheckSessionStatus(ctx context.Context) SessionStatus {
 		}
 	}
 
-	session := browse.NewHumanSession(browse.SessionConfig{
+	session := NewHumanSession(SessionConfig{
 		BaseURL:   a.baseURL,
 		Cookies:   cookies,
 		FastSleep: true,
@@ -85,7 +83,7 @@ func (a *Automator) CheckSessionStatus(ctx context.Context) SessionStatus {
 	}
 }
 
-func (a *Automator) checkAuth(ctx context.Context, session *browse.HumanSession) (bool, string, error) {
+func (a *Automator) checkAuth(ctx context.Context, session *HumanSession) (bool, string, error) {
 	htmlContent, err := session.Get(ctx, "/applicant/my_resumes", "")
 	if err != nil {
 		return false, fmt.Sprintf("Ошибка подключения к HeadHunter: %v", err), err
@@ -107,7 +105,7 @@ func (a *Automator) Raise(ctx context.Context) (*RaiseResult, error) {
 		return nil, nil
 	}
 
-	session := browse.NewHumanSession(browse.SessionConfig{
+	session := NewHumanSession(SessionConfig{
 		BaseURL: a.baseURL,
 		Cookies: cookies,
 	})
@@ -132,7 +130,7 @@ func (a *Automator) Raise(ctx context.Context) (*RaiseResult, error) {
 	return res, nil
 }
 
-func (a *Automator) raiseResumes(ctx context.Context, s *browse.HumanSession) (*RaiseResult, error) {
+func (a *Automator) raiseResumes(ctx context.Context, s *HumanSession) (*RaiseResult, error) {
 	slog.Info("starting HeadHunter resume raise automation via HTTP session")
 
 	if err := s.Warmup(ctx); err != nil {

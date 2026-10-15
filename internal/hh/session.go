@@ -1,4 +1,4 @@
-package browse
+package hh
 
 import (
 	"context"
@@ -18,7 +18,7 @@ import (
 
 const defaultHHBaseURL = "https://hh.ru"
 
-// SessionConfig configures human session emulation.
+// SessionConfig configures human session emulation for HeadHunter.
 type SessionConfig struct {
 	BaseURL   string
 	Cookies   string // JSON array or semi-colon separated string
@@ -147,7 +147,6 @@ func (s *HumanSession) loadCookies(u *url.URL, raw string) {
 	}
 	s.rawCookieHeader = strings.Join(pairs, "; ")
 }
-
 
 // Warmup simulates a human opening the home page and an intermediate search page.
 func (s *HumanSession) Warmup(ctx context.Context) error {
