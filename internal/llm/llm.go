@@ -186,9 +186,14 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 		instructions = "Является ли этот текст вакансией о найме или работе?"
 	}
 
+	prompt := req.Prompt
+	if runes := []rune(prompt); len(runes) > 800 {
+		prompt = string(runes[:800])
+	}
+
 	payload := map[string]any{
 		"model": cfg.System1Model,
-		"state": req.Prompt,
+		"state": prompt,
 		"questions": map[string]any{
 			"is_job": map[string]any{
 				"type":         "noul",

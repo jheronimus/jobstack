@@ -255,9 +255,14 @@ func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 	decideCtx, cancelDecide := context.WithTimeout(ctx, 35*time.Second)
 	defer cancelDecide()
 
+	prompt := rawText
+	if runes := []rune(prompt); len(runes) > 800 {
+		prompt = string(runes[:800])
+	}
+
 	resp, err := llm.Prompt(decideCtx, st, llm.Request{
 		Type:   llm.TypeDecision,
-		Prompt: rawText,
+		Prompt: prompt,
 		System: "Является ли этот текст вакансией о найме или работе?",
 	})
 	if err != nil {
@@ -348,7 +353,7 @@ type digestSplitResult struct {
 }
 
 func (e *Engine) splitDigest(ctx context.Context, rawText string) []RawItem {
-	splitCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	splitCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
 	systemPrompt := "Ты эксперт по анализу вакансий. Твоя задача — разделить дайджест или подборку вакансий на отдельные вакансии.\n" +
