@@ -296,7 +296,7 @@ func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 }
 
 func (e *Engine) normalizeJob(ctx context.Context, text string) (extractedJobFields, error) {
-	genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
+	genCtx, cancelGen := context.WithTimeout(ctx, 150*time.Second)
 	defer cancelGen()
 
 	prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
@@ -348,7 +348,7 @@ type digestSplitResult struct {
 }
 
 func (e *Engine) splitDigest(ctx context.Context, rawText string) []RawItem {
-	splitCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	splitCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
 	systemPrompt := "Ты эксперт по анализу вакансий. Твоя задача — разделить дайджест или подборку вакансий на отдельные вакансии.\n" +

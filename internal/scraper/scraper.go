@@ -71,7 +71,7 @@ func GetText(ctx context.Context, targetURL string) (string, error) {
 		return "", errors.New("no readable text found in page")
 	}
 
-	return limitRunes(text, 3500), nil
+	return limitRunes(text, 2500), nil
 }
 
 func extractReadableHTML(rawHTML string) string {
