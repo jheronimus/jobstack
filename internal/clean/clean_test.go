@@ -3,6 +3,7 @@ package clean_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -298,4 +299,254 @@ func TestExtractFallbackBody(t *testing.T) {
 		t.Errorf("expected job title in fallback body, got %q", body)
 	}
 }
+
+func TestDigestDetectionHelpers(t *testing.T) {
+	digestText := "Подборка вакансий:\n1. PMM: https://site.com/1\n2. SMM: https://site.com/2\n3. Dev: https://site.com/3"
+	if !clean.IsMultiVacancyDigest(digestText) {
+		t.Error("expected IsMultiVacancyDigest to be true")
+	}
+
+	extURLs := clean.FindExternalURLs(digestText + "\nканал https://t.me/mychannel")
+	if len(extURLs) != 3 {
+		t.Errorf("expected 3 external URLs without t.me, got %d", len(extURLs))
+	}
+
+	bareText := "Вакансия: https://notion.site/job123"
+	if !clean.IsBareLinkPost(bareText) {
+		t.Error("expected IsBareLinkPost to be true for short text with URL")
+	}
+
+	first := clean.FirstExternalURL("Инфо тут https://t.me/ch и вот ссылка https://notion.site/job123")
+	if first != "https://notion.site/job123" {
+		t.Errorf("expected first external URL to be notion.site, got %q", first)
+	}
+}
+
+func TestClean_DigestSplitting(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	_, err = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "tg:500:10",
+			Fingerprint: "fp_digest_10",
+			Source:      "telegram",
+			Category:    "marketing",
+			Payload:     `{"text":"Подборка вакансий:\n1. Lead PMM: https://company.com/pmm\n2. Content Lead: https://company.com/content"}`,
+			PublishedAt: time.Now().UTC(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to save raw ad: %v", err)
+	}
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/chat/completions" {
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			messages, _ := req["messages"].([]any)
+			userMsg := ""
+			for _, m := range messages {
+				mm, _ := m.(map[string]any)
+				if mm["role"] == "user" {
+					userMsg, _ = mm["content"].(string)
+				}
+			}
+
+			if strings.Contains(userMsg, "Раздели этот дайджест") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{
+							"message": map[string]any{
+								"content": `{
+									"vacancies": [
+										{"title": "Lead PMM", "text": "Lead PMM at Acme", "url": "https://company.com/pmm"},
+										{"title": "Content Lead", "text": "Content Lead at Acme", "url": "https://company.com/content"}
+									]
+								}`,
+							},
+						},
+					},
+				})
+				return
+			}
+
+			// Normalization prompt
+			title := "Lead PMM"
+			if strings.Contains(userMsg, "Content Lead") {
+				title = "Content Lead"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": fmt.Sprintf(`{
+								"title": %q,
+								"company": "Acme",
+								"work_mode": "remote",
+								"summary": "- Manage projects"
+							}`, title),
+						},
+					},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockServer.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", mockServer.URL)
+
+	engine := clean.New(st)
+	processed, saved, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds failed: %v", err)
+	}
+
+	if processed != 1 {
+		t.Errorf("expected 1 raw ad processed, got %d", processed)
+	}
+	if saved != 2 {
+		t.Errorf("expected 2 jobs saved from digest split, got %d", saved)
+	}
+
+	job1, err := st.GetJobByAdsID(ctx, "tg:500:10#1")
+	if err != nil || job1 == nil {
+		t.Fatalf("expected job tg:500:10#1 to exist: %v", err)
+	}
+	if job1.Title != "Lead PMM" {
+		t.Errorf("expected title 'Lead PMM', got %q", job1.Title)
+	}
+	if job1.PrimaryURL() != "https://t.me/c/500/10" {
+		t.Errorf("expected PrimaryURL to strip subindex and link to TG, got %q", job1.PrimaryURL())
+	}
+	if job1.ExtraURLs != "https://company.com/pmm" {
+		t.Errorf("expected ExtraURLs 'https://company.com/pmm', got %q", job1.ExtraURLs)
+	}
+
+	job2, err := st.GetJobByAdsID(ctx, "tg:500:10#2")
+	if err != nil || job2 == nil {
+		t.Fatalf("expected job tg:500:10#2 to exist: %v", err)
+	}
+	if job2.Title != "Content Lead" {
+		t.Errorf("expected title 'Content Lead', got %q", job2.Title)
+	}
+	if job2.PrimaryURL() != "https://t.me/c/500/10" {
+		t.Errorf("expected PrimaryURL to strip subindex and link to TG, got %q", job2.PrimaryURL())
+	}
+	if job2.ExtraURLs != "https://company.com/content" {
+		t.Errorf("expected ExtraURLs 'https://company.com/content', got %q", job2.ExtraURLs)
+	}
+}
+
+func TestClean_ShortItemWebEnrichment(t *testing.T) {
+	webServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		html := `
+		<!DOCTYPE html>
+		<html>
+		<body>
+			<h1>Head of Growth</h1>
+			<p>We are searching for a Head of Growth with extensive B2B SaaS background and SQL skills.</p>
+		</body>
+		</html>`
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(html))
+	}))
+	defer webServer.Close()
+
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("failed to open in-memory store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	_, err = st.SaveRawAds(ctx, []db.RawAd{
+		{
+			ID:          "tg:600:20",
+			Fingerprint: "fp_short_20",
+			Source:      "telegram",
+			Category:    "growth",
+			Payload:     fmt.Sprintf(`{"text":"Ищем Head of Growth: %s"}`, webServer.URL),
+			PublishedAt: time.Now().UTC(),
+		},
+	})
+	if err != nil {
+		t.Fatalf("save raw ad: %v", err)
+	}
+
+	var receivedPrompt string
+	mockLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/systemone" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"answers": map[string]any{
+					"is_job": map[string]any{"type": "noul", "probability": 0.95},
+				},
+			})
+			return
+		}
+		if r.URL.Path == "/v1/chat/completions" {
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			messages, _ := req["messages"].([]any)
+			for _, m := range messages {
+				mm, _ := m.(map[string]any)
+				if mm["role"] == "user" {
+					receivedPrompt, _ = mm["content"].(string)
+				}
+			}
+
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{
+						"message": map[string]any{
+							"content": `{
+								"title": "Head of Growth",
+								"company": "SaaS Co",
+								"work_mode": "remote",
+								"summary": "- Scale user acquisition"
+							}`,
+						},
+					},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer mockLLM.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
+
+	engine := clean.New(st)
+	_, saved, err := engine.ProcessPendingAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("ProcessPendingAds failed: %v", err)
+	}
+
+	if saved != 1 {
+		t.Fatalf("expected 1 job saved, got %d", saved)
+	}
+
+	// Verify that webServer content was fetched and injected into prompt
+	if !strings.Contains(receivedPrompt, "extensive B2B SaaS background") {
+		t.Errorf("expected scraped web content in LLM prompt, got: %s", receivedPrompt)
+	}
+
+	job, err := st.GetJobByAdsID(ctx, "tg:600:20")
+	if err != nil || job == nil {
+		t.Fatalf("expected job tg:600:20: %v", err)
+	}
+	if job.ExtraURLs != webServer.URL {
+		t.Errorf("expected ExtraURLs %q, got %q", webServer.URL, job.ExtraURLs)
+	}
+}
+
 

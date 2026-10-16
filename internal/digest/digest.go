@@ -208,7 +208,7 @@ func ToDigestItem(j db.Job) DigestItem {
 		if u == originURL || u == sourceTGURL {
 			continue
 		}
-		label := "Link"
+		label := "Web"
 		if strings.Contains(u, "hh.ru") {
 			label = "HH"
 		} else if strings.Contains(u, "t.me") {

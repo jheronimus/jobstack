@@ -81,20 +81,53 @@ func FindAllURLs(text string) []string {
 	return urlRegex.FindAllString(text, -1)
 }
 
-// IsMultiVacancyDigest returns true if the post has 3+ vacancy links (a roundup/digest).
+// FindExternalURLs returns all URLs that do not point to Telegram (t.me).
+func FindExternalURLs(text string) []string {
+	var ext []string
+	for _, u := range FindAllURLs(text) {
+		if !strings.Contains(u, "t.me/") {
+			ext = append(ext, u)
+		}
+	}
+	return ext
+}
+
+// FirstExternalURL returns the first non-Telegram URL found in the text.
+func FirstExternalURL(text string) string {
+	for _, u := range FindAllURLs(text) {
+		if !strings.Contains(u, "t.me/") {
+			return u
+		}
+	}
+	return ""
+}
+
+// RawItem represents a candidate vacancy item before enrichment and normalization.
+type RawItem struct {
+	SubIndex int
+	Title    string
+	Text     string
+	URL      string
+}
+
+// IsMultiVacancyDigest returns true if the post has 2+ external URLs or 3+ URLs total.
 func IsMultiVacancyDigest(text string) bool {
+	extURLs := FindExternalURLs(text)
+	if len(extURLs) >= 2 {
+		return true
+	}
 	urls := FindAllURLs(text)
 	return len(urls) >= 3
 }
 
-// IsBareLinkPost returns true if post is short (<100 runes) and contains a URL.
+// IsBareLinkPost returns true if post is short (<120 runes) and contains an external URL.
 func IsBareLinkPost(text string) bool {
 	trimmed := strings.TrimSpace(text)
 	runes := []rune(trimmed)
 	if len(runes) > 120 {
 		return false
 	}
-	return urlRegex.MatchString(trimmed)
+	return FirstExternalURL(trimmed) != ""
 }
 
 // ExtractSalaryHeuristic parses salary ranges from Russian text.
@@ -120,28 +153,3 @@ func ExtractWorkModeHeuristic(text string) string {
 	}
 }
 
-// FormatSalaryString standardizes structured min/max amounts into a readable string.
-func FormatSalaryString(fromAmount, toAmount int, currency string) string {
-	if currency == "" {
-		currency = "₽"
-	}
-	switch strings.ToUpper(currency) {
-	case "RUR", "RUB":
-		currency = "₽"
-	case "USD":
-		currency = "$"
-	case "EUR":
-		currency = "€"
-	}
-
-	if fromAmount > 0 && toAmount > 0 {
-		return fmt.Sprintf("%d – %d %s", fromAmount, toAmount, currency)
-	}
-	if fromAmount > 0 {
-		return fmt.Sprintf("от %d %s", fromAmount, currency)
-	}
-	if toAmount > 0 {
-		return fmt.Sprintf("до %d %s", toAmount, currency)
-	}
-	return ""
-}

@@ -25,6 +25,9 @@ func FormatTGURL(tgID string) string {
 	if tgID == "" {
 		return ""
 	}
+	if idx := strings.Index(tgID, "#"); idx != -1 {
+		tgID = tgID[:idx]
+	}
 	parts := strings.Split(tgID, ":")
 	if len(parts) == 2 {
 		ch := parts[0]

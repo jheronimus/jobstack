@@ -11,6 +11,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/fetch/hh"
 	"jobstack/internal/llm"
+	"jobstack/internal/scraper"
 )
 
 // Engine orchestrates the deterministic filtering and LLM extraction stage.
@@ -103,76 +104,85 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 			continue
 		}
 
-		// 3. System 1 (Decision Model Triage) with escalation
-		isJob, err := isJobAd(ctx, e.st, rawText)
-		if err != nil {
-			slog.Warn("triage check failed for ad", "id", ad.ID, "error", err)
-			toDropIDs = append(toDropIDs, ad.ID)
-			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
-			continue
+		// 3. Decompose ad: check if multi-vacancy digest or single item
+		var items []RawItem
+		if IsMultiVacancyDigest(rawText) {
+			items = e.splitDigest(ctx, rawText)
 		}
-		if !isJob {
-			slog.Debug("system 1 rejected ad as non-job", "id", ad.ID)
-			toDropIDs = append(toDropIDs, ad.ID)
-			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
-			continue
+		if len(items) == 0 {
+			items = []RawItem{{
+				SubIndex: 0,
+				Text:     rawText,
+				URL:      FirstExternalURL(rawText),
+			}}
 		}
 
-		// 4. System 2 (Schema Normalization): title, company, work_mode, bulleted summary
-		genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
-		prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", rawText)
-		systemPrompt := "Ты эксперт по анализу вакансий.\n" +
-			"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и краткий маркированный список обязанностей и требований (summary).\n" +
-			"Все текстовые поля пиши на русском языке.\n" +
-			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
-		jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
+		for _, item := range items {
+			// 4. Unified URL resolution (enrichment via scraper)
+			e.enrichItem(ctx, &item)
 
-		resp, err := llm.Prompt(genCtx, e.st, llm.Request{
-			Type:        llm.TypeJSON,
-			System:      systemPrompt,
-			Prompt:      prompt,
-			JSONSchema:  jsonSchema,
-			Temperature: 0.1,
-		})
-		cancelGen()
+			// 5. System 1 Triage for standalone items
+			if len(items) == 1 {
+				isJob, err := isJobAd(ctx, e.st, item.Text)
+				if err != nil {
+					slog.Warn("triage check failed for ad", "id", ad.ID, "error", err)
+					break
+				}
+				if !isJob {
+					slog.Debug("system 1 rejected ad as non-job", "id", ad.ID)
+					break
+				}
+			}
 
-		if err != nil {
-			slog.Warn("system 2 generation failed for ad", "id", ad.ID, "error", err)
-			toDropIDs = append(toDropIDs, ad.ID)
-			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
-			continue
+			// 6. System 2 Schema Normalization
+			extracted, err := e.normalizeJob(ctx, item.Text)
+			if err != nil || extracted.Title == "" {
+				slog.Warn("normalization failed for item", "id", ad.ID, "sub_index", item.SubIndex, "error", err)
+				continue
+			}
+
+			salaryStr := ExtractSalaryHeuristic(item.Text)
+			workMode := extracted.WorkMode
+			if workMode == "" || workMode == "unclear" {
+				workMode = ExtractWorkModeHeuristic(item.Text)
+			}
+			body := strings.TrimSpace(extracted.Summary)
+			if body == "" {
+				body = ExtractFallbackBody(item.Text)
+			}
+
+			targetAdsID := ad.ID
+			if item.SubIndex > 0 {
+				targetAdsID = fmt.Sprintf("%s#%d", ad.ID, item.SubIndex)
+				now := time.Now().UTC()
+				subAd := db.RawAd{
+					ID:          targetAdsID,
+					Fingerprint: fmt.Sprintf("%s#%d", ad.Fingerprint, item.SubIndex),
+					Source:      ad.Source,
+					TGID:        ad.TGID,
+					Category:    ad.Category,
+					Payload:     ad.Payload,
+					PublishedAt: ad.PublishedAt,
+					ProcessedAt: &now,
+				}
+				_, _ = e.st.SaveRawAds(ctx, []db.RawAd{subAd})
+			}
+
+			job := db.Job{
+				AdsID:     targetAdsID,
+				Title:     strings.TrimSpace(extracted.Title),
+				Employer:  strings.TrimSpace(extracted.Company),
+				WorkMode:  strings.TrimSpace(workMode),
+				Salary:    strings.TrimSpace(salaryStr),
+				Body:      body,
+				ExtraURLs: item.URL,
+			}
+
+			if err := e.st.SaveJob(ctx, job); err == nil {
+				totalSavedJobs++
+			}
 		}
 
-		extracted, err := parseExtractedJSON(resp.Text)
-		if err != nil || extracted.Title == "" {
-			slog.Warn("unmarshal normalized job failed", "id", ad.ID, "error", err, "raw", resp.Text)
-			toDropIDs = append(toDropIDs, ad.ID)
-			_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
-			continue
-		}
-
-		salaryStr := ExtractSalaryHeuristic(rawText)
-		workMode := extracted.WorkMode
-		if workMode == "" || workMode == "unclear" {
-			workMode = ExtractWorkModeHeuristic(rawText)
-		}
-		body := strings.TrimSpace(extracted.Summary)
-		if body == "" {
-			body = ExtractFallbackBody(rawText)
-		}
-
-		job := db.Job{
-			AdsID:    ad.ID,
-			Title:    strings.TrimSpace(extracted.Title),
-			Employer: strings.TrimSpace(extracted.Company),
-			WorkMode: strings.TrimSpace(workMode),
-			Salary:   strings.TrimSpace(salaryStr),
-			Body:     body,
-		}
-
-		if err := e.st.SaveJob(ctx, job); err == nil {
-			totalSavedJobs++
-		}
 		toDropIDs = append(toDropIDs, ad.ID)
 		_ = e.st.MarkAdsProcessed(ctx, []string{ad.ID})
 	}
@@ -284,4 +294,123 @@ func isJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 	}
 	return check.IsJob, nil
 }
+
+func (e *Engine) normalizeJob(ctx context.Context, text string) (extractedJobFields, error) {
+	genCtx, cancelGen := context.WithTimeout(ctx, 90*time.Second)
+	defer cancelGen()
+
+	prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
+	systemPrompt := "Ты эксперт по анализу вакансий.\n" +
+		"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и краткий маркированный список обязанностей и требований (summary).\n" +
+		"Все текстовые поля пиши на русском языке.\n" +
+		"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
+
+	resp, err := llm.Prompt(genCtx, e.st, llm.Request{
+		Type:        llm.TypeJSON,
+		System:      systemPrompt,
+		Prompt:      prompt,
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return extractedJobFields{}, err
+	}
+
+	return parseExtractedJSON(resp.Text)
+}
+
+func (e *Engine) enrichItem(ctx context.Context, item *RawItem) {
+	if item.URL == "" {
+		return
+	}
+	trimmed := strings.TrimSpace(item.Text)
+	if len([]rune(trimmed)) >= 350 {
+		return
+	}
+
+	fetchCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	pageText, err := scraper.GetText(fetchCtx, item.URL)
+	if err == nil && len([]rune(pageText)) >= 50 {
+		item.Text = trimmed + "\n\n" + pageText
+		slog.Info("enriched short item with webpage content", "url", item.URL, "page_chars", len(pageText))
+	}
+}
+
+type digestSplitResult struct {
+	Vacancies []struct {
+		Title string `json:"title"`
+		Text  string `json:"text"`
+		URL   string `json:"url"`
+	} `json:"vacancies"`
+}
+
+func (e *Engine) splitDigest(ctx context.Context, rawText string) []RawItem {
+	splitCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+
+	systemPrompt := "Ты эксперт по анализу вакансий. Твоя задача — разделить дайджест или подборку вакансий на отдельные вакансии.\n" +
+		"Для каждой вакансии верни название (title), краткий текст описания (text) и соответствующую ссылку на вакансию (url), если она указана.\n" +
+		"Ответ строго в формате JSON: {\"vacancies\": [{\"title\": string, \"text\": string, \"url\": string}]}"
+	jsonSchema := `{"type":"object","properties":{"vacancies":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"url":{"type":"string"}},"required":["title","text"]}}},"required":["vacancies"]}`
+
+	resp, err := llm.Prompt(splitCtx, e.st, llm.Request{
+		Type:        llm.TypeJSON,
+		System:      systemPrompt,
+		Prompt:      fmt.Sprintf("Раздели этот дайджест на отдельные вакансии:\n\n%s", rawText),
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		slog.Warn("split digest llm prompt failed", "error", err)
+		return nil
+	}
+
+	cleanResp := strings.TrimSpace(resp.Text)
+	if strings.HasPrefix(cleanResp, "```") {
+		cleanResp = strings.TrimPrefix(cleanResp, "```json")
+		cleanResp = strings.TrimPrefix(cleanResp, "```")
+		cleanResp = strings.TrimSuffix(cleanResp, "```")
+		cleanResp = strings.TrimSpace(cleanResp)
+	}
+
+	var parsed digestSplitResult
+	if err := json.Unmarshal([]byte(cleanResp), &parsed); err != nil {
+		slog.Warn("failed to parse split digest json", "error", err, "raw", resp.Text)
+		return nil
+	}
+
+	if len(parsed.Vacancies) <= 1 {
+		return nil
+	}
+
+	extURLs := FindExternalURLs(rawText)
+	var items []RawItem
+	for i, v := range parsed.Vacancies {
+		text := strings.TrimSpace(v.Text)
+		if text == "" {
+			text = strings.TrimSpace(v.Title)
+		}
+		if text == "" {
+			continue
+		}
+		targetURL := strings.TrimSpace(v.URL)
+		if targetURL == "" {
+			targetURL = FirstExternalURL(text)
+		}
+		if targetURL == "" && i < len(extURLs) {
+			targetURL = extURLs[i]
+		}
+		items = append(items, RawItem{
+			SubIndex: i + 1,
+			Title:    strings.TrimSpace(v.Title),
+			Text:     text,
+			URL:      targetURL,
+		})
+	}
+	return items
+}
+
 
