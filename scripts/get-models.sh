@@ -6,21 +6,14 @@ mkdir -p "$TARGET_DIR"
 
 echo "=== Ensuring Jobstack AI models in $TARGET_DIR ==="
 
-# 1. System 1: Laya Multilingual
-LAYA_DIR="$TARGET_DIR/laya-multilingual"
-mkdir -p "$LAYA_DIR"
-
-if [ ! -f "$LAYA_DIR/tokenizer.json" ]; then
-	echo "Downloading Laya tokenizer..."
-	curl -fsSL -o "$LAYA_DIR/tokenizer.json" \
-		"https://huggingface.co/Emerald7664/laya-multilingual-onnx/resolve/main/tokenizer.json"
+# 1. System 1: Laya Q8_0 GGUF (Decision Model)
+LAYA_FILE="$TARGET_DIR/Laya-Q8_0.gguf"
+if [ ! -f "$LAYA_FILE" ]; then
+	echo "Downloading Laya Q8_0 GGUF..."
+	curl -fL -o "$LAYA_FILE" \
+		"https://huggingface.co/ggml-org/Laya-GGUF/resolve/main/Laya-Q8_0.gguf"
 fi
-
-if [ ! -f "$LAYA_DIR/model.onnx" ]; then
-	echo "Downloading Laya model.onnx..."
-	curl -fsSL -o "$LAYA_DIR/model.onnx" \
-		"https://huggingface.co/Emerald7664/laya-multilingual-onnx/resolve/main/model.onnx"
-fi
+(cd "$TARGET_DIR" && ln -sf "$(basename "$LAYA_FILE")" laya.gguf)
 
 # 2. System 2: Qwen3.5 0.8B GGUF
 QWEN_FILE="$TARGET_DIR/qwen3.5-0.8b-instruct-q4_k_m.gguf"

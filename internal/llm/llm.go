@@ -329,7 +329,7 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 		return nil, fmt.Errorf("marshal chat completions payload: %w", err)
 	}
 
-	timeout := 120 * time.Second
+	timeout := 300 * time.Second
 	client := &http.Client{Timeout: timeout}
 	url := cfg.Endpoint + "/v1/chat/completions"
 
