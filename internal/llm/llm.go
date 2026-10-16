@@ -221,16 +221,23 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 		if resp.StatusCode == http.StatusOK {
 			var result struct {
 				Answers map[string]struct {
-					Type        string  `json:"type"`
-					Probability float64 `json:"probability"`
-					Confidence  float64 `json:"confidence"`
-					Answer      any     `json:"answer"`
+					Type        string   `json:"type"`
+					Probability float64  `json:"probability"`
+					Confidence  float64  `json:"confidence"`
+					Noul        *float64 `json:"noul"`
+					Score       *float64 `json:"score"`
+					Choice      any      `json:"choice"`
+					Answer      any      `json:"answer"`
 				} `json:"answers"`
 			}
 			if err := json.NewDecoder(resp.Body).Decode(&result); err == nil {
 				if ans, ok := result.Answers["is_job"]; ok {
 					prob := ans.Probability
-					if prob == 0 && ans.Confidence > 0 {
+					if ans.Noul != nil {
+						prob = *ans.Noul
+					} else if ans.Score != nil {
+						prob = *ans.Score
+					} else if prob == 0 && ans.Confidence > 0 {
 						if b, ok := ans.Answer.(bool); ok && !b {
 							prob = 1.0 - ans.Confidence
 						} else {
