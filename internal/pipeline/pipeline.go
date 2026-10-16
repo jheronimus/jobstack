@@ -49,10 +49,7 @@ func (p *Pipeline) BuildDigest(ctx context.Context) (*db.Digest, Result, error) 
 
 	// 1. Cleaning / normalization phase
 	cleaner := clean.New(p.st)
-	normCtx, cancelNorm := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancelNorm()
-
-	proc, saved, err := cleaner.ProcessAllPending(normCtx, 100)
+	proc, saved, err := cleaner.ProcessAllPending(ctx, 100)
 	if err != nil {
 		slog.Warn("clean notice", "error", err)
 	} else {
@@ -93,10 +90,7 @@ func (p *Pipeline) BuildDigest(ctx context.Context) (*db.Digest, Result, error) 
 	}
 
 	cls := rank.New(p.st)
-	classCtx, cancelClass := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancelClass()
-
-	scoredJobs, err := cls.RankJobs(classCtx, candidateJobs)
+	scoredJobs, err := cls.RankJobs(ctx, candidateJobs)
 	now := time.Now().UTC()
 	if err != nil {
 		_ = p.st.RecordTaskRun(ctx, "rank", now, "error", err.Error(), 0)

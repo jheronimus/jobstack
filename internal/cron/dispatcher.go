@@ -206,10 +206,7 @@ func (d *Dispatcher) runRank(ctx context.Context) error {
 
 func (d *Dispatcher) runDigest(ctx context.Context) error {
 	slog.Info("running digest pipeline")
-	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
-
-	res, err := d.pipeline.Run(taskCtx)
+	res, err := d.pipeline.Run(ctx)
 	now := time.Now().UTC()
 	if err != nil {
 		if pending, pErr := d.st.GetPendingDigest(context.Background()); pErr == nil && pending != nil {
