@@ -24,11 +24,14 @@ const (
 
 // Request contains prompt payloads and schema constraints for LLM inference.
 type Request struct {
-	Type        RequestType
-	Prompt      string
-	System      string
-	JSONSchema  string
-	Temperature float64
+	Type             RequestType
+	Prompt           string
+	System           string
+	JSONSchema       string
+	Temperature      float64
+	FrequencyPenalty *float64
+	PresencePenalty  *float64
+	RepeatPenalty    *float64
 }
 
 // Response contains structured or text output from the LLM.
@@ -313,10 +316,26 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 		"content": req.Prompt,
 	})
 
+	freqPenalty := 0.3
+	if req.FrequencyPenalty != nil {
+		freqPenalty = *req.FrequencyPenalty
+	}
+	presPenalty := 0.3
+	if req.PresencePenalty != nil {
+		presPenalty = *req.PresencePenalty
+	}
+	repPenalty := 1.1
+	if req.RepeatPenalty != nil {
+		repPenalty = *req.RepeatPenalty
+	}
+
 	payload := map[string]any{
-		"model":       cfg.System2Model,
-		"messages":    messages,
-		"temperature": temp,
+		"model":             cfg.System2Model,
+		"messages":          messages,
+		"temperature":       temp,
+		"frequency_penalty": freqPenalty,
+		"presence_penalty":  presPenalty,
+		"repeat_penalty":    repPenalty,
 	}
 
 	// Enforce GBNF grammar via OpenAI structured outputs if JSON schema is requested

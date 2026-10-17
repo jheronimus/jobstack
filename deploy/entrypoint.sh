@@ -6,6 +6,10 @@ if command -v llama-server >/dev/null 2>&1; then
 	models_dir="${JOBSTACK_DATA_DIR:-/var/lib/jobstack}/models"
 	mkdir -p "$models_dir"
 	echo "Starting llama-server (models: $models_dir) on port 8081..."
+	export LLAMA_ARG_CACHE_RAM=0
+	export LLAMA_ARG_REPEAT_PENALTY=1.1
+	export LLAMA_ARG_FREQUENCY_PENALTY=0.3
+	export LLAMA_ARG_PRESENCE_PENALTY=0.3
 	llama-server \
 		--models-dir "$models_dir" \
 		--host 127.0.0.1 \
@@ -13,6 +17,10 @@ if command -v llama-server >/dev/null 2>&1; then
 		--ctx-size 4096 \
 		--n-predict 2048 \
 		--parallel 1 \
+		--cache-ram 0 \
+		--repeat-penalty 1.1 \
+		--frequency-penalty 0.3 \
+		--presence-penalty 0.3 \
 		--reasoning off \
 		&
 fi

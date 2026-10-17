@@ -66,6 +66,12 @@ func TestFormat_BuiltinDefaultTemplate(t *testing.T) {
 	if !strings.Contains(text, "Fintech Startup") {
 		t.Error("expected Fintech Startup job details")
 	}
+	if !strings.Contains(text, "• Управление продуктом") || !strings.Contains(text, "• Запуск новых фичей") {
+		t.Errorf("expected rewritten description bullets in digest, got: %s", text)
+	}
+	if strings.Contains(text, "Отличный матч по роли и домену финтех.") {
+		t.Errorf("expected reasoning excerpt to be excluded from digest, got: %s", text)
+	}
 }
 
 func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {

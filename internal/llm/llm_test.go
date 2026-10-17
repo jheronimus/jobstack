@@ -200,6 +200,17 @@ func TestPrompt_JSONChatCompletions(t *testing.T) {
 	if !ok || jsonSchemaObj["schema"] == nil {
 		t.Fatalf("expected json_schema.schema object, got %v", respFormat)
 	}
+
+	// Verify looping penalties are transmitted
+	if fp, ok := receivedPayload["frequency_penalty"].(float64); !ok || fp != 0.3 {
+		t.Errorf("expected frequency_penalty 0.3, got %v", receivedPayload["frequency_penalty"])
+	}
+	if pp, ok := receivedPayload["presence_penalty"].(float64); !ok || pp != 0.3 {
+		t.Errorf("expected presence_penalty 0.3, got %v", receivedPayload["presence_penalty"])
+	}
+	if rp, ok := receivedPayload["repeat_penalty"].(float64); !ok || rp != 1.1 {
+		t.Errorf("expected repeat_penalty 1.1, got %v", receivedPayload["repeat_penalty"])
+	}
 }
 
 func TestPrompt_TextTruncation(t *testing.T) {

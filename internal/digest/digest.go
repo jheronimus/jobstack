@@ -30,6 +30,7 @@ type DigestItem struct {
 	Employer         string
 	WorkMode         string
 	Salary           string
+	Description      string
 	Responsibilities []string
 	FitReason        string
 	Concerns         string
@@ -45,8 +46,8 @@ const DefaultDigestTemplate = `{{- if .Items }}
 {{- if $i }}
 
 {{ end }}<b><a href="{{ .OriginURL }}">{{ .Title }} ({{ .Score }}%)</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
-{{- if .FitReason }}
-<i>{{ .FitReason }}</i>{{- end }}
+{{- if .Description }}
+{{ .Description }}{{- end }}
 {{- end }}
 {{- else }}
 Нет подходящих вакансий (с оценкой 70%+).
@@ -182,15 +183,21 @@ func ToDigestItem(j db.Job) DigestItem {
 	}
 
 	var bullets []string
+	var descLines []string
 	if j.Body != "" {
 		for _, line := range strings.Split(j.Body, "\n") {
 			line = strings.TrimSpace(line)
 			if line != "" {
-				line = strings.TrimPrefix(line, "-")
-				line = strings.TrimPrefix(line, "•")
-				line = strings.TrimSpace(line)
-				if line != "" {
-					bullets = append(bullets, html.EscapeString(line))
+				cleanBullet := strings.TrimPrefix(line, "-")
+				cleanBullet = strings.TrimPrefix(cleanBullet, "•")
+				cleanBullet = strings.TrimSpace(cleanBullet)
+				if cleanBullet != "" {
+					bullets = append(bullets, html.EscapeString(cleanBullet))
+				}
+				if strings.HasPrefix(line, "-") || strings.HasPrefix(line, "•") {
+					descLines = append(descLines, "• "+html.EscapeString(cleanBullet))
+				} else {
+					descLines = append(descLines, html.EscapeString(line))
 				}
 			}
 		}
@@ -231,6 +238,7 @@ func ToDigestItem(j db.Job) DigestItem {
 		Employer:         html.EscapeString(j.Employer),
 		WorkMode:         html.EscapeString(j.WorkMode),
 		Salary:           html.EscapeString(j.Salary),
+		Description:      strings.Join(descLines, "\n"),
 		Responsibilities: bullets,
 		FitReason:        html.EscapeString(j.FitReason),
 		Concerns:         html.EscapeString(j.Concerns),
