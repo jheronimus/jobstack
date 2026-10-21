@@ -83,7 +83,20 @@ func main() {
 
 	dbPath := filepath.Join(dataDir, "jobstack.db")
 	slog.Info("opening database store", "path", dbPath)
-	st, err := db.Open(ctx, dbPath)
+
+	var st *db.Store
+	var err error
+	if isMCPMode || *searchHHFlag != "" {
+		st, err = db.OpenReadOnly(ctx, dbPath)
+	} else {
+		st, err = db.Open(ctx, dbPath)
+		if err == nil {
+			if initErr := st.InitSchema(ctx); initErr != nil {
+				slog.Error("failed to initialize database schema", "error", initErr)
+				os.Exit(1)
+			}
+		}
+	}
 	if err != nil {
 		slog.Error("failed to open database store", "error", err)
 		os.Exit(1)
@@ -228,7 +241,7 @@ func printStatus(dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	st, err := db.Open(ctx, dbPath)
+	st, err := db.OpenReadOnly(ctx, dbPath)
 	if err != nil {
 		fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
 		return

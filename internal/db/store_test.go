@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -621,6 +622,89 @@ func TestDigests_Lifecycle(t *testing.T) {
 	}
 	if d == nil || d.Status != "delivered" {
 		t.Fatalf("expected delivered status, got %+v", d)
+	}
+}
+
+func TestOpenReadOnly_ConcurrentWithWriter(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "test_ro.db")
+
+	// 1. Open writer store and initialize schema
+	writerStore, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open writer failed: %v", err)
+	}
+	defer func() { _ = writerStore.Close() }()
+
+	if err := writerStore.InitSchema(ctx); err != nil {
+		t.Fatalf("InitSchema failed: %v", err)
+	}
+
+	// Insert test data
+	if err := writerStore.SetSetting(ctx, "test_key", "test_value"); err != nil {
+		t.Fatalf("SetSetting failed: %v", err)
+	}
+
+	// 2. Open read-only store concurrently
+	roStore, err := db.OpenReadOnly(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("OpenReadOnly failed: %v", err)
+	}
+	defer func() { _ = roStore.Close() }()
+
+	// Verify read succeeds
+	val, err := roStore.GetSetting(ctx, "test_key")
+	if err != nil {
+		t.Fatalf("GetSetting on read-only store failed: %v", err)
+	}
+	if val != "test_value" {
+		t.Errorf("expected 'test_value', got %q", val)
+	}
+
+	// 3. Verify writer can write while read-only store is open
+	if err := writerStore.SetSetting(ctx, "another_key", "another_val"); err != nil {
+		t.Fatalf("SetSetting while RO open failed: %v", err)
+	}
+
+	// RO store reads newly committed data
+	anotherVal, err := roStore.GetSetting(ctx, "another_key")
+	if err != nil {
+		t.Fatalf("GetSetting for newly committed data failed: %v", err)
+	}
+	if anotherVal != "another_val" {
+		t.Errorf("expected 'another_val', got %q", anotherVal)
+	}
+
+	// 4. Writing through read-only store must fail
+	if err := roStore.SetSetting(ctx, "ro_key", "ro_val"); err == nil {
+		t.Fatal("expected write on read-only store to fail, but it succeeded")
+	}
+}
+
+func TestInitSchema_ExplicitCall(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "test_schema.db")
+
+	store, err := db.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// First InitSchema creates tables and seeds
+	if err := store.InitSchema(ctx); err != nil {
+		t.Fatalf("First InitSchema failed: %v", err)
+	}
+
+	// Second InitSchema is idempotent
+	if err := store.InitSchema(ctx); err != nil {
+		t.Fatalf("Second InitSchema failed: %v", err)
+	}
+
+	// Verify settings table seeded
+	val, err := store.GetSetting(ctx, "schedule")
+	if err != nil || val != "11:00" {
+		t.Fatalf("expected default schedule '11:00', got %q (err: %v)", val, err)
 	}
 }
 
