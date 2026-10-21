@@ -11,7 +11,7 @@ services:
       - ${DEPLOY_DATA_DIR:-/home/user/.local/share/jobstack}:/var/lib/jobstack
       - ${DEPLOY_CONFIG_DIR:-/home/user/.config/jobstack}:/etc/jobstack
       - ${DEPLOY_ENTRYPOINT:-/home/user/projects/jobstack/deploy/entrypoint.sh}:/usr/local/bin/entrypoint.sh:ro
-      - ${JOBSTACK_BIN:-/home/user/projects/jobstack/bin/jobstack-linux}:/app/jobstack:ro
+      - ${JOBSTACK_BIN:-/home/user/projects/jobstack/bin/jobstack}:/app/jobstack:ro
     env_file:
       - path: ../.env
         required: false

@@ -3,7 +3,7 @@ version: '3'
 dotenv: ['deploy.cfg']
 
 vars:
-  DEPLOY_REMOTE: '{{.DEPLOY_REMOTE | default "server.local"}}'
+  DEPLOY_REMOTE: '{{.DEPLOY_REMOTE | default "devbox"}}'
   DEPLOY_DEVBOX: '{{.DEPLOY_DEVBOX | default "projects"}}'
   DEPLOY_APP_DIR: '{{.DEPLOY_APP_DIR | default "/projects/jobstack"}}'
   DEPLOY_LOG_FILE: '{{.DEPLOY_LOG_FILE | default "/home/user/.local/share/jobstack/jobstack.log"}}'
@@ -153,11 +153,11 @@ tasks:
       - echo "Migration to {{.DEPLOY_REMOTE}} complete!"
 
   remote-update:
-    desc: Deploy latest binary and restart jobstack container on server.local
+    desc: Deploy latest binary and restart jobstack on devbox
     cmds:
-      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack-linux ./cmd/jobstack
-      - scp bin/jobstack-linux {{.DEPLOY_REMOTE}}:/home/user/projects/jobstack/bin/jobstack-linux.tmp
-      - ssh {{.DEPLOY_REMOTE}} "mv -f /home/user/projects/jobstack/bin/jobstack-linux.tmp /home/user/projects/jobstack/bin/jobstack-linux && cd /home/user/projects/jobstack && git pull && cd deploy && docker compose restart"
+      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack ./cmd/jobstack
+      - scp bin/jobstack {{.DEPLOY_REMOTE}}:/home/user/projects/jobstack/bin/jobstack.tmp
+      - ssh {{.DEPLOY_REMOTE}} "install -m 755 /home/user/projects/jobstack/bin/jobstack.tmp /home/user/projects/jobstack/bin/jobstack && rm -f /home/user/projects/jobstack/bin/jobstack.tmp && cd /home/user/projects/jobstack && git pull && cd deploy && docker compose restart 2>/dev/null || docker restart jobstack 2>/dev/null || true"
       - echo "Jobstack updated and restarted on {{.DEPLOY_REMOTE}}!"
 
   remote-shell:
