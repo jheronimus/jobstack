@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 	"jobstack/internal/llm"
 	"jobstack/internal/scraper"
 )
@@ -79,15 +79,29 @@ func (e *Engine) ProcessPendingAds(ctx context.Context, batchSize int) (int, int
 
 		// 1. Direct HeadHunter raw ad from search parser (already structured)
 		if ad.Source == "headhunter" {
-			var posting hh.JobPosting
-			if err := json.Unmarshal([]byte(ad.Payload), &posting); err == nil && posting.Title != "" {
-				job := hh.JobPostingToJob(&posting)
-				if len(job.Body) > 500 {
-					if bullets := hh.ExtractBulletPoints(job.Body); bullets != "" {
-						job.Body = bullets
-					}
+			var hJob hh.Job
+			if err := json.Unmarshal([]byte(ad.Payload), &hJob); err == nil && hJob.Title != "" {
+				salStr := ""
+				if hJob.SalaryMin > 0 && hJob.SalaryMax > 0 {
+					salStr = fmt.Sprintf("%d – %d %s", hJob.SalaryMin, hJob.SalaryMax, hJob.SalaryCurrency)
+				} else if hJob.SalaryMin > 0 {
+					salStr = fmt.Sprintf("от %d %s", hJob.SalaryMin, hJob.SalaryCurrency)
+				} else if hJob.SalaryMax > 0 {
+					salStr = fmt.Sprintf("до %d %s", hJob.SalaryMax, hJob.SalaryCurrency)
 				}
-				if err := e.st.SaveJob(ctx, job); err == nil {
+
+				dbJob := db.Job{
+					AdsID:    ad.ID,
+					Title:    hJob.Title,
+					Employer: hJob.Employer,
+					Location: hJob.Location,
+					WorkMode: "",
+					Salary:   salStr,
+					Body:     hJob.Description,
+					HHID:     hJob.ID,
+					Source:   "headhunter",
+				}
+				if err := e.st.SaveJob(ctx, dbJob); err == nil {
 					totalSavedJobs++
 				}
 				toDropIDs = append(toDropIDs, ad.ID)

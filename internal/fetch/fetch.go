@@ -1,16 +1,30 @@
+// Package fetch is the single writer of raw ads. It pulls posts and vacancies
+// from the provider clients (tg, hh), enriches Telegram posts with linked or
+// unfurled content, and persists everything as db.RawAd rows.
+//
+// Downstream, clean turns raw ads into jobs. Nothing else writes raw ads.
 package fetch
 
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
-	"strconv"
+	"fmt"
+	"log/slog"
+	"regexp"
 	"strings"
+	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
-	tgfetch "jobstack/internal/fetch/telegram"
+	"jobstack/internal/hh"
+	"jobstack/internal/scraper"
+	"jobstack/internal/tg"
+)
+
+const defaultHHQueries = "product manager, маркетолог, руководитель проектов"
+
+var (
+	hhVacancyURLRe = regexp.MustCompile(`https?://(?:[a-zA-Z0-9-]+\.)?hh\.ru/vacancy/(\d+)`)
+	externalURLRe  = regexp.MustCompile(`https?://(?:notion\.(?:so|site)|telegra\.ph|habr\.com|huntflow\.ru|potok\.io|lever\.co|greenhouse\.io)/[^\s<>"'{}|\\^` + "`" + `]+`)
 )
 
 // Config holds runtime configuration for ingestion.
@@ -38,28 +52,46 @@ func (g *Ingestor) FetchTelegram(ctx context.Context, limitPerChannel int) (int,
 		limitPerChannel = 50
 	}
 
-	sessionPath := ResolveSessionFile(g.cfg.ConfigDir)
-	appID, appHash := ResolveAppCredentials(ctx, g.st)
-
+	sessionPath := tg.FindSession(g.cfg.ConfigDir)
 	if sessionPath == "" {
 		return 0, nil
 	}
 
-	fetcher := tgfetch.NewFetcher(tgfetch.ClientConfig{
+	storedID, _ := g.st.GetSetting(ctx, "tg_api_id")
+	storedHash, _ := g.st.GetSetting(ctx, "tg_api_hash")
+	appID, appHash := tg.Credentials(storedID, storedHash)
+	client := tg.Client{
 		AppID:       appID,
 		AppHash:     appHash,
 		SessionPath: sessionPath,
-	})
-
-	count, err := fetcher.FetchAllFolders(ctx, g.st, limitPerChannel)
-	if err != nil {
-		return count, err
 	}
 
-	// Enrich Telegram ads (intercept HH links, unfurl external URLs)
-	_, _ = g.EnrichTelegramAds(ctx, nil)
+	posts, err := client.FetchPosts(ctx, limitPerChannel)
+	if err != nil {
+		return 0, err
+	}
 
-	return count, nil
+	totalSaved := 0
+	for _, post := range posts {
+		rawAd := db.RawAd{
+			ID:          post.ID,
+			Source:      "telegram",
+			TGID:        fmt.Sprintf("%d:%d", post.ChannelID, post.MessageID),
+			Category:    post.Category,
+			Payload:     marshalPayload(post),
+			PublishedAt: post.Date,
+		}
+		if saved, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd}); err == nil {
+			totalSaved += saved
+		}
+	}
+
+	// Cross-posted HH vacancies and short link-only posts gain their real body here.
+	if _, err := g.enrichTelegramAds(ctx, nil); err != nil {
+		slog.Warn("telegram enrichment notice", "error", err)
+	}
+
+	return totalSaved, nil
 }
 
 // FetchHeadhunter ingests vacancies for the configured (or default) search queries.
@@ -69,26 +101,148 @@ func (g *Ingestor) FetchHeadhunter(ctx context.Context, limitPerQuery int) (int,
 	}
 
 	queries, _ := g.st.GetSetting(ctx, "hh_queries")
-	queryList := ParseQueries(queries)
+	queryList := parseQueries(queries)
 	if len(queryList) == 0 {
-		queryList = []string{"product manager", "маркетолог", "руководитель проектов"}
+		queryList = parseQueries(defaultHHQueries)
 	}
 
-	fetcher := hh.NewFetcher(hh.Config{})
-	return fetcher.FetchAllQueries(ctx, g.st, queryList, limitPerQuery)
+	client := hh.New("")
+	totalSaved := 0
+	for _, query := range queryList {
+		jobs, err := client.Search(ctx, query, limitPerQuery)
+		if err != nil {
+			slog.Warn("failed to fetch HH vacancies", "query", query, "error", err)
+			continue
+		}
+
+		for _, job := range jobs {
+			adID := "hh:" + job.ID
+			if existing, _ := g.st.GetRawAd(ctx, adID); existing != nil {
+				continue
+			}
+
+			rawAd := db.RawAd{
+				ID:          adID,
+				Source:      "headhunter",
+				HHID:        job.ID,
+				Category:    query,
+				Payload:     marshalPayload(job),
+				PublishedAt: job.PublishedAt,
+			}
+			if saved, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd}); err == nil {
+				totalSaved += saved
+			}
+		}
+	}
+	return totalSaved, nil
 }
 
-// ParseQueries parses an hh_queries setting value, which may be a JSON array,
+// enrichTelegramAds inspects pending Telegram ads and:
+// 1. Replaces HH vacancy links with the full vacancy, saved as an HH raw ad.
+// 2. Unfurls external web vacancy links (Notion, Telegra.ph) for short posts.
+func (g *Ingestor) enrichTelegramAds(ctx context.Context, hhClient *hh.Client) (int, error) {
+	if hhClient == nil {
+		hhClient = hh.New("")
+	}
+
+	pending, err := g.st.GetPendingRawAds(ctx, 200)
+	if err != nil {
+		return 0, fmt.Errorf("get pending ads for enrichment: %w", err)
+	}
+
+	enriched := 0
+	for _, ad := range pending {
+		if !strings.HasPrefix(ad.ID, "tg:") {
+			continue
+		}
+
+		rawText := extractRawText(ad)
+		if g.interceptHHVacancy(ctx, ad, rawText, hhClient) {
+			enriched++
+			continue
+		}
+		if g.unfurlExternalLink(ctx, ad, rawText) {
+			enriched++
+		}
+	}
+	return enriched, nil
+}
+
+// interceptHHVacancy stores linked HH vacancies as separate raw ads and marks
+// the Telegram post processed. It reports whether any vacancy was intercepted.
+func (g *Ingestor) interceptHHVacancy(
+	ctx context.Context,
+	ad db.RawAd,
+	rawText string,
+	hhClient *hh.Client,
+) bool {
+	intercepted := false
+	for _, match := range hhVacancyURLRe.FindAllStringSubmatch(rawText, -1) {
+		vacancyID := match[1]
+		fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		job, err := hhClient.Get(fetchCtx, vacancyID)
+		cancel()
+		if err != nil {
+			slog.Warn("failed to fetch intercepted HH vacancy from TG ad", "vacancy_id", vacancyID, "error", err)
+			continue
+		}
+
+		rawAd := db.RawAd{
+			ID:          "hh:" + job.ID,
+			Source:      "headhunter",
+			HHID:        job.ID,
+			Category:    ad.Category,
+			Payload:     marshalPayload(job),
+			TGID:        trimTGPrefix(ad.ID),
+			PublishedAt: job.PublishedAt,
+		}
+		if _, err := g.st.SaveRawAds(ctx, []db.RawAd{rawAd}); err != nil {
+			continue
+		}
+		intercepted = true
+		slog.Info("intercepted HH vacancy from Telegram ad", "vacancy_id", vacancyID, "ad_id", ad.ID)
+	}
+
+	if intercepted {
+		_ = g.st.MarkAdsProcessed(ctx, []string{ad.ID})
+	}
+	return intercepted
+}
+
+// unfurlExternalLink appends scraped page text to short link-only Telegram posts.
+func (g *Ingestor) unfurlExternalLink(ctx context.Context, ad db.RawAd, rawText string) bool {
+	links := extractExternalLinks(rawText)
+	if len(links) == 0 || len([]rune(strings.TrimSpace(rawText))) >= 600 {
+		return false
+	}
+
+	for _, link := range links {
+		unfurlCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		pageText, err := scraper.GetText(unfurlCtx, link)
+		cancel()
+		if err != nil || len([]rune(pageText)) < 100 {
+			continue
+		}
+
+		enrichedPayload := updatePayloadText(ad.Payload, rawText+"\n\n"+pageText)
+		if err := g.st.UpdateRawAdPayload(ctx, ad.ID, enrichedPayload); err != nil {
+			return false
+		}
+		slog.Info("unfurled external vacancy link for Telegram ad", "ad_id", ad.ID, "url", link)
+		return true
+	}
+	return false
+}
+
+// parseQueries parses an hh_queries setting value, which may be a JSON array,
 // newline-separated list, or comma-separated list.
-func ParseQueries(raw string) []string {
+func parseQueries(raw string) []string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil
 	}
 
 	var queries []string
-
-	// JSON array form
 	if strings.HasPrefix(raw, "[") {
 		_ = json.Unmarshal([]byte(raw), &queries)
 		if len(queries) > 0 {
@@ -96,57 +250,59 @@ func ParseQueries(raw string) []string {
 		}
 	}
 
-	// Newline or comma separated forms
-	for _, q := range strings.FieldsFunc(raw, func(r rune) bool {
+	for _, query := range strings.FieldsFunc(raw, func(r rune) bool {
 		return r == '\n' || r == ','
 	}) {
-		q = strings.TrimSpace(q)
-		if q != "" {
-			queries = append(queries, q)
+		if query = strings.TrimSpace(query); query != "" {
+			queries = append(queries, query)
 		}
 	}
 	return queries
 }
 
-// ResolveSessionFile returns the path to a Telegram session file if one exists.
-func ResolveSessionFile(configDir string) string {
-	candidates := []string{
-		filepath.Join(configDir, "telegram.session"),
-		filepath.Join(configDir, "tg_session.session"),
-		filepath.Join(configDir, "telethon.session"),
-		"/etc/jobstack/telegram.session",
-		"/home/user/.config/jobstack/telegram.session",
-	}
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() && fi.Size() > 0 {
-			return c
-		}
-	}
-	return ""
+// marshalPayload renders a provider result as a raw ad payload.
+func marshalPayload(value any) string {
+	payload, _ := json.Marshal(value)
+	return string(payload)
 }
 
-// ResolveAppCredentials returns the Telegram app ID and hash, preferring
-// environment variables and falling back to settings.
-func ResolveAppCredentials(ctx context.Context, st *db.Store) (int, string) {
-	appID, _ := strconv.Atoi(getEnv("TG_API_ID", "0"))
-	appHash := getEnv("TG_API_HASH", "")
-
-	if appID == 0 {
-		if val, err := st.GetSetting(ctx, "tg_api_id"); err == nil {
-			appID, _ = strconv.Atoi(val)
+func extractRawText(ad db.RawAd) string {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(ad.Payload), &payload); err == nil {
+		if text, ok := payload["text"].(string); ok && text != "" {
+			return text
+		}
+		if description, ok := payload["description"].(string); ok && description != "" {
+			return description
 		}
 	}
-	if appHash == "" {
-		if val, err := st.GetSetting(ctx, "tg_api_hash"); err == nil {
-			appHash = val
-		}
-	}
-	return appID, appHash
+	return ad.Payload
 }
 
-func getEnv(key, defaultVal string) string {
-	if val := os.Getenv(key); val != "" {
-		return val
+func updatePayloadText(payload string, newText string) string {
+	var payloadMap map[string]any
+	if err := json.Unmarshal([]byte(payload), &payloadMap); err != nil {
+		return payload
 	}
-	return defaultVal
+	payloadMap["text"] = newText
+	if updated, err := json.Marshal(payloadMap); err == nil {
+		return string(updated)
+	}
+	return payload
+}
+
+func extractExternalLinks(text string) []string {
+	seen := make(map[string]bool)
+	var links []string
+	for _, link := range externalURLRe.FindAllString(text, -1) {
+		if !seen[link] {
+			seen[link] = true
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
+func trimTGPrefix(adsID string) string {
+	return strings.TrimPrefix(adsID, "tg:")
 }

@@ -4,91 +4,136 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
-	"jobstack/internal/db"
 	"jobstack/internal/hh"
 )
 
-func TestRaiseWithoutCookiesReturnsNil(t *testing.T) {
-	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	a := hh.New(st)
-	res, err := a.Raise(ctx)
-	if err != nil {
-		t.Fatalf("Raise returned unexpected error: %v", err)
-	}
-	if res != nil {
-		t.Errorf("expected nil result without cookies, got %+v", res)
-	}
-}
-
-func TestCheckSessionStatus_NoCookies(t *testing.T) {
-	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	a := hh.New(st)
-	status := a.CheckSessionStatus(ctx)
-	if status.HasCookies {
-		t.Error("expected HasCookies=false when cookies not set")
-	}
-	if status.IsAuthorized {
-		t.Error("expected IsAuthorized=false when cookies not set")
-	}
-}
-
-func TestRaise_Success(t *testing.T) {
-	ctx := context.Background()
-
-	raiseCalled := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+func TestClient_AuthSuccess(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/applicant/my_resumes" {
-			_, _ = w.Write([]byte(`
-			<html><body>
-				<div data-qa="resume" data-qa-id="12345">
-					<h3>Product Manager</h3>
-					<button data-qa="resume-update-button" data-resume-id="12345">Поднять в поиске</button>
-				</div>
-				<div data-qa="resume" data-qa-id="67890">
-					<h3>CPO</h3>
-					<span>Поднято недавно</span>
-				</div>
-			</body></html>
-			`))
+			_, _ = w.Write([]byte(`<html><body><div data-qa="resume" data-qa-id="123">Active Resume</div></body></html>`))
 			return
 		}
-		if strings.Contains(r.URL.Path, "touch") || strings.Contains(r.URL.RawQuery, "resume=12345") {
-			raiseCalled = true
-			_, _ = w.Write([]byte(`{"status": "ok"}`))
-			return
-		}
-		_, _ = w.Write([]byte(`<html><body>Main Page</body></html>`))
+		http.NotFound(w, r)
 	}))
-	defer server.Close()
+	defer ts.Close()
 
-	st, err := db.OpenInMemory(ctx)
+	client := hh.NewWithBaseURL(ts.URL, "test_cookie=val")
+	err := client.Auth(context.Background())
 	if err != nil {
-		t.Fatalf("open store: %v", err)
+		t.Fatalf("expected auth success, got %v", err)
 	}
-	defer func() { _ = st.Close() }()
+}
 
-	_ = st.SetSetting(ctx, "hh_cookies", "hhtoken=test-token; _xsrf=test-xsrf")
+func TestClient_AuthExpired(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html><body><form action="/account/login"></form></body></html>`))
+	}))
+	defer ts.Close()
 
-	a := hh.NewWithBaseURL(st, server.URL)
-	res, err := a.Raise(ctx)
+	client := hh.NewWithBaseURL(ts.URL, "test_cookie=expired")
+	err := client.Auth(context.Background())
+	if err == nil {
+		t.Fatal("expected auth error for login redirect, got nil")
+	}
+}
+
+func TestClient_SearchAndGet(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/vacancy":
+			_, _ = w.Write([]byte(`
+				<html><body>
+					<a href="/vacancy/1001">Job 1</a>
+					<a href="/vacancy/1002">Job 2</a>
+				</body></html>`))
+		case "/vacancy/1001":
+			_, _ = w.Write([]byte(`
+				<html><head>
+					<script type="application/ld+json">
+					{
+						"@type": "JobPosting",
+						"title": "Senior Product Manager",
+						"description": "<p>Lead product roadmap.</p>",
+						"datePosted": "2026-10-10T12:00:00Z",
+						"hiringOrganization": {"name": "Tech Corp"},
+						"jobLocation": {"address": {"addressLocality": "Moscow"}},
+						"baseSalary": {"currency": "RUR", "value": {"minValue": 250000, "maxValue": 350000}}
+					}
+					</script>
+				</head></html>`))
+		case "/vacancy/1002":
+			_, _ = w.Write([]byte(`
+				<html><head>
+					<script type="application/ld+json">
+					{
+						"@type": "JobPosting",
+						"title": "Product Marketing Lead",
+						"description": "<p>GTM execution.</p>",
+						"datePosted": "2026-10-10T12:00:00Z",
+						"hiringOrganization": {"name": "Startup Inc"}
+					}
+					</script>
+				</head></html>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	client := hh.NewWithBaseURL(ts.URL, "")
+	client.FastSleep = true
+
+	jobs, err := client.Search(context.Background(), "product", 2)
 	if err != nil {
-		t.Fatalf("Raise failed: %v", err)
+		t.Fatalf("unexpected error fetching jobs: %v", err)
+	}
+
+	if len(jobs) != 2 {
+		t.Fatalf("expected 2 jobs, got %d", len(jobs))
+	}
+	if jobs[0].Title != "Senior Product Manager" || jobs[0].Employer != "Tech Corp" {
+		t.Errorf("unexpected job 0 data: %+v", jobs[0])
+	}
+	if jobs[0].SalaryMin != 250000 || jobs[0].SalaryMax != 350000 {
+		t.Errorf("unexpected salary range: min=%d max=%d", jobs[0].SalaryMin, jobs[0].SalaryMax)
+	}
+	if jobs[1].Title != "Product Marketing Lead" {
+		t.Errorf("unexpected job 1 title: %s", jobs[1].Title)
+	}
+}
+
+func TestClient_RaiseSuccess(t *testing.T) {
+	raisedCount := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/applicant/my_resumes":
+			_, _ = w.Write([]byte(`
+				<html><body>
+					<div data-qa="resume">
+						<span data-qa-id="res-1">Resume 1</span>
+						<button data-qa="resume-update-button">Поднять в поиске</button>
+					</div>
+					<div data-qa="resume">
+						<span data-qa-id="res-2">Resume 2</span>
+					</div>
+				</body></html>`))
+		case "/applicant/resumes/touch":
+			raisedCount++
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	client := hh.NewWithBaseURL(ts.URL, "hhtoken=abc; _xsrf=token123")
+	client.FastSleep = true
+
+	res, err := client.RaiseCVs(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected raise error: %v", err)
 	}
 
 	if res.Discovered != 2 {
@@ -97,72 +142,7 @@ func TestRaise_Success(t *testing.T) {
 	if res.Actionable != 1 {
 		t.Errorf("expected 1 actionable resume, got %d", res.Actionable)
 	}
-	if res.Raised != 1 {
-		t.Errorf("expected 1 raised resume, got %d", res.Raised)
-	}
-	if !raiseCalled {
-		t.Error("expected raise HTTP call to be executed")
-	}
-}
-
-func TestCheckSessionStatus_ValidCookies(t *testing.T) {
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.URL.Path == "/applicant/my_resumes" {
-			_, _ = w.Write([]byte(`<html><body><div data-qa="resume">Resume 1</div></body></html>`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	_ = st.SetSetting(ctx, "hh_cookies", "hhtoken=valid-token")
-
-	a := hh.NewWithBaseURL(st, server.URL)
-	status := a.CheckSessionStatus(ctx)
-	if !status.HasCookies {
-		t.Error("expected HasCookies=true")
-	}
-	if !status.IsAuthorized {
-		t.Error("expected IsAuthorized=true")
-	}
-}
-
-func TestCheckSessionStatus_ExpiredCookies(t *testing.T) {
-	ctx := context.Background()
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.URL.Path == "/applicant/my_resumes" {
-			_, _ = w.Write([]byte(`<html><body><form data-qa="account-login-form"></form></body></html>`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-
-	st, err := db.OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	_ = st.SetSetting(ctx, "hh_cookies", "hhtoken=expired-token")
-
-	a := hh.NewWithBaseURL(st, server.URL)
-	status := a.CheckSessionStatus(ctx)
-	if !status.HasCookies {
-		t.Error("expected HasCookies=true")
-	}
-	if status.IsAuthorized {
-		t.Error("expected IsAuthorized=false for expired session")
+	if res.Raised != 1 || raisedCount != 1 {
+		t.Errorf("expected 1 raised resume, got res.Raised=%d raisedCount=%d", res.Raised, raisedCount)
 	}
 }

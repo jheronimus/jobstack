@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
-	"jobstack/internal/fetch"
-	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
+	"jobstack/internal/tg"
 )
 
 func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
@@ -34,35 +35,41 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 		template.HTMLEscapeString(cfg.Endpoint))
 }
 
-
 func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	automator := hh.New(s.st)
-	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-	defer cancel()
-
-	status := automator.CheckSessionStatus(checkCtx)
+	cookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	cookies = strings.TrimSpace(cookies)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if !status.HasCookies {
+	if cookies == "" {
 		fmt.Fprint(w, `<p><span class="status-badge warn">Без куки</span> Куки HeadHunter не настроены. Укажите куки в форме ниже.</p>`)
 		return
 	}
-	if status.IsAuthorized {
-		fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> %s</p>`, template.HTMLEscapeString(status.Message))
+
+	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	if err := hh.New(cookies).Auth(checkCtx); err != nil {
+		fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
-	fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(status.Message))
+	fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> Сессия HeadHunter активна и авторизована</p>`)
 }
 
 func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request) {
-	status := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+	ctx := r.Context()
+	sessionPath := tg.FindSession(s.cfg.ConfigDir)
+	isAuthorized := false
+	if sessionPath != "" {
+		client := &tg.Client{SessionPath: sessionPath}
+		isAuthorized = client.Auth(ctx) == nil
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if status.IsAuthorized {
+	if isAuthorized {
 		fmt.Fprintf(w, `
 		<p><span class="status-badge ok">Авторизован</span> Сессия Telegram активна (файл: <code>%s</code>).</p>
 		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status" style="margin-top: 0.5rem;">Переавторизоваться через QR</button>
-		`, template.HTMLEscapeString(status.SessionPath))
+		`, template.HTMLEscapeString(sessionPath))
 		return
 	}
 
@@ -80,15 +87,16 @@ func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request
 	`)
 }
 
-// tgClientConfig resolves the Telegram app credentials and session path from
-// the environment and settings for the auth flows.
-func (s *Server) tgClientConfig(ctx context.Context) tgfetch.ClientConfig {
-	appID, appHash := fetch.ResolveAppCredentials(ctx, s.st)
-	sessionPath := fetch.ResolveSessionFile(s.cfg.ConfigDir)
+func (s *Server) tgClient(ctx context.Context) *tg.Client {
+	storedID, _ := s.st.GetSetting(ctx, "tg_api_id")
+	storedHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
+	appID, appHash := tg.Credentials(storedID, storedHash)
+
+	sessionPath := tg.FindSession(s.cfg.ConfigDir)
 	if sessionPath == "" {
-		sessionPath = s.cfg.ConfigDir + "/telegram.session"
+		sessionPath = filepath.Join(s.cfg.ConfigDir, "telegram.session")
 	}
-	return tgfetch.ClientConfig{
+	return &tg.Client{
 		AppID:       appID,
 		AppHash:     appHash,
 		SessionPath: sessionPath,
@@ -97,9 +105,9 @@ func (s *Server) tgClientConfig(ctx context.Context) tgfetch.ClientConfig {
 
 func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	qrSession, err := s.authMgr.GetQRAuth(ctx, cfg)
+	qrSession, err := client.StartQRAuth(ctx)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
@@ -128,9 +136,9 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	phone := r.FormValue("phone")
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	_, err := s.authMgr.StartPhoneAuth(ctx, cfg, phone)
+	phoneCodeHash, err := client.StartPhoneAuth(ctx, phone)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка отправки кода на %s: %s</div>`,
@@ -143,6 +151,7 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 		<p>Код подтверждения отправлен на номер <strong>%s</strong>.</p>
 		<form hx-post="/api/telegram/auth/code" hx-target="#tg-auth-status">
 			<input type="hidden" name="phone" value="%s">
+			<input type="hidden" name="phone_code_hash" value="%s">
 			<div class="form-row">
 				<label>Код из Telegram / SMS</label>
 				<input type="text" name="code" placeholder="12345" required style="max-width: 150px;">
@@ -154,18 +163,20 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 			<button type="submit" class="btn btn-sm">Подтвердить вход</button>
 		</form>
 	</div>
-	`, template.HTMLEscapeString(phone), template.HTMLEscapeString(phone))
+	`, template.HTMLEscapeString(phone), template.HTMLEscapeString(phone), template.HTMLEscapeString(phoneCodeHash))
 }
 
 func (s *Server) handleTelegramAuthCode(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	phone := r.FormValue("phone")
 	code := r.FormValue("code")
+	phoneCodeHash := r.FormValue("phone_code_hash")
 	password := r.FormValue("password")
 
-	cfg := s.tgClientConfig(ctx)
+	client := s.tgClient(ctx)
 
-	err := s.authMgr.SubmitPhoneCode(ctx, cfg, phone, code, password)
+	err := client.CompletePhoneAuth(ctx, phone, code, phoneCodeHash, password)
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))

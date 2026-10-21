@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -226,18 +227,23 @@ func (d *Dispatcher) runDigest(ctx context.Context) error {
 
 // RunHHRaise executes HeadHunter resume auto-raise action under mutual exclusion.
 func (d *Dispatcher) RunHHRaise(ctx context.Context) (*hh.RaiseResult, error) {
-	automator := hh.New(d.st)
+	cookies, _ := d.st.GetSetting(ctx, "hh_cookies")
+	cookies = strings.TrimSpace(cookies)
+	if cookies == "" {
+		slog.Warn("skipping HH raise: cookies not configured")
+		return nil, nil
+	}
+
 	taskCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
-	res, err := automator.Raise(taskCtx)
+	res, err := hh.New(cookies).RaiseCVs(taskCtx)
 	now := time.Now().UTC()
 	if err != nil {
 		_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, "error", err.Error(), 0)
 		return nil, fmt.Errorf("hh raise resumes: %w", err)
 	}
 	if res == nil {
-		slog.Warn("skipping HH raise: cookies not configured")
 		return nil, nil
 	}
 	status := "success"

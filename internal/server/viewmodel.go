@@ -11,11 +11,10 @@ import (
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
-	tgfetch "jobstack/internal/fetch/telegram"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
 	"jobstack/internal/rank"
-	tgbot "jobstack/internal/telegram"
+	"jobstack/internal/tg"
 )
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -46,19 +45,19 @@ type ReportViewData struct {
 	TelegramProxyMessage    string
 	TelegramSessionActive   bool
 	TelegramSessionPath     string
-	TelegramChannelsCount  int
-	TelegramFoldersCount   int
-	HHCookiesSet           bool
-	HHSessionActive        bool
-	HHStatusBadgeClass     string
-	HHStatusBadgeText      string
-	HHStatusMessage        string
-	HHRaiseEnabled         bool
-	PendingAdsCount        int
-	TotalJobsCount         int
-	UnrankedJobsCount      int
-	ScheduleTime           string
-	NextDigestInHours      int
+	TelegramChannelsCount   int
+	TelegramFoldersCount    int
+	HHCookiesSet            bool
+	HHSessionActive         bool
+	HHStatusBadgeClass      string
+	HHStatusBadgeText       string
+	HHStatusMessage         string
+	HHRaiseEnabled          bool
+	PendingAdsCount         int
+	TotalJobsCount          int
+	UnrankedJobsCount       int
+	ScheduleTime            string
+	NextDigestInHours       int
 
 	// Task Statuses for Расписание
 	TaskTelegram   TaskStatusItem
@@ -95,8 +94,8 @@ type ReportViewData struct {
 	AIMinScore     string
 	AISystemPrompt string
 	Endpoint       string
-	System1Model  string
-	System2Model  string
+	System1Model   string
+	System2Model   string
 
 	// Legacy fields for backward compatibility
 	LastDigestReviewed   int
@@ -123,14 +122,14 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	// Last digest
 	var (
-		lastDigestCreated           *time.Time
-		lastDigestTime              = "еще не отправлялся"
-		lastDigestAgo               = "еще не отправлялся"
-		lastDigestStatus            = "delivered"
-		lastDigestStatusBadgeClass  = "ok"
-		hasDigest                   = false
-		rawDigestText               = ""
-		lastDigestJobsCount         = 0
+		lastDigestCreated          *time.Time
+		lastDigestTime             = "еще не отправлялся"
+		lastDigestAgo              = "еще не отправлялся"
+		lastDigestStatus           = "delivered"
+		lastDigestStatusBadgeClass = "ok"
+		hasDigest                  = false
+		rawDigestText              = ""
+		lastDigestJobsCount        = 0
 	)
 
 	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
@@ -189,28 +188,37 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		tgChannelsCount = 14
 	}
 
-	tgStatus := tgfetch.CheckSessionStatus(s.cfg.ConfigDir)
+	sessionPath := tg.FindSession(s.cfg.ConfigDir)
+	tgSessionActive := false
+	if sessionPath != "" {
+		client := &tg.Client{SessionPath: sessionPath}
+		tgSessionActive = client.Auth(ctx) == nil
+	}
 
 	// HeadHunter status
 	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
 	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
 
-	automator := hh.New(s.st)
-	hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
-	hhStatus := automator.CheckSessionStatus(hhCheckCtx)
-	cancelHHCheck()
-
+	hhCookiesSet := strings.TrimSpace(hhCookies) != ""
+	hhSessionActive := false
 	hhBadgeClass := "warn"
 	hhBadgeText := "Без куки"
-	if hhStatus.HasCookies {
-		if hhStatus.IsAuthorized {
+	hhStatusMessage := "Куки HeadHunter не настроены"
+
+	if hhCookiesSet {
+		hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
+		if err := hh.New(hhCookies).Auth(hhCheckCtx); err == nil {
+			hhSessionActive = true
 			hhBadgeClass = "ok"
 			hhBadgeText = "ОК"
+			hhStatusMessage = "Сессия активна"
 		} else {
 			hhBadgeClass = "error"
 			hhBadgeText = "Требует вход"
+			hhStatusMessage = err.Error()
 		}
+		cancelHHCheck()
 	}
 
 	// AI LLM Router / Server & Provider info
@@ -229,7 +237,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	modelName := fmt.Sprintf("%s + %s", llmCfg.System1Model, llmCfg.System2Model)
 
 	// Telegram Proxy / Bot API health
-	tgProxyHealth := tgbot.CheckHealth(ctx, "")
+	tgProxyClient := tg.New("", 0)
+	tgProxyHealth, _ := tgProxyClient.CheckHealth(ctx)
 	tgProxyBadgeClass := "error"
 	tgProxyBadgeText := "Недоступен"
 	if tgProxyHealth.IsHealthy {
@@ -277,33 +286,33 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	taskHHRaise := s.getTaskStatus(ctx, cron.TaskHHRaise, now)
 
 	return ReportViewData{
-		ActiveTab:              activeTab,
-		CurrentDate:            russianDate,
-		AIActive:               aiHealth.IsHealthy,
-		AIHealthy:              aiHealth.IsHealthy,
-		AIStatusBadgeClass:     aiBadgeClass,
-		AIStatusBadgeText:      aiBadgeText,
-		AIStatusMessage:        aiHealth.Message,
+		ActiveTab:               activeTab,
+		CurrentDate:             russianDate,
+		AIActive:                aiHealth.IsHealthy,
+		AIHealthy:               aiHealth.IsHealthy,
+		AIStatusBadgeClass:      aiBadgeClass,
+		AIStatusBadgeText:       aiBadgeText,
+		AIStatusMessage:         aiHealth.Message,
 		AIModel:                 modelName,
 		TelegramProxyActive:     tgProxyHealth.IsHealthy,
 		TelegramProxyBadgeClass: tgProxyBadgeClass,
 		TelegramProxyBadgeText:  tgProxyBadgeText,
 		TelegramProxyMessage:    tgProxyHealth.Message,
-		TelegramSessionActive:   tgStatus.IsAuthorized,
-		TelegramSessionPath:     tgStatus.SessionPath,
+		TelegramSessionActive:   tgSessionActive,
+		TelegramSessionPath:     sessionPath,
 		TelegramChannelsCount:   tgChannelsCount,
-		TelegramFoldersCount:   tgFoldersCount,
-		HHCookiesSet:           hhStatus.HasCookies,
-		HHSessionActive:        hhStatus.IsAuthorized,
-		HHStatusBadgeClass:     hhBadgeClass,
-		HHStatusBadgeText:      hhBadgeText,
-		HHStatusMessage:        hhStatus.Message,
-		HHRaiseEnabled:         hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
-		PendingAdsCount:        pendingCount,
-		TotalJobsCount:         totalJobs,
-		UnrankedJobsCount:      unrankedJobs,
-		ScheduleTime:           schedule,
-		NextDigestInHours:      nextHours,
+		TelegramFoldersCount:    tgFoldersCount,
+		HHCookiesSet:            hhCookiesSet,
+		HHSessionActive:         hhSessionActive,
+		HHStatusBadgeClass:      hhBadgeClass,
+		HHStatusBadgeText:       hhBadgeText,
+		HHStatusMessage:         hhStatusMessage,
+		HHRaiseEnabled:          hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
+		PendingAdsCount:         pendingCount,
+		TotalJobsCount:          totalJobs,
+		UnrankedJobsCount:       unrankedJobs,
+		ScheduleTime:            schedule,
+		NextDigestInHours:       nextHours,
 
 		TaskTelegram:   taskTG,
 		TaskHeadhunter: taskHH,
@@ -335,8 +344,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		AIMinScore:     aiMinScore,
 		AISystemPrompt: aiSystemPrompt,
 		Endpoint:       llmCfg.Endpoint,
-		System1Model:  llmCfg.System1Model,
-		System2Model:  llmCfg.System2Model,
+		System1Model:   llmCfg.System1Model,
+		System2Model:   llmCfg.System2Model,
 
 		// Legacy compat
 		LastDigestReviewed:   totalJobs,

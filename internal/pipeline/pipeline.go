@@ -12,7 +12,7 @@ import (
 	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	"jobstack/internal/rank"
-	tgbot "jobstack/internal/telegram"
+	"jobstack/internal/tg"
 )
 
 // Result summarizes a single pipeline run for callers and logging.
@@ -142,17 +142,14 @@ func (p *Pipeline) DeliverPendingDigest(ctx context.Context, d *db.Digest) error
 		return fmt.Errorf("parse telegram chat id %q: %w", chatIDStr, err)
 	}
 
-	bot := tgbot.NewBot(tgbot.BotConfig{
-		Token:   botToken,
-		BaseURL: p.cfg.TelegramBotBaseURL,
-	})
+	client := tg.NewWithBaseURL(p.cfg.TelegramBotBaseURL, botToken, chatID)
 
 	digestCtx, cancelDigest := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelDigest()
 
 	chunks := digest.SplitTextChunks(d.DigestText)
 	for i, chunk := range chunks {
-		if err := bot.SendMessage(digestCtx, chatID, chunk, "HTML"); err != nil {
+		if err := client.Send(digestCtx, chunk); err != nil {
 			return fmt.Errorf("send daily digest chunk %d: %w", i+1, err)
 		}
 	}

@@ -10,9 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"jobstack/internal/browse"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch/hh"
+	"jobstack/internal/hh"
 )
 
 const (
@@ -23,27 +22,24 @@ const (
 
 // Server implements a Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio.
 type Server struct {
-	st        *db.Store
-	hhFetcher *hh.Fetcher
+	st       *db.Store
+	hhClient *hh.Client
 }
 
 // NewServer creates a new MCP Server instance.
 func NewServer(st *db.Store) *Server {
-	var sess *browse.HumanSession
+	var cookies string
 	if st != nil {
-		cookies, _ := st.GetSetting(context.Background(), "hh_cookies")
-		if strings.TrimSpace(cookies) != "" {
-			sess = browse.NewHumanSession(browse.SessionConfig{Cookies: cookies})
-		}
+		cookies, _ = st.GetSetting(context.Background(), "hh_cookies")
 	}
-	return NewServerWithFetcher(st, hh.NewFetcher(hh.Config{Session: sess}))
+	return NewServerWithClient(st, hh.New(cookies))
 }
 
-// NewServerWithFetcher creates a new MCP Server instance with a custom HeadHunter fetcher.
-func NewServerWithFetcher(st *db.Store, hhFetcher *hh.Fetcher) *Server {
+// NewServerWithClient creates a new MCP Server instance with a custom HeadHunter client.
+func NewServerWithClient(st *db.Store, hhClient *hh.Client) *Server {
 	return &Server{
-		st:        st,
-		hhFetcher: hhFetcher,
+		st:       st,
+		hhClient: hhClient,
 	}
 }
 
@@ -546,26 +542,33 @@ func (s *Server) handleSearchHH(ctx context.Context, rawArgs json.RawMessage) (*
 		args.Limit = 100
 	}
 
-	if s.hhFetcher == nil {
-		return nil, fmt.Errorf("headhunter fetcher not configured")
+	if s.hhClient == nil {
+		return nil, fmt.Errorf("headhunter client not configured")
 	}
 
-	postings, err := s.hhFetcher.SearchVacancies(ctx, args.Query, args.Limit)
+	jobs, err := s.hhClient.Search(ctx, args.Query, args.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("search headhunter: %w", err)
 	}
 
-	items := make([]JobItem, 0, len(postings))
-	for _, p := range postings {
-		job := hh.JobPostingToJob(p)
+	items := make([]JobItem, 0, len(jobs))
+	for _, j := range jobs {
+		salStr := ""
+		if j.SalaryMin > 0 && j.SalaryMax > 0 {
+			salStr = fmt.Sprintf("%d – %d %s", j.SalaryMin, j.SalaryMax, j.SalaryCurrency)
+		} else if j.SalaryMin > 0 {
+			salStr = fmt.Sprintf("от %d %s", j.SalaryMin, j.SalaryCurrency)
+		} else if j.SalaryMax > 0 {
+			salStr = fmt.Sprintf("до %d %s", j.SalaryMax, j.SalaryCurrency)
+		}
 		items = append(items, JobItem{
-			ID:          job.AdsID,
-			Title:       job.Title,
-			Company:     job.Employer,
-			Location:    job.Location,
-			Salary:      job.Salary,
-			URL:         p.URL,
-			Description: p.Description,
+			ID:          "hh:" + j.ID,
+			Title:       j.Title,
+			Company:     j.Employer,
+			Location:    j.Location,
+			Salary:      salStr,
+			URL:         j.URL,
+			Description: j.Description,
 		})
 	}
 
@@ -583,4 +586,3 @@ func (s *Server) handleSearchHH(ctx context.Context, rawArgs json.RawMessage) (*
 		},
 	}, nil
 }
-
