@@ -18,7 +18,7 @@ Strictly **single-user**: all user preferences, rubrics, and channels live in a 
 
 ### 1. Requirements
 
-- Local: `mise` (Go 1.27), `task`.
+- Local: Go 1.27.3, `task`.
 - Remote host: Docker, SSH access (alias in `~/.ssh/config`).
 
 ### 2. Configuration
