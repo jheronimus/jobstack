@@ -23,6 +23,7 @@ import (
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	_ "modernc.org/sqlite"
 )
 
@@ -204,9 +205,12 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 	err = tgClient.Run(ctx, func(ctx context.Context) error {
 		api := tgClient.API()
 
-		filtersRes, err := api.MessagesGetDialogFilters(ctx)
+		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
+			OffsetPeer: &tg.InputPeerEmpty{},
+			Limit:      100,
+		})
 		if err != nil {
-			slog.Warn("failed to load telegram dialog filters", "error", err)
+			slog.Warn("failed to load telegram dialogs", "error", err)
 		}
 
 		type targetChannel struct {
@@ -219,36 +223,24 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 		var targets []targetChannel
 		seenChannels := make(map[int64]bool)
 
-		if filtersRes != nil {
-			for _, filterClass := range filtersRes.Filters {
-				var (
-					folderTitle  string
-					includePeers []tg.InputPeerClass
-				)
+		if dialogs != nil {
+			var chats []tg.ChatClass
+			switch d := dialogs.(type) {
+			case *tg.MessagesDialogs:
+				chats = d.Chats
+			case *tg.MessagesDialogsSlice:
+				chats = d.Chats
+			}
 
-				switch df := filterClass.(type) {
-				case *tg.DialogFilter:
-					folderTitle = df.Title.Text
-					includePeers = append(includePeers, df.IncludePeers...)
-					includePeers = append(includePeers, df.PinnedPeers...)
-				case *tg.DialogFilterChatlist:
-					folderTitle = df.Title.Text
-					includePeers = append(includePeers, df.IncludePeers...)
-					includePeers = append(includePeers, df.PinnedPeers...)
-				}
-
-				if folderTitle == "" || len(includePeers) == 0 {
-					continue
-				}
-
-				for _, peer := range includePeers {
-					chPeer, ok := peer.(*tg.InputPeerChannel)
-					if ok && !seenChannels[chPeer.ChannelID] {
-						seenChannels[chPeer.ChannelID] = true
+			for _, chat := range chats {
+				if ch, ok := chat.(*tg.Channel); ok {
+					if !seenChannels[ch.ID] {
+						seenChannels[ch.ID] = true
 						targets = append(targets, targetChannel{
-							ID:         chPeer.ChannelID,
-							AccessHash: chPeer.AccessHash,
-							Category:   folderTitle,
+							ID:         ch.ID,
+							AccessHash: ch.AccessHash,
+							Title:      ch.Title,
+							Category:   "telegram",
 						})
 					}
 				}
@@ -270,6 +262,21 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 				},
 				Limit: limitPerChannel,
 			})
+			if d, ok := tgerr.AsFloodWait(err); ok {
+				slog.Info("telegram flood wait encountered, backing off", "duration", d)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(d):
+				}
+				history, err = api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+					Peer: &tg.InputPeerChannel{
+						ChannelID:  target.ID,
+						AccessHash: target.AccessHash,
+					},
+					Limit: limitPerChannel,
+				})
+			}
 			if err != nil {
 				slog.Warn("failed to fetch telegram channel history", "channel_id", target.ID, "error", err)
 				continue
@@ -315,6 +322,8 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 					URL:       postURL,
 				})
 			}
+
+			time.Sleep(100 * time.Millisecond)
 		}
 
 		return nil
