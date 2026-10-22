@@ -60,6 +60,16 @@ func (s *Scheduler) Start(ctx context.Context) {
 	lastHHTime := time.Time{}
 	lastHHRaiseTime := time.Time{}
 
+	if item, err := s.st.GetScheduleTask(ctx, TaskTelegram); err == nil && item != nil && item.LastRunAt != nil {
+		lastTGTime = *item.LastRunAt
+	}
+	if item, err := s.st.GetScheduleTask(ctx, TaskHeadHunter); err == nil && item != nil && item.LastRunAt != nil {
+		lastHHTime = *item.LastRunAt
+	}
+	if item, err := s.st.GetScheduleTask(ctx, TaskHHRaise); err == nil && item != nil && item.LastRunAt != nil {
+		lastHHRaiseTime = *item.LastRunAt
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -78,13 +88,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 				slog.Warn("catchup delivery notice", "error", err)
 			}
 
-			// 1. Periodic TG & HH runs (every 1 hour)
-			if time.Since(lastTGTime) >= 1*time.Hour {
+			// 1. Periodic TG & HH runs (every 1 hour, staggered to avoid LLM contention)
+			if time.Since(lastTGTime) >= 1*time.Hour && !s.disp.IsRunning(TaskHeadHunter) {
 				slog.Info("triggering periodic telegram pipeline")
 				_ = s.disp.Trigger(TaskTelegram)
 				lastTGTime = now
 			}
-			if time.Since(lastHHTime) >= 1*time.Hour {
+			if time.Since(lastHHTime) >= 1*time.Hour && !s.disp.IsRunning(TaskTelegram) {
 				slog.Info("triggering periodic headhunter pipeline")
 				_ = s.disp.Trigger(TaskHeadHunter)
 				lastHHTime = now

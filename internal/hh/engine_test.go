@@ -50,3 +50,46 @@ func TestEngine_EmptySearch(t *testing.T) {
 		t.Errorf("expected 0 vacancies saved, got %d", n)
 	}
 }
+
+func TestParseQueries(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected []string
+	}{
+		{
+			name:     "empty",
+			input:    "   ",
+			expected: nil,
+		},
+		{
+			name:     "comma separated",
+			input:    "product manager, маркетолог, руководитель",
+			expected: []string{"product manager", "маркетолог", "руководитель"},
+		},
+		{
+			name:     "json array",
+			input:    `["product manager", "product owner", "руководитель контента"]`,
+			expected: []string{"product manager", "product owner", "руководитель контента"},
+		},
+		{
+			name:     "comma with quotes or brackets fallback",
+			input:    `["product manager", "lead"]`,
+			expected: []string{"product manager", "lead"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := hh.ParseQueries(tt.input)
+			if len(got) != len(tt.expected) {
+				t.Fatalf("ParseQueries(%q) returned %d items, want %d: %v", tt.input, len(got), len(tt.expected), got)
+			}
+			for i := range got {
+				if got[i] != tt.expected[i] {
+					t.Errorf("item %d = %q; want %q", i, got[i], tt.expected[i])
+				}
+			}
+		})
+	}
+}

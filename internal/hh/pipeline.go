@@ -32,9 +32,9 @@ func (e *Engine) Run(ctx context.Context, limitPerQuery int) (int, error) {
 	}
 
 	queriesSetting, _ := e.st.GetSetting(ctx, "hh_queries")
-	queryList := parseQueries(queriesSetting)
+	queryList := ParseQueries(queriesSetting)
 	if len(queryList) == 0 {
-		queryList = parseQueries(defaultHHQueries)
+		queryList = ParseQueries(defaultHHQueries)
 	}
 
 	client := New("")
@@ -132,13 +132,30 @@ func (e *Engine) processVacancy(ctx context.Context, v Job, query string) (int, 
 	return 1, nil
 }
 
-func parseQueries(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
+// ParseQueries parses a raw query configuration string, supporting either a JSON array
+// (e.g. `["product manager", "маркетолог"]`) or comma-separated tokens.
+func ParseQueries(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return nil
 	}
+	var jsonList []string
+	if err := json.Unmarshal([]byte(raw), &jsonList); err == nil {
+		var res []string
+		for _, q := range jsonList {
+			q = strings.TrimSpace(q)
+			if q != "" {
+				res = append(res, q)
+			}
+		}
+		if len(res) > 0 {
+			return res
+		}
+	}
+
 	var res []string
 	for _, q := range strings.Split(raw, ",") {
-		q = strings.TrimSpace(q)
+		q = strings.Trim(strings.TrimSpace(q), `"'[]`)
 		if q != "" {
 			res = append(res, q)
 		}

@@ -137,7 +137,7 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
 	slog.Info("starting headhunter pipeline run")
 	eng := hh.NewEngine(d.st)
-	taskCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
