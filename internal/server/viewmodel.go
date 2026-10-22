@@ -13,7 +13,6 @@ import (
 	"jobstack/internal/digest"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
-	"jobstack/internal/rank"
 	"jobstack/internal/tg"
 )
 
@@ -269,7 +268,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	}
 	aiSystemPrompt, _ := s.st.GetSetting(ctx, "ai_system_prompt")
 	if strings.TrimSpace(aiSystemPrompt) == "" {
-		aiSystemPrompt = rank.DefaultAISystemPrompt
+		aiSystemPrompt = llm.DefaultAISystemPrompt
 	}
 
 	nextHours := calculateHoursUntil(now, schedule)

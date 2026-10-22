@@ -1,0 +1,251 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"jobstack/internal/db"
+	"jobstack/internal/model"
+)
+
+// DefaultAISystemPrompt is the baseline System 2 prompt for candidate evaluation in Russian.
+const DefaultAISystemPrompt = `Ты строгий оценщик вакансий для кандидата.
+Оценивай каждую вакансию от 0 до 100 по соответствию целевым критериям.
+Ставь высокий балл (>=75) ТОЛЬКО если роль точно соответствует целевым критериям.
+Ставь низкий балл (<40), если роль подпадает под критерии исключения или является нерелевантной разработкой.
+Поле fit_reason пиши строго на русском языке кратко (1-2 предложения, без повторов и круговых рассуждений), объясняя почему вакансия подходит или отклонена.`
+
+// ExtractedJob holds normalized fields parsed by LLM from raw ad text.
+type ExtractedJob struct {
+	Title    string `json:"title"`
+	Company  string `json:"company"`
+	WorkMode string `json:"work_mode"`
+	Summary  string `json:"summary"`
+}
+
+// DigestVacancy represents an individual vacancy split from a multi-vacancy digest.
+type DigestVacancy struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	URL   string `json:"url"`
+}
+
+// IsJobAd evaluates whether raw text is a legitimate hiring vacancy.
+// Uses fast System 1 triage with System 2 escalation for ambiguous probabilities.
+func IsJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
+	decideCtx, cancelDecide := context.WithTimeout(ctx, 35*time.Second)
+	defer cancelDecide()
+
+	prompt := rawText
+	if runes := []rune(prompt); len(runes) > 800 {
+		prompt = string(runes[:800])
+	}
+
+	resp, err := Prompt(decideCtx, st, Request{
+		Type:   TypeDecision,
+		Prompt: prompt,
+		System: "Является ли этот текст вакансией о найме или работе?",
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 1 triage: %w", err)
+	}
+
+	if resp.Probability < 0.30 {
+		return false, nil
+	}
+	if resp.Probability >= 0.70 {
+		return true, nil
+	}
+
+	// Escalate ambiguous ad to System 2
+	escCtx, cancelEsc := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelEsc()
+
+	escResp, err := Prompt(escCtx, st, Request{
+		Type:        TypeJSON,
+		System:      "Ты строгий валидатор вакансий. Определи, является ли этот текст вакансией о найме или работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Является ли этот текст вакансией или предложением о работе?\n\n%s", rawText),
+		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 2 escalation: %w", err)
+	}
+
+	var check struct {
+		IsJob bool `json:"is_job"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(escResp.Text)), &check); err != nil {
+		return false, fmt.Errorf("parse escalation response: %w", err)
+	}
+	return check.IsJob, nil
+}
+
+// ExtractJob extracts normalized title, company, work mode, and summary from raw text.
+func ExtractJob(ctx context.Context, st *db.Store, text string) (*ExtractedJob, error) {
+	genCtx, cancelGen := context.WithTimeout(ctx, 150*time.Second)
+	defer cancelGen()
+
+	prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
+	systemPrompt := "Ты эксперт по анализу вакансий.\n" +
+		"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и краткий маркированный список обязанностей и требований (summary).\n" +
+		"Все текстовые поля пиши на русском языке.\n" +
+		"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
+
+	resp, err := Prompt(genCtx, st, Request{
+		Type:        TypeJSON,
+		System:      systemPrompt,
+		Prompt:      prompt,
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("extract job prompt: %w", err)
+	}
+
+	cleanText := strings.TrimSpace(resp.Text)
+	if strings.HasPrefix(cleanText, "```") {
+		cleanText = strings.TrimPrefix(cleanText, "```json")
+		cleanText = strings.TrimPrefix(cleanText, "```")
+		cleanText = strings.TrimSuffix(cleanText, "```")
+		cleanText = strings.TrimSpace(cleanText)
+	}
+
+	var res ExtractedJob
+	if err := json.Unmarshal([]byte(cleanText), &res); err != nil {
+		return nil, fmt.Errorf("unmarshal extracted job json: %w (raw: %s)", err, cleanText)
+	}
+	return &res, nil
+}
+
+// SplitDigest decomposes a multi-vacancy roundup message into individual job items.
+func SplitDigest(ctx context.Context, st *db.Store, rawText string) ([]DigestVacancy, error) {
+	splitCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+
+	systemPrompt := "Ты эксперт по анализу вакансий. Твоя задача — разделить дайджест или подборку вакансий на отдельные вакансии.\n" +
+		"Для каждой вакансии верни название (title), краткий текст описания (text) и соответствующую ссылку на вакансию (url), если она указана.\n" +
+		"Ответ строго в формате JSON: {\"vacancies\": [{\"title\": string, \"text\": string, \"url\": string}]}"
+	jsonSchema := `{"type":"object","properties":{"vacancies":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"url":{"type":"string"}},"required":["title","text"]}}},"required":["vacancies"]}`
+
+	resp, err := Prompt(splitCtx, st, Request{
+		Type:        TypeJSON,
+		System:      systemPrompt,
+		Prompt:      fmt.Sprintf("Раздели этот дайджест на отдельные вакансии:\n\n%s", rawText),
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("split digest prompt: %w", err)
+	}
+
+	cleanResp := strings.TrimSpace(resp.Text)
+	if strings.HasPrefix(cleanResp, "```") {
+		cleanResp = strings.TrimPrefix(cleanResp, "```json")
+		cleanResp = strings.TrimPrefix(cleanResp, "```")
+		cleanResp = strings.TrimSuffix(cleanResp, "```")
+		cleanResp = strings.TrimSpace(cleanResp)
+	}
+
+	var parsed struct {
+		Vacancies []DigestVacancy `json:"vacancies"`
+	}
+	if err := json.Unmarshal([]byte(cleanResp), &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal split digest json: %w (raw: %s)", err, cleanResp)
+	}
+
+	return parsed.Vacancies, nil
+}
+
+// RankJob evaluates a single vacancy against user rubric and criteria.
+func RankJob(ctx context.Context, st *db.Store, job model.Job) (*model.JobRanking, error) {
+	systemPrompt, _ := st.GetSetting(ctx, "ai_system_prompt")
+	if strings.TrimSpace(systemPrompt) == "" {
+		systemPrompt = DefaultAISystemPrompt
+	}
+
+	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
+	if strings.TrimSpace(lookFor) == "" {
+		lookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
+	}
+
+	avoid, _ := st.GetSetting(ctx, "ai_avoid")
+	if strings.TrimSpace(avoid) == "" {
+		avoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
+	}
+
+	fullSystemPrompt := fmt.Sprintf(
+		"%s\n\n"+
+			"ЦЕЛЕВЫЕ КРИТЕРИИ (ИСКАТЬ):\n%s\n\n"+
+			"ИСКЛЮЧЕНИЯ (ИЗБЕГАТЬ):\n%s\n\n"+
+			"Ответ строго в формате JSON по заданной схеме. Обязательно заполни поля score, fit_reason.",
+		strings.TrimSpace(systemPrompt), lookFor, avoid,
+	)
+
+	summary := strings.TrimSpace(job.Body)
+	if runes := []rune(summary); len(runes) > 600 {
+		summary = string(runes[:600]) + "..."
+	}
+
+	inputPayload, err := json.Marshal(map[string]string{
+		"title":     job.Title,
+		"employer":  job.Employer,
+		"work_mode": job.WorkMode,
+		"salary":    job.Salary,
+		"location":  job.Location,
+		"summary":   summary,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal rank input: %w", err)
+	}
+
+	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
+	jsonSchema := `{"type":"object","properties":{"score":{"type":"number"},"fit_reason":{"type":"string"},"concerns":{"type":"string"}},"required":["score","fit_reason"]}`
+
+	resp, err := Prompt(ctx, st, Request{
+		Type:        TypeJSON,
+		System:      fullSystemPrompt,
+		Prompt:      prompt,
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rank job prompt: %w", err)
+	}
+
+	cleanText := strings.TrimSpace(resp.Text)
+	if strings.HasPrefix(cleanText, "```") {
+		cleanText = strings.TrimPrefix(cleanText, "```json")
+		cleanText = strings.TrimPrefix(cleanText, "```")
+		cleanText = strings.TrimSuffix(cleanText, "```")
+		cleanText = strings.TrimSpace(cleanText)
+	}
+
+	var eval struct {
+		Score     float64 `json:"score"`
+		FitReason string  `json:"fit_reason"`
+		Concerns  string  `json:"concerns"`
+	}
+	if err := json.Unmarshal([]byte(cleanText), &eval); err != nil {
+		return nil, fmt.Errorf("unmarshal rank evaluation json: %w (raw: %s)", err, cleanText)
+	}
+
+	scoreInt := int(eval.Score)
+	if scoreInt < 0 {
+		scoreInt = 0
+	} else if scoreInt > 100 {
+		scoreInt = 100
+	}
+
+	return &model.JobRanking{
+		AdsID:     job.AdsID,
+		Score:     scoreInt,
+		FitReason: strings.TrimSpace(eval.FitReason),
+		Concerns:  strings.TrimSpace(eval.Concerns),
+		RankedAt:  time.Now().UTC(),
+	}, nil
+}

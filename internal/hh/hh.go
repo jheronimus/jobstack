@@ -498,3 +498,11 @@ func extractJobPosting(vacancyID, pageHTML string) (*Job, error) {
 	}
 	return nil, fmt.Errorf("no JobPosting schema found for vacancy %s", vacancyID)
 }
+
+// CleanHTML strips HTML tags, unescapes entities, and normalizes whitespace.
+func CleanHTML(raw string) string {
+	noTags := htmlTagRegex.ReplaceAllString(raw, " ")
+	unescaped := html.UnescapeString(noTags)
+	return strings.TrimSpace(whitespaceRegex.ReplaceAllString(unescaped, " "))
+}
+

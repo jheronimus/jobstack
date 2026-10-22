@@ -1,4 +1,4 @@
-package clean
+package tg
 
 import (
 	"fmt"
@@ -14,12 +14,8 @@ var (
 
 	salaryRegex = regexp.MustCompile(`(?i)(?:от|до|\$|€|₽)?\s*(\d[\d\s]{2,})\s*(?:до|-|–|—)?\s*(\d[\d\s]{2,})?\s*(?:руб(?:лей)?|₽|rur|usd|\$|eur|€|к|k)(?:$|[^\p{L}\p{N}])`)
 
-	remoteRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:удаленк[аеоу]|удаленно|remote|дистанционн(?:о|ый|ая))(?:$|[^\p{L}\p{N}])`)
-	hybridRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:гибрид|гибридный|hybrid)(?:$|[^\p{L}\p{N}])`)
-	officeRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:офис|office|в\s+офисе|офисный)(?:$|[^\p{L}\p{N}])`)
-
-	tgPostLinkRegex = regexp.MustCompile(`(?i)https?://t\.me/(?:c/)?([a-zA-Z0-9_+]+)/(\d+)`)
 	urlRegex        = regexp.MustCompile(`https?://[^\s<>"'{}|\\^` + "`" + `]+`)
+	tgPostLinkRegex = regexp.MustCompile(`(?i)https?://t\.me/(?:c/)?([a-zA-Z0-9_+]+)/(\d+)`)
 )
 
 // ShouldDrop deterministically evaluates whether a raw posting is spam, resume, or junk.
@@ -46,6 +42,51 @@ func ShouldDrop(text string) (bool, string) {
 	}
 
 	return false, ""
+}
+
+// FindAllURLs extracts all HTTP/HTTPS links from text.
+func FindAllURLs(text string) []string {
+	return urlRegex.FindAllString(text, -1)
+}
+
+// FindExternalURLs returns all URLs that do not point to Telegram (t.me).
+func FindExternalURLs(text string) []string {
+	var ext []string
+	for _, u := range FindAllURLs(text) {
+		if !strings.Contains(u, "t.me/") {
+			ext = append(ext, u)
+		}
+	}
+	return ext
+}
+
+// FirstExternalURL returns the first non-Telegram URL found in the text.
+func FirstExternalURL(text string) string {
+	for _, u := range FindAllURLs(text) {
+		if !strings.Contains(u, "t.me/") {
+			return u
+		}
+	}
+	return ""
+}
+
+// IsMultiVacancyDigest returns true if the post has 2+ external URLs or 3+ URLs total.
+func IsMultiVacancyDigest(text string) bool {
+	extURLs := FindExternalURLs(text)
+	if len(extURLs) >= 2 {
+		return true
+	}
+	urls := FindAllURLs(text)
+	return len(urls) >= 3
+}
+
+// ExtractSalaryHeuristic parses salary ranges from Russian text.
+func ExtractSalaryHeuristic(text string) string {
+	matches := salaryRegex.FindStringSubmatch(text)
+	if len(matches) > 0 {
+		return strings.TrimSpace(matches[0])
+	}
+	return ""
 }
 
 // TGPostRef represents a parsed Telegram internal post link.
@@ -75,81 +116,3 @@ func FindTelegramPostLinks(text string) []TGPostRef {
 	}
 	return refs
 }
-
-// FindAllURLs extracts all HTTP/HTTPS links from text.
-func FindAllURLs(text string) []string {
-	return urlRegex.FindAllString(text, -1)
-}
-
-// FindExternalURLs returns all URLs that do not point to Telegram (t.me).
-func FindExternalURLs(text string) []string {
-	var ext []string
-	for _, u := range FindAllURLs(text) {
-		if !strings.Contains(u, "t.me/") {
-			ext = append(ext, u)
-		}
-	}
-	return ext
-}
-
-// FirstExternalURL returns the first non-Telegram URL found in the text.
-func FirstExternalURL(text string) string {
-	for _, u := range FindAllURLs(text) {
-		if !strings.Contains(u, "t.me/") {
-			return u
-		}
-	}
-	return ""
-}
-
-// RawItem represents a candidate vacancy item before enrichment and normalization.
-type RawItem struct {
-	SubIndex int
-	Title    string
-	Text     string
-	URL      string
-}
-
-// IsMultiVacancyDigest returns true if the post has 2+ external URLs or 3+ URLs total.
-func IsMultiVacancyDigest(text string) bool {
-	extURLs := FindExternalURLs(text)
-	if len(extURLs) >= 2 {
-		return true
-	}
-	urls := FindAllURLs(text)
-	return len(urls) >= 3
-}
-
-// IsBareLinkPost returns true if post is short (<120 runes) and contains an external URL.
-func IsBareLinkPost(text string) bool {
-	trimmed := strings.TrimSpace(text)
-	runes := []rune(trimmed)
-	if len(runes) > 120 {
-		return false
-	}
-	return FirstExternalURL(trimmed) != ""
-}
-
-// ExtractSalaryHeuristic parses salary ranges from Russian text.
-func ExtractSalaryHeuristic(text string) string {
-	matches := salaryRegex.FindStringSubmatch(text)
-	if len(matches) > 0 {
-		return strings.TrimSpace(matches[0])
-	}
-	return ""
-}
-
-// ExtractWorkModeHeuristic determines work mode keywords: "remote", "hybrid", "office", or "".
-func ExtractWorkModeHeuristic(text string) string {
-	switch {
-	case remoteRegex.MatchString(text):
-		return "remote"
-	case hybridRegex.MatchString(text):
-		return "hybrid"
-	case officeRegex.MatchString(text):
-		return "office"
-	default:
-		return ""
-	}
-}
-

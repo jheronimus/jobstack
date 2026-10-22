@@ -9,12 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"jobstack/internal/clean"
 	"jobstack/internal/db"
-	"jobstack/internal/fetch"
+	"jobstack/internal/digest"
 	"jobstack/internal/hh"
-	"jobstack/internal/pipeline"
-	"jobstack/internal/rank"
+	"jobstack/internal/tg"
 )
 
 var (
@@ -25,31 +23,33 @@ var (
 )
 
 const (
+	TaskTelegram   = "tg"
+	TaskHeadHunter = "hh"
+	TaskDigest     = "digest"
+	TaskHHRaise    = "hh_raise"
+
+	// Legacy aliases
 	TaskFetchTelegram   = "fetch_telegram"
 	TaskFetchHeadHunter = "fetch_headhunter"
 	TaskFilter          = "filter"
 	TaskRank            = "rank"
-	TaskDigest          = "digest"
-	TaskHHRaise         = "hh_raise"
 )
 
 // Dispatcher coordinates background task execution with per-task mutual exclusion.
 type Dispatcher struct {
-	st       *db.Store
-	cfg      Config
-	pipeline *pipeline.Pipeline
+	st  *db.Store
+	cfg Config
 
 	mu      sync.Mutex
 	running map[string]bool
 }
 
 // NewDispatcher initializes a unified task dispatcher.
-func NewDispatcher(st *db.Store, cfg Config, p *pipeline.Pipeline) *Dispatcher {
+func NewDispatcher(st *db.Store, cfg Config) *Dispatcher {
 	return &Dispatcher{
-		st:       st,
-		cfg:      cfg,
-		pipeline: p,
-		running:  make(map[string]bool),
+		st:      st,
+		cfg:     cfg,
+		running: make(map[string]bool),
 	}
 }
 
@@ -95,133 +95,80 @@ func (d *Dispatcher) Run(ctx context.Context, taskName string) error {
 	}()
 
 	switch taskName {
-	case TaskFetchTelegram:
-		return d.runFetchTelegram(ctx)
-	case TaskFetchHeadHunter:
-		return d.runFetchHeadHunter(ctx)
-	case TaskFilter:
-		return d.runFilter(ctx)
-	case TaskRank:
-		return d.runRank(ctx)
+	case TaskTelegram, TaskFetchTelegram:
+		return d.runTelegram(ctx)
+	case TaskHeadHunter, TaskFetchHeadHunter:
+		return d.runHeadHunter(ctx)
 	case TaskDigest:
 		return d.runDigest(ctx)
 	case TaskHHRaise:
 		_, err := d.RunHHRaise(ctx)
 		return err
+	case TaskFilter, TaskRank:
+		slog.Info("task superseded by vertical pipeline", "task", taskName)
+		return nil
 	default:
 		return fmt.Errorf("%w: %s", ErrUnknownTask, taskName)
 	}
 }
 
-func (d *Dispatcher) runFetchTelegram(ctx context.Context) error {
-	slog.Info("starting telegram feed ingestion")
-	ing := fetch.New(d.st, fetch.Config{ConfigDir: d.cfg.ConfigDir})
-	taskCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+func (d *Dispatcher) runTelegram(ctx context.Context) error {
+	slog.Info("starting telegram pipeline run")
+	eng := tg.NewEngine(d.st, d.cfg.ConfigDir)
+	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
-	count, err := ing.FetchTelegram(taskCtx, 50)
+	count, err := eng.Run(taskCtx, 50)
 	if err != nil {
-		slog.Warn("telegram fetch error", "error", err)
-		msg := err.Error()
-		if count > 0 {
-			msg = fmt.Sprintf("+%d постов (прервано: %v)", count, err)
-		}
-		_ = d.st.RecordTaskRun(context.Background(), TaskFetchTelegram, now, "error", msg, count)
+		slog.Warn("telegram pipeline error", "error", err)
+		_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, "error", err.Error(), count)
 		return err
 	}
 	status := "success"
 	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskFetchTelegram, now, status, fmt.Sprintf("+%d постов", count), count)
-	slog.Info("telegram feed ingestion completed", "new_messages", count)
+	_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, status, fmt.Sprintf("+%d вакансий", count), count)
+	slog.Info("telegram pipeline completed", "new_jobs", count)
 	return nil
 }
 
-func (d *Dispatcher) runFetchHeadHunter(ctx context.Context) error {
-	slog.Info("starting headhunter search ingestion")
-	ing := fetch.New(d.st, fetch.Config{ConfigDir: d.cfg.ConfigDir})
-	taskCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
+	slog.Info("starting headhunter pipeline run")
+	eng := hh.NewEngine(d.st)
+	taskCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
-	count, err := ing.FetchHeadhunter(taskCtx, 20)
+	count, err := eng.Run(taskCtx, 20)
 	if err != nil {
-		slog.Warn("headhunter fetch error", "error", err)
-		_ = d.st.RecordTaskRun(context.Background(), TaskFetchHeadHunter, now, "error", err.Error(), 0)
+		slog.Warn("headhunter pipeline error", "error", err)
+		_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, "error", err.Error(), count)
 		return err
 	}
 	status := "success"
 	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskFetchHeadHunter, now, status, fmt.Sprintf("+%d вакансий", count), count)
-	slog.Info("headhunter feed ingestion completed", "new_vacancies", count)
-	return nil
-}
-
-func (d *Dispatcher) runFilter(ctx context.Context) error {
-	cleaner := clean.New(d.st)
-	taskCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-
-	proc, saved, err := cleaner.ProcessAllPending(taskCtx, 100)
-	now := time.Now().UTC()
-	if err != nil {
-		slog.Warn("filter error", "error", err)
-		_ = d.st.RecordTaskRun(context.Background(), TaskFilter, now, "error", err.Error(), 0)
-		return err
-	}
-	status := "success"
-	if saved == 0 {
-		status = "warning"
-	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskFilter, now, status, fmt.Sprintf("сохранено %d из %d", saved, proc), saved)
-	if proc > 0 {
-		slog.Info("filter processed pending ads", "processed", proc, "saved_jobs", saved)
-	}
-	return nil
-}
-
-func (d *Dispatcher) runRank(ctx context.Context) error {
-	cls := rank.New(d.st)
-	taskCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-
-	proc, scored, err := cls.BackfillUnrankedJobs(taskCtx, 50)
-	now := time.Now().UTC()
-	if err != nil {
-		slog.Error("ranking backfill failed", "error", err)
-		_ = d.st.RecordTaskRun(context.Background(), TaskRank, now, "error", err.Error(), 0)
-		return err
-	}
-	slog.Info("ranking backfill completed", "processed", proc, "scored", scored)
-	status := "success"
-	if scored == 0 {
-		status = "warning"
-	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskRank, now, status, fmt.Sprintf("оценено %d из %d", scored, proc), scored)
+	_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, status, fmt.Sprintf("+%d вакансий", count), count)
+	slog.Info("headhunter pipeline completed", "new_jobs", count)
 	return nil
 }
 
 func (d *Dispatcher) runDigest(ctx context.Context) error {
-	slog.Info("running digest pipeline")
-	res, err := d.pipeline.Run(ctx)
+	slog.Info("running digest build and delivery")
+	count, err := digest.BuildAndDeliver(ctx, d.st, nil, d.cfg.TelegramBotBaseURL)
 	now := time.Now().UTC()
 	if err != nil {
-		if pending, pErr := d.st.GetPendingDigest(context.Background()); pErr == nil && pending != nil {
-			_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, "warning", "дайджест подготовлен, ожидает прокси для отправки", res.ScoredJobs)
-			return nil
-		}
-		_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, "error", err.Error(), 0)
+		_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, "error", err.Error(), count)
 		return err
 	}
 	status := "success"
-	if !res.Delivered || res.ScoredJobs == 0 {
+	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, status, fmt.Sprintf("оценено %d вакансий", res.ScoredJobs), res.ScoredJobs)
+	_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, status, fmt.Sprintf("включено %d вакансий", count), count)
 	return nil
 }
 

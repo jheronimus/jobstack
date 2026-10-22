@@ -325,3 +325,22 @@ func (s *Store) CountDistinctTelegramFolders(ctx context.Context) (int, error) {
 	}
 	return count, nil
 }
+
+// PurgeAd deletes an ad by its ID. Foreign keys with ON DELETE CASCADE will purge associated jobs.
+func (s *Store) PurgeAd(ctx context.Context, id string) error {
+	const query = `DELETE FROM ads WHERE id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, id); err != nil {
+		return fmt.Errorf("purge ad %q: %w", id, err)
+	}
+	return nil
+}
+
+// MarkAdProcessed sets the processed_at timestamp on an ad row.
+func (s *Store) MarkAdProcessed(ctx context.Context, id string) error {
+	const query = `UPDATE ads SET processed_at = datetime('now') WHERE id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, id); err != nil {
+		return fmt.Errorf("mark ad processed %q: %w", id, err)
+	}
+	return nil
+}
+

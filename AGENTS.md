@@ -22,20 +22,16 @@ live in a unified local SQLite store.
 
 | Package | Role |
 |---|---|
-| `internal/db` | Pure Go SQLite persistence (`ads`, `jobs`, `digests`, `settings`, `schedule`, `verdicts`) |
-| `internal/fetch` | Raw ad ingestion coordinator (`tg.Get`, `hh.Get`) |
-| `internal/scraper` | Plain HTTP text scraper with OpenGraph fallback |
-| `internal/hh` | Pure HeadHunter web API client (`Auth`, `Get`, `Raise`, zero DB deps) |
-| `internal/clean` | Rule-based filtering, LLM triage, schema normalization, bullet body cleaning |
-| `internal/rank` | Structured LLM relevance scoring using typed JSON prompts and System 2 |
-| `internal/llm` | Pure Go LLM gateway, GBNF schema enforcement, and health checks |
-| `internal/pipeline` | Sequential Clean → Rank → Digest → Deliver cycle shared by scheduler and WebUI |
-| `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) and normalization bugs |
+| `internal/model` | Pure domain entities (`Job`, `RawAd`, `Digest`) and normalization keys |
+| `internal/db` | Pure Go SQLite persistence, duplicate queries, and atomic state transitions |
+| `internal/llm` | Pure Go LLM gateway, decision triage, extraction, and typed relevance scoring |
+| `internal/tg` | Full Telegram pipeline: ingest, web scraping, digest splitting, ranking, and bot delivery |
+| `internal/hh` | Full HeadHunter pipeline: vacancy search, HTML cleaning, ranking, and CV raise |
 | `internal/digest` | Deterministic Telegram digest formatting using Go `text/template` and HTML parse mode |
-| `internal/tg` | Pure Telegram MTProto & Bot client (`Auth`, `Get`, `Send`, `CheckHealth`, zero DB deps) |
-| `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, and settings tabs) |
+| `internal/cron` | 1-minute ticker scheduler and unified task dispatcher (`tg`, `hh`, `digest`, `hh_raise`) |
+| `internal/swiper` | Swipeable card deck over today's jobs; records human verdicts (leaderboard) |
+| `internal/server` | HTMX WebUI (tabbed dashboard, full digest reader, scheduler controls, settings) |
 | `internal/mcp` | Model Context Protocol (MCP) server over JSON-RPC 2.0 stdio for AI agent workflows |
-| `internal/cron` | 1-minute ticker scheduler and unified task dispatcher |
 
 ## Skills & Agent Workflows
 

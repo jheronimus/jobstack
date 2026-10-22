@@ -4,12 +4,13 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"jobstack/internal/db"
-	"jobstack/internal/pipeline"
+	"jobstack/internal/digest"
 	"jobstack/internal/tg"
 )
 
@@ -23,11 +24,10 @@ type Config struct {
 	CheckInterval      time.Duration
 }
 
-// Scheduler coordinates background periodic ingestion, filtering, scheduled digest delivery, and HeadHunter automation.
+// Scheduler coordinates background periodic ingestion, scheduled digest delivery, and HeadHunter automation.
 type Scheduler struct {
 	st       *db.Store
 	cfg      Config
-	pipeline *pipeline.Pipeline
 	disp     *Dispatcher
 	stopChan chan struct{}
 }
@@ -37,12 +37,10 @@ func New(st *db.Store, cfg Config) *Scheduler {
 	if cfg.CheckInterval == 0 {
 		cfg.CheckInterval = 1 * time.Minute
 	}
-	p := pipeline.New(st, pipeline.Config{TelegramBotBaseURL: cfg.TelegramBotBaseURL})
 	return &Scheduler{
 		st:       st,
 		cfg:      cfg,
-		pipeline: p,
-		disp:     NewDispatcher(st, cfg, p),
+		disp:     NewDispatcher(st, cfg),
 		stopChan: make(chan struct{}),
 	}
 }
@@ -58,8 +56,8 @@ func (s *Scheduler) Start(ctx context.Context) {
 	ticker := time.NewTicker(s.cfg.CheckInterval)
 	defer ticker.Stop()
 
-	lastFetchTime := time.Time{}
-	lastFilterTime := time.Time{}
+	lastTGTime := time.Time{}
+	lastHHTime := time.Time{}
 	lastHHRaiseTime := time.Time{}
 
 	for {
@@ -80,18 +78,16 @@ func (s *Scheduler) Start(ctx context.Context) {
 				slog.Warn("catchup delivery notice", "error", err)
 			}
 
-			// 1. Hourly ingestion (Telegram channels + HeadHunter search)
-			if time.Since(lastFetchTime) >= 1*time.Hour {
-				slog.Info("triggering periodic feed fetch")
-				_ = s.disp.Trigger(TaskFetchTelegram)
-				_ = s.disp.Trigger(TaskFetchHeadHunter)
-				lastFetchTime = now
+			// 1. Periodic TG & HH runs (every 2 hours)
+			if time.Since(lastTGTime) >= 2*time.Hour {
+				slog.Info("triggering periodic telegram pipeline")
+				_ = s.disp.Trigger(TaskTelegram)
+				lastTGTime = now
 			}
-
-			// Periodic background filtering of pending raw ads
-			if time.Since(lastFilterTime) >= 2*time.Minute {
-				_ = s.disp.Trigger(TaskFilter)
-				lastFilterTime = now
+			if time.Since(lastHHTime) >= 2*time.Hour {
+				slog.Info("triggering periodic headhunter pipeline")
+				_ = s.disp.Trigger(TaskHeadHunter)
+				lastHHTime = now
 			}
 
 			// 2. HeadHunter Auto-Raise (~every 4 hours with human jitter)
@@ -117,9 +113,9 @@ func (s *Scheduler) Start(ctx context.Context) {
 				lastScheduledRun = schedItem.LastRunAt
 			}
 			if s.isDue(now, scheduleTime, lastScheduledRun) {
-				slog.Info("triggering scheduled daily digest pipeline", "target_time", scheduleTime)
+				slog.Info("triggering scheduled daily digest delivery", "target_time", scheduleTime)
 				if err := s.disp.Run(ctx, TaskDigest); err != nil {
-					slog.Error("scheduled digest pipeline failed", "error", err)
+					slog.Error("scheduled digest delivery failed", "error", err)
 				} else {
 					_ = s.st.UpdateScheduleLastRun(ctx, "digest", now.UTC())
 				}
@@ -168,19 +164,45 @@ func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *tim
 
 // DeliverPendingDigestIfReady checks proxy reachability and delivers any pending digest.
 func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, error) {
-	tgClient := tg.NewWithBaseURL(s.cfg.TelegramBotBaseURL, "", 0)
-	tgHealth, _ := tgClient.CheckHealth(ctx)
-	if !tgHealth.IsHealthy {
-		return false, nil
-	}
 	pending, err := s.st.GetPendingDigest(ctx)
 	if err != nil || pending == nil {
 		return false, err
 	}
-	slog.Info("telegram proxy healthy, delivering pending digest", "digest_id", pending.ID)
-	if err := s.pipeline.DeliverPendingDigest(ctx, pending); err != nil {
+
+	botToken, _ := s.st.GetSetting(ctx, "telegram_token")
+	chatIDStr, _ := s.st.GetSetting(ctx, "telegram_chat_id")
+	if botToken == "" {
+		botToken = os.Getenv("TELEGRAM_BOT_TOKEN")
+	}
+	if chatIDStr == "" {
+		chatIDStr = os.Getenv("TELEGRAM_RECIPIENT")
+	}
+
+	if botToken == "" || chatIDStr == "" {
+		_ = s.st.UpdateDigestStatus(ctx, pending.ID, "delivered")
+		return true, nil
+	}
+
+	chatID, err := strconv.ParseInt(chatIDStr, 10, 64)
+	if err != nil {
 		return false, err
 	}
+
+	client := tg.NewWithBaseURL(s.cfg.TelegramBotBaseURL, botToken, chatID)
+	health, _ := client.CheckHealth(ctx)
+	if !health.IsHealthy {
+		return false, nil
+	}
+
+	slog.Info("telegram proxy healthy, delivering pending digest", "digest_id", pending.ID)
+	chunks := digest.SplitTextChunks(pending.DigestText)
+	for _, chunk := range chunks {
+		if err := client.Send(ctx, chunk); err != nil {
+			return false, err
+		}
+	}
+
+	_ = s.st.UpdateDigestStatus(ctx, pending.ID, "delivered")
 	now := time.Now().UTC()
 	_ = s.st.UpdateScheduleLastRun(ctx, "digest", now)
 	_ = s.st.RecordTaskRun(ctx, "digest", now, "success", "доставлен отложенный дайджест", 1)

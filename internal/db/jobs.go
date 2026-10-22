@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
-	"unicode"
-)
 
-var companyPrefixRegex = regexp.MustCompile(`^(?:ооо|зао|пао|ао|ип|группа|компания)\s+`)
+	"jobstack/internal/model"
+)
 
 // SaveJob inserts or updates a normalized vacancy in the jobs table.
 func (s *Store) SaveJob(ctx context.Context, job Job) error {
@@ -493,46 +491,17 @@ func scanJob(scanner interface{ Scan(dest ...any) error }) (Job, error) {
 
 // CleanTextKey normalizes text by lowercasing, stripping punctuation, and normalizing spaces.
 func CleanTextKey(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune(' ')
-		}
-	}
-	words := strings.Fields(b.String())
-	return strings.Join(words, " ")
+	return model.CleanTextKey(s)
 }
 
 // CleanEmployerKey standardizes company names by dropping legal prefixes like "ооо", "пао", etc.
 func CleanEmployerKey(s string) string {
-	cleaned := CleanTextKey(s)
-	cleaned = companyPrefixRegex.ReplaceAllString(cleaned, "")
-	return strings.TrimSpace(cleaned)
+	return model.CleanEmployerKey(s)
 }
 
 // MatchEmployers checks if two employer names point to the same entity.
 func MatchEmployers(e1, e2 string) bool {
-	if e1 == "" && e2 == "" {
-		return true
-	}
-	if e1 == "" || e2 == "" {
-		return false
-	}
-	if e1 == e2 {
-		return true
-	}
-	if len(e1) >= 4 && len(e2) >= 4 {
-		if strings.Contains(e1, e2) || strings.Contains(e2, e1) {
-			return true
-		}
-		if strings.TrimSuffix(e1, "а") == strings.TrimSuffix(e2, "а") {
-			return true
-		}
-	}
-	return false
+	return model.MatchEmployers(e1, e2)
 }
 
 // DeduplicateJobs finds duplicate jobs within the given window of days (default 14 days),
@@ -683,4 +652,123 @@ func (s *Store) DeduplicateJobs(ctx context.Context, windowDays int) (int, error
 	}
 
 	return totalDeleted, nil
+}
+
+// FindDuplicateJob searches recent jobs within the given window of days matching on normalized Title and Employer.
+func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, windowDays int) (*Job, error) {
+	if windowDays <= 0 {
+		windowDays = 14
+	}
+
+	tKey := CleanTextKey(title)
+	eKey := CleanEmployerKey(employer)
+	if tKey == "" {
+		return nil, nil
+	}
+
+	const query = `
+	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.salary, j.body, j.score, j.fit_reason, j.ranked_at,
+	       a.hh_id, a.tg_id, a.source, j.extra_urls
+	FROM jobs j
+	JOIN ads a ON j.ads_id = a.id
+	WHERE a.published_at >= datetime('now', printf('-%d days', ?))
+	ORDER BY (j.score IS NOT NULL) DESC, a.published_at ASC;
+	`
+	rows, err := s.db.QueryContext(ctx, query, windowDays)
+	if err != nil {
+		return nil, fmt.Errorf("query jobs for duplicate check: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan job for duplicate check: %w", err)
+		}
+		if CleanTextKey(j.Title) == tKey && MatchEmployers(eKey, CleanEmployerKey(j.Employer)) {
+			return &j, nil
+		}
+	}
+	return nil, nil
+}
+
+// AttachDuplicateURL appends an auxiliary link to an existing job's extra_urls list.
+func (s *Store) AttachDuplicateURL(ctx context.Context, adsID, newURL string) error {
+	newURL = strings.TrimSpace(newURL)
+	if newURL == "" {
+		return nil
+	}
+
+	j, err := s.GetJobByAdsID(ctx, adsID)
+	if err != nil {
+		return fmt.Errorf("get job for attaching duplicate url: %w", err)
+	}
+	if j == nil {
+		return fmt.Errorf("job %q not found", adsID)
+	}
+
+	if j.PrimaryURL() == newURL || j.SecondaryTGURL() == newURL {
+		return nil
+	}
+
+	existing := j.ExtraURLList()
+	for _, u := range existing {
+		if u == newURL {
+			return nil
+		}
+	}
+
+	existing = append(existing, newURL)
+	updated := strings.Join(existing, ",")
+
+	const query = `UPDATE jobs SET extra_urls = ? WHERE ads_id = ?;`
+	if _, err := s.db.ExecContext(ctx, query, updated, adsID); err != nil {
+		return fmt.Errorf("update extra_urls: %w", err)
+	}
+	return nil
+}
+
+// SaveRankedJob writes a fully normalized, ranked job to jobs and marks the raw ad as processed.
+func (s *Store) SaveRankedJob(ctx context.Context, job Job) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save ranked job tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const jobQuery = `
+	INSERT INTO jobs (ads_id, title, employer, location, work_mode, salary, body, score, fit_reason, ranked_at, extra_urls)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(ads_id) DO UPDATE SET
+		title = excluded.title,
+		employer = excluded.employer,
+		location = excluded.location,
+		work_mode = excluded.work_mode,
+		salary = excluded.salary,
+		body = excluded.body,
+		score = excluded.score,
+		fit_reason = excluded.fit_reason,
+		ranked_at = excluded.ranked_at,
+		extra_urls = excluded.extra_urls;
+	`
+	var rankedAtStr sql.NullString
+	if job.RankedAt != nil {
+		rankedAtStr = sql.NullString{String: job.RankedAt.UTC().Format(time.RFC3339), Valid: true}
+	} else if job.Score != nil {
+		rankedAtStr = sql.NullString{String: time.Now().UTC().Format(time.RFC3339), Valid: true}
+	}
+
+	if _, err := tx.ExecContext(ctx, jobQuery,
+		job.AdsID, job.Title, job.Employer, job.Location, job.WorkMode,
+		job.Salary, job.Body, job.Score, job.FitReason, rankedAtStr, job.ExtraURLs,
+	); err != nil {
+		return fmt.Errorf("upsert ranked job (%s): %w", job.AdsID, err)
+	}
+
+	const adQuery = `UPDATE ads SET processed_at = datetime('now') WHERE id = ?;`
+	if _, err := tx.ExecContext(ctx, adQuery, job.AdsID); err != nil {
+		return fmt.Errorf("mark ad processed (%s): %w", job.AdsID, err)
+	}
+
+	return tx.Commit()
 }

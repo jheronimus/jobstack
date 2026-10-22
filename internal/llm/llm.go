@@ -13,6 +13,12 @@ import (
 	"jobstack/internal/db"
 )
 
+var (
+	defaultHTTPClient  = &http.Client{Timeout: 300 * time.Second}
+	decisionHTTPClient = &http.Client{Timeout: 30 * time.Second}
+	healthHTTPClient   = &http.Client{Timeout: 5 * time.Second}
+)
+
 // RequestType denotes the inference execution mode.
 type RequestType string
 
@@ -90,12 +96,10 @@ func CheckHealth(ctx context.Context, endpoint string, models ...string) HealthS
 	}
 	endpoint = strings.TrimRight(endpoint, "/")
 
-	client := &http.Client{Timeout: 5 * time.Second}
-
 	// 1. Try querying models list
 	modelsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/models", nil)
 	if err == nil {
-		if resp, err := client.Do(modelsReq); err == nil {
+		if resp, err := healthHTTPClient.Do(modelsReq); err == nil {
 			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode == http.StatusOK {
 				var data struct {
@@ -132,7 +136,7 @@ func CheckHealth(ctx context.Context, endpoint string, models ...string) HealthS
 		}
 	}
 
-	resp, err := client.Do(healthReq)
+	resp, err := healthHTTPClient.Do(healthReq)
 	if err != nil {
 		return HealthStatus{
 			IsConfigured: true,
@@ -210,8 +214,6 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 		return nil, fmt.Errorf("marshal systemone payload: %w", err)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-
 	for _, path := range []string{"/v1/systemone", "/decide"} {
 		url := cfg.Endpoint + path
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
@@ -220,11 +222,10 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 
-		resp, err := client.Do(httpReq)
+		resp, err := decisionHTTPClient.Do(httpReq)
 		if err != nil {
 			continue
 		}
-		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode == http.StatusOK {
 			var result struct {
@@ -238,7 +239,9 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 					Answer      any      `json:"answer"`
 				} `json:"answers"`
 			}
-			if err := json.NewDecoder(resp.Body).Decode(&result); err == nil {
+			decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+			_ = resp.Body.Close()
+			if decodeErr == nil {
 				if ans, ok := result.Answers["is_job"]; ok {
 					prob := ans.Probability
 					if ans.Noul != nil {
@@ -258,6 +261,8 @@ func dispatchDecision(ctx context.Context, cfg Config, req Request) (*Response, 
 					}, nil
 				}
 			}
+		} else {
+			_ = resp.Body.Close()
 		}
 	}
 
@@ -360,8 +365,6 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 		return nil, fmt.Errorf("marshal chat completions payload: %w", err)
 	}
 
-	timeout := 300 * time.Second
-	client := &http.Client{Timeout: timeout}
 	url := cfg.Endpoint + "/v1/chat/completions"
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
@@ -370,7 +373,7 @@ func dispatchChatCompletion(ctx context.Context, cfg Config, req Request) (*Resp
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := client.Do(httpReq)
+	resp, err := defaultHTTPClient.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("dispatch chat completions: %w", err)
 	}

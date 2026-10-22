@@ -17,9 +17,9 @@ import (
 
 	"jobstack/internal/cron"
 	"jobstack/internal/db"
+	"jobstack/internal/digest"
 	"jobstack/internal/hh"
 	"jobstack/internal/mcp"
-	"jobstack/internal/pipeline"
 	"jobstack/internal/server"
 )
 
@@ -29,8 +29,10 @@ func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
 	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
-	filterFlag := flag.Bool("filter", false, "Process pending unprocessed raw ads and exit")
-	rankFlag := flag.Bool("rank", false, "Rank all unranked jobs in batches and exit")
+	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and ranking once and exit")
+	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and ranking once and exit")
+	filterFlag := flag.Bool("filter", false, "Deprecated: alias for -tg")
+	rankFlag := flag.Bool("rank", false, "Deprecated: no-op")
 	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
 	searchHHFlag := flag.String("search-hh", "", "Search HeadHunter live vacancies, print JSON results to stdout and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
@@ -160,41 +162,37 @@ func main() {
 			}
 			until = &t
 		}
-		if until != nil {
-			p := pipeline.New(st, pipeline.Config{Until: until})
-			res, err := p.Run(ctx)
-			if err != nil {
-				slog.Error("digest pipeline failed", "error", err)
-				os.Exit(1)
-			}
-			slog.Info("digest pipeline completed", "delivered", res.Delivered, "scored", res.ScoredJobs)
-			return
-		}
-		if err := sched.Dispatcher().Run(ctx, cron.TaskDigest); err != nil {
+		count, err := digest.BuildAndDeliver(ctx, st, until, "")
+		if err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("digest pipeline completed")
+		slog.Info("digest pipeline completed", "included_jobs", count)
 		return
 	}
 
-	if *filterFlag {
-		slog.Info("running one-off ads filter")
-		if err := sched.Dispatcher().Run(ctx, cron.TaskFilter); err != nil {
-			slog.Error("filter pending ads failed", "error", err)
+	if *tgFlag || *filterFlag {
+		slog.Info("running one-off Telegram pipeline")
+		if err := sched.Dispatcher().Run(ctx, cron.TaskTelegram); err != nil {
+			slog.Error("telegram pipeline failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("filter completed")
+		slog.Info("telegram pipeline completed")
+		return
+	}
+
+	if *hhFlag {
+		slog.Info("running one-off HeadHunter pipeline")
+		if err := sched.Dispatcher().Run(ctx, cron.TaskHeadHunter); err != nil {
+			slog.Error("headhunter pipeline failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("headhunter pipeline completed")
 		return
 	}
 
 	if *rankFlag {
-		slog.Info("running one-off unranked jobs backfill")
-		if err := sched.Dispatcher().Run(ctx, cron.TaskRank); err != nil {
-			slog.Error("backfill unranked jobs failed", "error", err)
-			os.Exit(1)
-		}
-		slog.Info("rank backfill completed")
+		slog.Info("rank flag is deprecated; ranking is now performed during tg/hh ingestion")
 		return
 	}
 

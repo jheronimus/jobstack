@@ -1,4 +1,4 @@
-package scraper
+package tg
 
 import (
 	"context"
@@ -20,9 +20,9 @@ var (
 	metaDescAltRegex     = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']*)["'][^>]*(?:name|property)=["'](?:og:description|description)["']`)
 )
 
-// GetText fetches a URL via HTTP and extracts clean readable plain text from the HTML.
+// ScrapeWebText fetches an external URL via HTTP and extracts clean readable plain text from the HTML.
 // If the rendered text is sparse (e.g. client-side SPAs), it falls back to OpenGraph/meta descriptions.
-func GetText(ctx context.Context, targetURL string) (string, error) {
+func ScrapeWebText(ctx context.Context, targetURL string) (string, error) {
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" {
 		return "", errors.New("empty URL")

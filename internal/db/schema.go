@@ -138,8 +138,10 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 
 	const defaultSchedule = `
 	INSERT INTO schedule (task_name, period, interval_hours, first_run_time, is_enabled) VALUES
-		('fetch', 'every_n_hours', 1, '00:00', 1),
-		('digest', 'daily', 24, '09:00', 1)
+		('tg', 'every_n_hours', 2, '00:00', 1),
+		('hh', 'every_n_hours', 2, '00:00', 1),
+		('digest', 'daily', 24, '09:00', 1),
+		('hh_raise', 'every_n_hours', 4, '00:00', 1)
 	ON CONFLICT(task_name) DO NOTHING;
 	`
 	if _, err := db.ExecContext(ctx, defaultSchedule); err != nil {

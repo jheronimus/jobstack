@@ -1,0 +1,164 @@
+package hh
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"jobstack/internal/db"
+	"jobstack/internal/llm"
+	"jobstack/internal/model"
+)
+
+const defaultHHQueries = "product manager, маркетолог, руководитель проектов"
+
+// Engine orchestrates the full HeadHunter vacancy lifecycle:
+// search -> raw ads -> duplicate detection -> HTML cleaning -> LLM rank -> jobs.
+type Engine struct {
+	st *db.Store
+}
+
+// NewEngine creates a new HeadHunter processing engine.
+func NewEngine(st *db.Store) *Engine {
+	return &Engine{st: st}
+}
+
+// Run executes the search, normalization, deduplication, and ranking cycle for configured queries.
+func (e *Engine) Run(ctx context.Context, limitPerQuery int) (int, error) {
+	if limitPerQuery <= 0 {
+		limitPerQuery = 20
+	}
+
+	queriesSetting, _ := e.st.GetSetting(ctx, "hh_queries")
+	queryList := parseQueries(queriesSetting)
+	if len(queryList) == 0 {
+		queryList = parseQueries(defaultHHQueries)
+	}
+
+	client := New("")
+	savedCount := 0
+
+	for _, query := range queryList {
+		if ctx.Err() != nil {
+			return savedCount, ctx.Err()
+		}
+
+		vacancies, err := client.Search(ctx, query, limitPerQuery)
+		if err != nil {
+			slog.Warn("headhunter search query failed", "query", query, "error", err)
+			continue
+		}
+
+		for _, v := range vacancies {
+			if ctx.Err() != nil {
+				return savedCount, ctx.Err()
+			}
+
+			n, err := e.processVacancy(ctx, v, query)
+			if err != nil {
+				slog.Warn("process headhunter vacancy failed", "id", v.ID, "error", err)
+				continue
+			}
+			savedCount += n
+		}
+	}
+
+	return savedCount, nil
+}
+
+func (e *Engine) processVacancy(ctx context.Context, v Job, query string) (int, error) {
+	adID := "hh:" + v.ID
+
+	// Pre-LLM check: if raw ad exists and already has completed jobs, skip.
+	existingAd, _ := e.st.GetRawAd(ctx, adID)
+	if existingAd != nil && existingAd.ProcessedAt != nil {
+		if existingJob, _ := e.st.GetJobByAdsID(ctx, adID); existingJob != nil {
+			return 0, nil
+		}
+		// Unfinished / interrupted ad: purge and restart
+		_ = e.st.PurgeAd(ctx, adID)
+	}
+
+	payloadBytes, _ := json.Marshal(v)
+	rawAd := model.RawAd{
+		ID:          adID,
+		Source:      "headhunter",
+		HHID:        v.ID,
+		Category:    query,
+		Payload:     string(payloadBytes),
+		PublishedAt: v.PublishedAt,
+	}
+	if _, err := e.st.SaveRawAds(ctx, []model.RawAd{rawAd}); err != nil {
+		return 0, fmt.Errorf("save raw ad: %w", err)
+	}
+
+	// Check duplicate against recent jobs before calling LLM
+	dup, _ := e.st.FindDuplicateJob(ctx, v.Title, v.Employer, 14)
+	if dup != nil {
+		_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, v.URL)
+		_ = e.st.MarkAdProcessed(ctx, adID)
+		return 0, nil
+	}
+
+	salary := formatSalary(v.SalaryMin, v.SalaryMax, v.SalaryCurrency)
+	body := CleanHTML(v.Description)
+
+	job := model.Job{
+		AdsID:    adID,
+		Title:    v.Title,
+		Employer: v.Employer,
+		Location: v.Location,
+		Salary:   salary,
+		Body:     body,
+		HHID:     v.ID,
+		Source:   "headhunter",
+	}
+
+	ranking, err := llm.RankJob(ctx, e.st, job)
+	if err == nil && ranking != nil {
+		job.Score = &ranking.Score
+		job.FitReason = ranking.FitReason
+		job.Concerns = ranking.Concerns
+		job.RankedAt = &ranking.RankedAt
+	}
+
+	if err := e.st.SaveRankedJob(ctx, job); err != nil {
+		return 0, fmt.Errorf("save ranked job: %w", err)
+	}
+
+	_ = e.st.MarkAdProcessed(ctx, adID)
+	return 1, nil
+}
+
+func parseQueries(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var res []string
+	for _, q := range strings.Split(raw, ",") {
+		q = strings.TrimSpace(q)
+		if q != "" {
+			res = append(res, q)
+		}
+	}
+	return res
+}
+
+func formatSalary(min, max int, currency string) string {
+	if min == 0 && max == 0 {
+		return ""
+	}
+	curr := currency
+	if curr == "" || curr == "RUR" {
+		curr = "₽"
+	}
+	if min > 0 && max > 0 {
+		return fmt.Sprintf("%d – %d %s", min, max, curr)
+	}
+	if min > 0 {
+		return fmt.Sprintf("от %d %s", min, curr)
+	}
+	return fmt.Sprintf("до %d %s", max, curr)
+}
