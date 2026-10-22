@@ -71,13 +71,13 @@ func (e *Engine) Run(ctx context.Context, limitPerQuery int) (int, error) {
 func (e *Engine) processVacancy(ctx context.Context, v Job, query string) (int, error) {
 	adID := "hh:" + v.ID
 
-	// Pre-LLM check: if raw ad exists and already has completed jobs, skip.
+	// Pre-LLM check: if raw ad was already processed, skip immediately.
 	existingAd, _ := e.st.GetRawAd(ctx, adID)
 	if existingAd != nil && existingAd.ProcessedAt != nil {
-		if existingJob, _ := e.st.GetJobByAdsID(ctx, adID); existingJob != nil {
-			return 0, nil
-		}
-		// Unfinished / interrupted ad: purge and restart
+		return 0, nil
+	}
+	if existingAd != nil && existingAd.ProcessedAt == nil {
+		// Interrupted in a previous run: purge raw ad to restart clean
 		_ = e.st.PurgeAd(ctx, adID)
 	}
 

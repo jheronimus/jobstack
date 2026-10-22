@@ -72,13 +72,13 @@ func (e *Engine) Run(ctx context.Context, limitPerChannel int) (int, error) {
 func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	tgID := fmt.Sprintf("%d:%d", post.ChannelID, post.MessageID)
 
-	// Pre-LLM check: if raw ad exists and already has completed jobs, skip.
+	// Pre-LLM check: if raw ad was already processed, skip immediately.
 	existingAd, _ := e.st.GetRawAd(ctx, post.ID)
 	if existingAd != nil && existingAd.ProcessedAt != nil {
-		if existingJob, _ := e.st.GetJobByAdsID(ctx, post.ID); existingJob != nil {
-			return 0, nil
-		}
-		// Unfinished / interrupted ad: purge and restart
+		return 0, nil
+	}
+	if existingAd != nil && existingAd.ProcessedAt == nil {
+		// Interrupted in a previous run: purge raw ad to restart clean
 		_ = e.st.PurgeAd(ctx, post.ID)
 	}
 
