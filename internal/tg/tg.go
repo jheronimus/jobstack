@@ -158,16 +158,30 @@ func (c *Client) Auth(ctx context.Context) error {
 		SessionStorage: storage,
 	})
 
-	return tgClient.Run(ctx, func(ctx context.Context) error {
-		status, err := tgClient.Auth().Status(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var authErr error
+	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		status, err := tgClient.Auth().Status(runCtx)
 		if err != nil {
-			return fmt.Errorf("check auth status: %w", err)
+			authErr = fmt.Errorf("check auth status: %w", err)
+			return authErr
 		}
 		if !status.Authorized {
-			return errors.New("session exists but is not authorized")
+			authErr = errors.New("session exists but is not authorized")
+			return authErr
 		}
 		return nil
 	})
+	if authErr != nil {
+		return authErr
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // FetchPosts connects to Telegram via MTProto and fetches recent posts.
@@ -200,7 +214,12 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 
 	var posts []Post
 
-	err = tgClient.Run(ctx, func(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var fetchErr error
+	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
 		api := tgClient.API()
 
 		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
@@ -325,6 +344,12 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 		return nil
 	})
 
+	if fetchErr != nil {
+		return nil, fetchErr
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		err = nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("telegram mtproto run: %w", err)
 	}
@@ -515,9 +540,15 @@ func (c *Client) StartPhoneAuth(ctx context.Context, phone string) (string, erro
 	})
 
 	var codeHash string
-	err = tgClient.Run(ctx, func(ctx context.Context) error {
-		sent, err := tgClient.Auth().SendCode(ctx, phone, auth.SendCodeOptions{})
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var sendErr error
+	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		sent, err := tgClient.Auth().SendCode(runCtx, phone, auth.SendCodeOptions{})
 		if err != nil {
+			sendErr = err
 			return err
 		}
 		switch s := sent.(type) {
@@ -526,11 +557,18 @@ func (c *Client) StartPhoneAuth(ctx context.Context, phone string) (string, erro
 		case *tg.AuthSentCodeSuccess:
 			codeHash = "success"
 		default:
-			return errors.New("unexpected auth response from telegram")
+			sendErr = errors.New("unexpected auth response from telegram")
+			return sendErr
 		}
 		return nil
 	})
 
+	if sendErr != nil {
+		return "", sendErr
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		err = nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -552,10 +590,22 @@ func (c *Client) CompletePhoneAuth(
 		SessionStorage: storage,
 	})
 
-	err = tgClient.Run(ctx, func(ctx context.Context) error {
-		_, err := tgClient.Auth().SignIn(ctx, phone, code, phoneCodeHash)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var signErr error
+	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		_, err := tgClient.Auth().SignIn(runCtx, phone, code, phoneCodeHash)
+		signErr = err
 		return err
 	})
+	if signErr != nil {
+		return signErr
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		err = nil
+	}
 	if err == nil || password == "" {
 		return err
 	}
@@ -563,10 +613,22 @@ func (c *Client) CompletePhoneAuth(
 	passwordClient := telegram.NewClient(c.AppID, c.AppHash, telegram.Options{
 		SessionStorage: storage,
 	})
-	return passwordClient.Run(ctx, func(ctx context.Context) error {
-		_, err := passwordClient.Auth().Password(ctx, password)
+	pwdCtx, pwdCancel := context.WithCancel(ctx)
+	defer pwdCancel()
+	var pwdErr error
+	err = passwordClient.Run(pwdCtx, func(pwdCtx context.Context) error {
+		defer pwdCancel()
+		_, err := passwordClient.Auth().Password(pwdCtx, password)
+		pwdErr = err
 		return err
 	})
+	if pwdErr != nil {
+		return pwdErr
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		return nil
+	}
+	return err
 }
 
 // Internal session loaders
