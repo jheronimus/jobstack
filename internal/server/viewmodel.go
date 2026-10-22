@@ -61,8 +61,6 @@ type ReportViewData struct {
 	// Task Statuses for Расписание
 	TaskTelegram   TaskStatusItem
 	TaskHeadhunter TaskStatusItem
-	TaskFilter     TaskStatusItem
-	TaskRank       TaskStatusItem
 	TaskDigest     TaskStatusItem
 	TaskHHRaise    TaskStatusItem
 
@@ -277,10 +275,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
 	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
-	taskTG := s.getTaskStatus(ctx, cron.TaskFetchTelegram, now)
-	taskHH := s.getTaskStatus(ctx, cron.TaskFetchHeadHunter, now)
-	taskFilter := s.getTaskStatus(ctx, cron.TaskFilter, now)
-	taskRank := s.getTaskStatus(ctx, cron.TaskRank, now)
+	taskTG := s.getTaskStatus(ctx, cron.TaskTelegram, now)
+	taskHH := s.getTaskStatus(ctx, cron.TaskHeadHunter, now)
 	taskDigest := s.getTaskStatus(ctx, cron.TaskDigest, now)
 	taskHHRaise := s.getTaskStatus(ctx, cron.TaskHHRaise, now)
 
@@ -315,8 +311,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 		TaskTelegram:   taskTG,
 		TaskHeadhunter: taskHH,
-		TaskFilter:     taskFilter,
-		TaskRank:       taskRank,
 		TaskDigest:     taskDigest,
 		TaskHHRaise:    taskHHRaise,
 
@@ -436,21 +430,13 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string, now time.Ti
 	}
 
 	switch taskName {
-	case cron.TaskFetchTelegram:
+	case cron.TaskTelegram, cron.TaskFetchTelegram:
 		tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
-		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d постов", tgCount), "", 75*time.Minute, now)
+		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d постов", tgCount), "", 2*time.Hour+15*time.Minute, now)
 
-	case cron.TaskFetchHeadHunter:
+	case cron.TaskHeadHunter, cron.TaskFetchHeadHunter:
 		hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
-		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 75*time.Minute, now)
-
-	case cron.TaskFilter:
-		jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
-		return buildTaskStatus(sched, nil, fmt.Sprintf("сохранено %d вакансий", jobsCount), "", 10*time.Minute, now)
-
-	case cron.TaskRank:
-		lastRankedAt, rankedCount, _ := s.st.GetLastRankedInfo(ctx)
-		return buildTaskStatus(sched, lastRankedAt, fmt.Sprintf("оценено %d вакансий", rankedCount), "success", 26*time.Hour, now)
+		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 2*time.Hour+15*time.Minute, now)
 
 	case cron.TaskDigest:
 		var lastDigestCreatedPtr *time.Time

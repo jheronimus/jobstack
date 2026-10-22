@@ -84,66 +84,34 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>Сбор из Telegram</strong></td>
-              <td>Каждый час</td>
+              <td><strong>Telegram (сбор и скоринг)</strong></td>
+              <td>Каждые 2 часа</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-telegram" hx-target="#action-banner">▶</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/tg" hx-target="#action-banner">▶</button>
               </td>
               <td>
                 {{ if .TaskTelegram.IsRunning }}
-                  <span id="badge-fetch_telegram" class="status-badge checking" hx-get="api/tasks/fetch_telegram/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
+                  <span id="badge-tg" class="status-badge checking" hx-get="api/tasks/tg/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
                 {{ else if .TaskTelegram.NeverRan }}
-                  <span id="badge-fetch_telegram" class="status-badge error">еще не запускался</span>
+                  <span id="badge-tg" class="status-badge error">еще не запускался</span>
                 {{ else }}
-                  <span id="badge-fetch_telegram" class="status-badge {{ .TaskTelegram.BadgeClass }}">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
+                  <span id="badge-tg" class="status-badge {{ .TaskTelegram.BadgeClass }}">{{ .TaskTelegram.LastRunAgo }}: {{ .TaskTelegram.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>
             <tr>
-              <td><strong>Сбор из Headhunter</strong></td>
-              <td>Каждый час</td>
+              <td><strong>HeadHunter (сбор и скоринг)</strong></td>
+              <td>Каждые 2 часа</td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/fetch-hh" hx-target="#action-banner">▶</button>
+                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/hh" hx-target="#action-banner">▶</button>
               </td>
               <td>
                 {{ if .TaskHeadhunter.IsRunning }}
-                  <span id="badge-fetch_headhunter" class="status-badge checking" hx-get="api/tasks/fetch_headhunter/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
+                  <span id="badge-hh" class="status-badge checking" hx-get="api/tasks/hh/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
                 {{ else if .TaskHeadhunter.NeverRan }}
-                  <span id="badge-fetch_headhunter" class="status-badge error">еще не запускался</span>
+                  <span id="badge-hh" class="status-badge error">еще не запускался</span>
                 {{ else }}
-                  <span id="badge-fetch_headhunter" class="status-badge {{ .TaskHeadhunter.BadgeClass }}">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
-                {{ end }}
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Фильтр</strong></td>
-              <td>Каждые 2 мин</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/filter" hx-target="#action-banner">▶</button>
-              </td>
-              <td>
-                {{ if .TaskFilter.IsRunning }}
-                  <span id="badge-filter" class="status-badge checking" hx-get="api/tasks/filter/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
-                {{ else if .TaskFilter.NeverRan }}
-                  <span id="badge-filter" class="status-badge error">еще не запускался</span>
-                {{ else }}
-                  <span id="badge-filter" class="status-badge {{ .TaskFilter.BadgeClass }}">{{ .TaskFilter.LastRunAgo }}: {{ .TaskFilter.LastResult }}</span>
-                {{ end }}
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Ранжирование</strong></td>
-              <td>По требованию</td>
-              <td>
-                <button type="button" class="btn btn-secondary btn-sm" hx-post="api/rank" hx-target="#action-banner">▶</button>
-              </td>
-              <td>
-                {{ if .TaskRank.IsRunning }}
-                  <span id="badge-rank" class="status-badge checking" hx-get="api/tasks/rank/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>
-                {{ else if .TaskRank.NeverRan }}
-                  <span id="badge-rank" class="status-badge error">еще не запускался</span>
-                {{ else }}
-                  <span id="badge-rank" class="status-badge {{ .TaskRank.BadgeClass }}">{{ .TaskRank.LastRunAgo }}: {{ .TaskRank.LastResult }}</span>
+                  <span id="badge-hh" class="status-badge {{ .TaskHeadhunter.BadgeClass }}">{{ .TaskHeadhunter.LastRunAgo }}: {{ .TaskHeadhunter.LastResult }}</span>
                 {{ end }}
               </td>
             </tr>

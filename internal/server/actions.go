@@ -14,20 +14,28 @@ func (s *Server) handleHHRaise(w http.ResponseWriter, r *http.Request) {
 	s.triggerTask(w, cron.TaskHHRaise, "Поднятие резюме на HeadHunter запущено в фоне!", "Поднятие резюме на HeadHunter уже выполняется!")
 }
 
+func (s *Server) handleTelegram(w http.ResponseWriter, r *http.Request) {
+	s.triggerTask(w, cron.TaskTelegram, "Сбор и ранжирование из Telegram запущены в фоне!", "Обработка Telegram уже выполняется!")
+}
+
+func (s *Server) handleHeadHunter(w http.ResponseWriter, r *http.Request) {
+	s.triggerTask(w, cron.TaskHeadHunter, "Сбор и ранжирование с HeadHunter запущены в фоне!", "Обработка HeadHunter уже выполняется!")
+}
+
 func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
-	s.triggerTask(w, cron.TaskFetchTelegram, "Сбор постов из Telegram запущен в фоне!", "Сбор постов из Telegram уже выполняется!")
+	s.handleTelegram(w, r)
 }
 
 func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
-	s.triggerTask(w, cron.TaskFetchHeadHunter, "Сбор вакансий с HeadHunter запущен в фоне!", "Сбор вакансий с HeadHunter уже выполняется!")
+	s.handleHeadHunter(w, r)
 }
 
 func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
-	s.triggerTask(w, cron.TaskFilter, "Фильтрация и нормализация объявлений запущены в фоне!", "Фильтрация объявлений уже выполняется!")
+	s.handleTelegram(w, r)
 }
 
 func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
-	s.triggerTask(w, cron.TaskRank, "Ранжирование вакансий запущено в фоне!", "Ранжирование вакансий уже выполняется!")
+	s.handleTelegram(w, r)
 }
 
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +64,7 @@ func (s *Server) triggerTask(w http.ResponseWriter, taskName, successMsg, alread
 func (s *Server) handleTaskBadge(w http.ResponseWriter, r *http.Request) {
 	taskName := r.PathValue("task")
 	switch taskName {
-	case cron.TaskFetchTelegram, cron.TaskFetchHeadHunter, cron.TaskFilter, cron.TaskRank, cron.TaskDigest, cron.TaskHHRaise:
+	case cron.TaskTelegram, cron.TaskHeadHunter, cron.TaskDigest, cron.TaskHHRaise, cron.TaskFetchTelegram, cron.TaskFetchHeadHunter, cron.TaskFilter, cron.TaskRank:
 	default:
 		http.NotFound(w, r)
 		return

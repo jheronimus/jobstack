@@ -143,10 +143,8 @@ func TestRenderTabbedDashboard(t *testing.T) {
 		"Расписание",
 		"Интервал",
 		"Последний статус",
-		"Сбор из Telegram",
-		"Сбор из Headhunter",
-		"Фильтр",
-		"Ранжирование",
+		"Telegram (сбор и скоринг)",
+		"HeadHunter (сбор и скоринг)",
 		"Сбор и отправка дайджеста",
 		"Авто-поднятие резюме на HH",
 	}
@@ -274,10 +272,8 @@ func TestTriggerEndpoints(t *testing.T) {
 		url     string
 		badgeID string
 	}{
-		{"/api/fetch-telegram", "badge-fetch_telegram"},
-		{"/api/fetch-hh", "badge-fetch_headhunter"},
-		{"/api/filter", "badge-filter"},
-		{"/api/rank", "badge-rank"},
+		{"/api/tg", "badge-tg"},
+		{"/api/hh", "badge-hh"},
 		{"/api/trigger-digest", "badge-digest"},
 		{"/api/hh/raise", "badge-hh_raise"},
 	}
@@ -324,14 +320,14 @@ func TestTaskBadgeEndpoint(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	mockDisp := &mockRunningDispatcher{runningTask: "filter"}
+	mockDisp := &mockRunningDispatcher{runningTask: "tg"}
 	srv := server.New(st, server.Config{
 		ConfigDir:  t.TempDir(),
 		Dispatcher: mockDisp,
 	})
 
 	// 1. Running task -> returns checking spinner + hx-trigger
-	req1 := httptest.NewRequest(http.MethodGet, "/api/tasks/filter/badge", nil)
+	req1 := httptest.NewRequest(http.MethodGet, "/api/tasks/tg/badge", nil)
 	rec1 := httptest.NewRecorder()
 	srv.ServeHTTP(rec1, req1)
 	if rec1.Code != http.StatusOK {
@@ -343,7 +339,7 @@ func TestTaskBadgeEndpoint(t *testing.T) {
 	}
 
 	// 2. Idle/completed task -> returns status without hx-trigger
-	req2 := httptest.NewRequest(http.MethodGet, "/api/tasks/fetch_telegram/badge", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "/api/tasks/hh/badge", nil)
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {
@@ -353,8 +349,8 @@ func TestTaskBadgeEndpoint(t *testing.T) {
 	if strings.Contains(body2, "hx-trigger") {
 		t.Errorf("idle task badge should not contain hx-trigger, got: %s", body2)
 	}
-	if !strings.Contains(body2, "badge-fetch_telegram") {
-		t.Errorf("expected badge-fetch_telegram in badge, got: %s", body2)
+	if !strings.Contains(body2, "badge-hh") {
+		t.Errorf("expected badge-hh in badge, got: %s", body2)
 	}
 
 	// 3. Invalid task -> 404
@@ -370,7 +366,7 @@ func TestDashboard_RunningTaskBadge(t *testing.T) {
 	st := setupTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	mockDisp := &mockRunningDispatcher{runningTask: "rank"}
+	mockDisp := &mockRunningDispatcher{runningTask: "tg"}
 	srv := server.New(st, server.Config{
 		ConfigDir:  t.TempDir(),
 		Dispatcher: mockDisp,
@@ -384,8 +380,8 @@ func TestDashboard_RunningTaskBadge(t *testing.T) {
 		t.Fatalf("expected HTTP 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `<span id="badge-rank" class="status-badge checking"`) {
-		t.Errorf("expected running badge for rank on dashboard, got: %s", body)
+	if !strings.Contains(body, `<span id="badge-tg" class="status-badge checking"`) {
+		t.Errorf("expected running badge for tg on dashboard, got: %s", body)
 	}
 }
 

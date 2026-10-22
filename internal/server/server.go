@@ -80,6 +80,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /swiper/api/verdict", s.handleSwiperVerdict)
 	s.mux.HandleFunc("POST /swiper/api/bug", s.handleSwiperBug)
 	s.mux.HandleFunc("POST /swiper/api/undo", s.handleSwiperUndo)
+	s.mux.HandleFunc("POST /api/tg", s.handleTelegram)
+	s.mux.HandleFunc("POST /api/hh", s.handleHeadHunter)
 	s.mux.HandleFunc("POST /api/fetch-telegram", s.handleFetchTelegram)
 	s.mux.HandleFunc("POST /api/fetch-hh", s.handleFetchHeadhunter)
 	s.mux.HandleFunc("POST /api/filter", s.handleFilter)
