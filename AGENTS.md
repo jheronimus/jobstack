@@ -16,7 +16,7 @@ live in a unified local SQLite store.
   - Tests verify observable behaviors and public contracts, not private internals.
   - Use `package foo_test`, `httptest.NewServer`, and in-memory SQLite instances.
   - Tests must remain fast (<2s full suite) and deterministic.
-- **Human emulation**: External automation (e.g. HH auto-raise) must emulate natural user sessions with warmup trails, log-normal jitter, and realistic browser fingerprints. **Never attempt to use official HeadHunter API (`api.hh.ru`)** — HeadHunter has no public API for applicants/job-seekers (only employer/recruiter endpoints). Vacancy ingestion parses public web search, and applicant actions use human session cookies.
+- **HeadHunter Applicant Automation**: HeadHunter has no public API for applicants/job-seekers (only employer/recruiter endpoints). Vacancy ingestion parses public web search HTML, and applicant resume raise (`hh_raise`) uses human session cookies directly without complex browser simulation or imitation trails.
 
 ## Architecture
 

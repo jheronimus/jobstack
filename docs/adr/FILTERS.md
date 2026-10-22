@@ -1,44 +1,28 @@
-# Deterministic Filters
+# Filtering & Deduplication
 
 ## Problem
 
-Sending uncurated raw Telegram postings directly to an LLM creates unnecessary token costs
-and latency. However, overly aggressive deterministic filtering risks dropping legitimate
-job postings.
+Sending raw unstructured Telegram posts directly to LLM inference wastes tokens on resumes, crypto spam, and non-job broadcasts. Furthermore, identical jobs reposted across multiple channels or search queries inflate LLM costs and clutter the digest.
 
 ## Solution
 
-Jobstack applies cheap, high-precision deterministic string and regex filters in Go before
-invoking LLM prompts.
+Jobstack employs a layered filtering and deduplication strategy combining deterministic Go checks with domain LLM prompts:
 
-1. **Exclusion Pre-filters (Drop rules)**:
-   - **Candidate Resumes**: Detects and drops self-promotional resume broadcasts (e.g. `#резюме`, `ищу работу`, `открыт к предложениям`).
-   - **Events & Promo**: Filters out webinars, conferences, podcast announcements, courses, and paid service promotions.
-   - **Irrelevant Spam**: Drops cryptocurrency advertisements, casino spam, and non-job channel broadcasts.
+### 1. Deterministic Rule Filters (`internal/tg/filter.go`)
+Executed before any LLM inference:
+- **Drop Resumes**: Regex patterns matching self-promotional posts (`#резюме`, `ищу работу`, `открыт к предложениям`).
+- **Drop Events & Courses**: Drops webinars, meetups, podcasts, and training advertisements (`вебинар`, `курс по`, `обучение с нуля`).
+- **Drop Spam**: Drops crypto airdrops, casino promotions, and fast-money schemes.
 
-2. **Heuristic Extraction (Enrichment rules)**:
-   - **Salary Extraction**: Parses numeric ranges and currency identifiers (`₽`, `$`, `€`, `руб`, `usd`, `eur`, `k`) into standardized strings.
-   - **Work Mode Extraction**: Identifies keywords for `remote` (`удаленка`, `remote`), `hybrid` (`гибрид`), and `office` (`офис`).
+### 2. Pre-LLM Deduplication (Zero-Cost Skip)
+- **External ID Match**: Telegram `(channel_id, message_id)` and HeadHunter vacancy ID. If already completed, skipped immediately.
+- **Incomplete Ad Recovery**: If an ad exists in `ads` but has no corresponding row in `jobs` (interrupted run), the old record is purged and restarted cleanly.
+- **External Link Match**: If a Telegram post contains a URL already present in `jobs.extra_urls`, it is linked to the existing primary job without calling the LLM.
 
-3. **Conservative Drop Guarantee**:
-   - Deterministic filters only drop postings on unambiguous positive regex matches.
-   - When a posting is ambiguous or borderline, it is retained and passed to the Normalization Prompt.
+### 3. Digest Decomposition & Web Scraping
+- **Short Link Posts**: If a post is under 350 runes and has an external URL (Notion, Telegra.ph, Habr), `ScrapeWebText` fetches and unescapes the actual webpage body.
+- **Multi-Vacancy Posts**: If a message contains multiple vacancy links, `llm.SplitDigest` decomposes it into distinct sub-items (`tg:ch:msg#1`, `tg:ch:msg#2`).
 
-## Examples
-
-### Regex Filter Patterns
-
-```go
-// Resume filter pattern
-var ResumeRegex = regexp.MustCompile(`(?i)(?:^|\s)(?:#резюме|ищу\s+работу|обо\s+мне|открыт\s+к\s+предложениям)\b`)
-
-// Event / Webinar filter pattern
-var EventRegex = regexp.MustCompile(`(?i)(?:вебинар|онлайн-митап|бесплатный\s+интенсив|слушайте\s+в\s+подкасте)\b`)
-
-// Salary range pattern
-var SalaryRangeRegex = regexp.MustCompile(`(?i)(?:от|до)?\s*(\d[\d\s]*)\s*(?:до|-|–|—)\s*(\d[\d\s]*)\s*(?:руб|₽|rur|usd|\$|eur|€)`)
-```
-
-## See Also
-
-- `internal/clean`
+### 4. Post-Normalization Deduplication
+- After `llm.ExtractJob` returns `{Title, Company}`, Jobstack checks the database for existing matches within a 14-day window using normalized keys (`CleanTextKey` and `MatchEmployers`).
+- If matched: appends the new link into `extra_urls` and skips LLM ranking.

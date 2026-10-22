@@ -1,46 +1,29 @@
-# Infrastructure
+# Infrastructure & Deployment
 
 ## Problem
 
-Enterprise-style infrastructure setups with multiple microservices, message brokers,
-and complicated provisioning scripts create brittle deployments and heavy maintenance burdens.
+Cloud-hosted applicant pipelines require API keys, monthly cloud server bills, and complex ingress setups for local LLM routing.
 
 ## Solution
 
-Jobstack runs as a single, lightweight Go daemon in a minimal container:
+Jobstack is deployed as a lightweight, 100% self-hosted system on `server.local`:
 
-1. **Minimal Multi-Stage Container**:
-   - Build stage: `golang:latest` compiles a pure, static Go binary (`CGO_ENABLED=0`).
-   - Runtime stage: Minimal scratch, distroless, or lightweight Alpine runner containing only certificates and the static executable.
-   - Runs as non-root user `jobstack` (`uid 1001`).
-2. **Single State Volume**:
-   - Mounts `/data` directory on the host to hold the single SQLite database file (`jobstack.db`).
-   - SQLite operates with Write-Ahead Logging (`WAL`) mode for robust single-process concurrency.
-3. **Zero Complex Provisioning**:
-   - Runs directly with standard Docker or Podman without specialized orchestration engines.
-   - Exposes port `8000` for the WebUI.
-4. **Convenient Local Automation via `Taskfile.yml`**:
-   - `task test`: Runs all unit test suites.
-   - `task lint`: Runs `go vet`.
-   - `task build`: Compiles the binary into `bin/jobstack`.
-   - `task validate`: Quality gate executing test, lint, and build.
-   - `task init`: Configures local git pre-push hooks.
+1. **Host Environment**:
+   - Runs in a minimal Docker container (`deploy/Dockerfile`) with host networking (`network_mode: host`).
+   - Development and MCP workflows operate inside Distrobox (`devbox`, port 2223).
 
-## Examples
+2. **Persistence & Shared Volumes**:
+   - Data directory: `/home/user/.local/share/jobstack` mounted to `/var/lib/jobstack`.
+   - SQLite database (`jobstack.db`) runs with `WAL` mode (`PRAGMA journal_mode = WAL`) and busy timeouts for safe concurrent multi-reader access.
+   - Session store: `/home/user/.config/jobstack` mounted to `/etc/jobstack` (holds `telegram.session`).
 
-### Docker Run Execution
+3. **In-Container Local AI Stack**:
+   - `deploy/entrypoint.sh` starts `llama-server` in router mode on `127.0.0.1:8081` with models in `/var/lib/jobstack/models`:
+     - `laya`: Decision / System 1 NLI model.
+     - `qwen`: Qwen 3.5 0.8B System 2 extraction and ranking model.
+   - The Go daemon starts on `0.0.0.0:8000` exposing WebUI and background ticker loop.
 
-```sh
-docker run -d \
-  --name jobstack \
-  --restart unless-stopped \
-  -p 8000:8000 \
-  -v /var/lib/jobstack:/data \
-  -e JOBSTACK_DATA_DIR=/data \
-  ghcr.io/jheronimus/jobstack:latest
-```
-
-## See Also
-
-- `deploy/Dockerfile`
-- `Taskfile.yml`
+4. **Taskfile Operations (`Taskfile.yml`)**:
+   - `task validate`: Full verification gate (`go test ./...` + `go vet ./...`).
+   - `task remote-update`: Cross-compiles for Linux AMD64, updates binary, and restarts container.
+   - `task remote-status`: Checks container, process, and WebUI status.

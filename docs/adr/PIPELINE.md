@@ -1,67 +1,43 @@
-# Pipeline
+# Vertical Pipeline Architecture
 
 ## Problem
 
-Fragmented pipeline abstractions waste LLM tokens, repeat system prompts on micro-batches,
-leave network requests scattered across stages, produce cross-channel duplicates, and dump massive
-unformatted descriptions into jobs.
+Horizontal pipeline abstractions (`fetch → clean → rank → digest`) forced dissimilar sources into a shared staged queue. This introduced unnecessary intermediate DB states, fragmented error recovery, scattered deduplication logic, and required complex multi-step orchestration for simple ad lifecycles.
 
 ## Solution
 
-Jobstack executes an optimized 5-stage pipeline orchestrated by a unified background dispatcher:
+Jobstack uses deep, source-specific vertical modules (`tg`, `hh`) that orchestrate the full path of a vacancy from ingestion to a clean, scored entry in the `jobs` table.
+
+The background scheduler coordinates only **three core tasks** (plus resume bump):
 
 ```
-[ Telegram / HH ]
-       │ (1. Fetch: Ingest & Unfurl Links)
-       ▼
-   ┌───────┐
-   │  ads  │ (Raw Payloads & Fingerprints)
-   └───┬───┘
-       │ (2. Clean: 100% Offline Normalization)
-       ▼
-   ┌───────┐
-   │ jobs  │ (Unique Structured Vacancies, Body <= 500 chars)
-       └───┬───┘
-       │ (3. Pre-Ranking Deduplication & Source Merge)
-       │ (4. Offline LLM Ranking)
-       ▼
- [ Scored Matches ]
-       │ (5. Delivery)
-       ▼
- ┌───────────┐
- │ Telegram  │ (Daily HTML Telegram Digest + Swiper WebUI)
- └───────────┘
+[ Telegram ]  ──>  tg.Engine:  Ingest → Filter/Scrape → Split → Extract → Dedupe → Rank  ──>  [ jobs ]
+[ HeadHunter] ──>  hh.Engine:  Search → Strip HTML → Dedupe → Rank                     ──>  [ jobs ]
+                                                                                              │
+                                                                                              ▼
+                                                                                     digest.BuildAndDeliver
 ```
 
-### Stage 1: Ingestion & Enrichment (`internal/fetch`)
-- Ingests raw posts from Telegram channels (`fetch/telegram`) and HeadHunter search queries (`fetch/hh`).
-- Computes SHA-256 fingerprint of cleaned raw text for exact repost deduplication.
-- Intercepts HeadHunter links in Telegram posts and unfurls short external vacancy URLs (Notion, Habr, Telegraph, ATS) via headless Chromium / HTTP.
-- All network requests are strictly confined to this stage.
-- Inserts new rows into `ads` table (`ON CONFLICT(id) DO NOTHING`).
+### 1. Telegram Pipeline (`internal/tg`)
+- **Ingestion**: Reads posts via user MTProto session (`gotd/td`) and writes raw payloads to `ads` table.
+- **Pre-LLM Recovery & Deduplication**:
+  - Drops known spam/resumes using regex (`ShouldDrop`).
+  - Purges incomplete/interrupted ads and retries cleanly.
+  - Matches external URLs against existing jobs to prevent duplicate LLM calls.
+- **Link Scraping**: Unfurls short posts containing links (Notion, Telegra.ph, Habr) via `ScrapeWebText`.
+- **Digest Splitting**: Multi-vacancy roundups are decomposed via `llm.SplitDigest` into distinct candidate vacancies referencing the parent ad ID (`tg:channel:msg#idx`).
+- **Extraction & Normalization**: `llm.ExtractJob` converts unstructured text into typed fields (`title`, `company`, `work_mode`, `summary`).
+- **Duplicate Check**: Matches normalized `(Title, Employer)` against recent jobs. On match: appends link to `extra_urls` and skips LLM ranking.
+- **LLM Ranking & Persistence**: Scores role relevance against user rubric via `llm.RankJob` and commits directly to `jobs`.
 
-### Stage 2: Clean (`internal/clean`)
-- Strictly 100% offline: reads `ads`, invokes local LLM server, and writes `jobs`.
-- For HeadHunter postings: extracts clean bullet points (duties & requirements <= 500 chars) directly from payload JSON without LLM calls.
-- For Telegram ads: runs deterministic drop rules (resumes, spam, events), fast System 1 triage (Laya NLI), and System 2 schema normalization (Qwen3.5 0.8B).
-- Persists structured records into `jobs`.
+### 2. HeadHunter Pipeline (`internal/hh`)
+- **Search Ingestion**: Searches public vacancies per configured query and writes raw entries to `ads`.
+- **Pre-LLM Deduplication**: Checks `hh_id` and normalized `(Title, Employer)`. If duplicate: attaches URL and skips LLM.
+- **HTML Cleaning**: Strips tags and unescapes entities from vacancy descriptions (`CleanHTML`).
+- **LLM Ranking & Persistence**: Evaluates relevance via `llm.RankJob` and upserts directly into `jobs`.
 
-### Stage 3: Deduplication & Merge (`internal/db`)
-- Before ranking, checks normalized `(Title, Employer)` across a 14-day window.
-- When duplicates are found (cross-channel posts or multiple regional HH IDs for the same role):
-  - Retains the primary job.
-  - Merges external links into `extra_urls`.
-  - Deletes redundant duplicate records from `jobs`.
-
-### Stage 4: Ranking (`internal/rank`)
-- Evaluates only unique, unranked jobs against target criteria and disqualifiers using System 2 LLM scoring.
-- Prompt size is compact and predictable because descriptions are pre-cleaned (<= 500 chars).
-- Persists numerical score and fit rationale.
-
-### Stage 5: Delivery & Swiper (`internal/digest`, `internal/telegram`, `internal/swiper`)
-- Renders scored jobs (score >= 70%) into the daily Telegram digest with clickable source links.
-- Serves candidate jobs in the Swiper WebUI card deck.
-
-### Unified Dispatcher (`internal/cron`)
-- Background scheduler, WebUI on-demand triggers, and CLI commands all delegate to `cron.Dispatcher`.
-- Guarantees per-task mutual exclusion (`ErrTaskAlreadyRunning`) to prevent concurrency races.
+### 3. Digest Delivery (`internal/digest`)
+- Gathers jobs scored since yesterday matching threshold (`score >= ai_min_score`, default 70%).
+- Sorts strictly by score descending.
+- Deterministically renders compact bullet summaries via Go `text/template`.
+- Splits into message chunks (<=3900 runes) and delivers via Telegram Bot API.

@@ -2,33 +2,31 @@
 
 ## Problem
 
-The legacy database contained 16+ tables handling multi-user state, abandoned features,
-and duplicated columns across migrations.
+Legacy job scrapers suffer from duplicated data, fragile foreign keys, and loss of raw audit history when normalization rules evolve.
 
 ## Solution
 
-Jobstack maintains a minimal single-user SQLite database with **6 tables**:
+Jobstack maintains a minimal single-user SQLite database with unified models defined in `internal/model` and stored across 7 dedicated tables:
 
-### 1. `ads` (Raw Ingestion & Deduplication)
-Stores immutable raw posts from Telegram and HeadHunter.
+### 1. `ads` (Raw Ingestion & Recovery Anchor)
+Every item touched by Jobstack is persisted in `ads` before any LLM call or transformation:
 
 ```sql
 CREATE TABLE IF NOT EXISTS ads (
-    id TEXT PRIMARY KEY,               -- e.g. "tg:1001:50" or "hh:123456"
-    fingerprint TEXT NOT NULL,         -- SHA-256 hash of cleaned text (repost dedup)
+    id TEXT PRIMARY KEY,               -- e.g. "tg:-100123:456" or "hh:123456"
+    fingerprint TEXT NOT NULL,         -- SHA-256 hash of cleaned text
     source TEXT NOT NULL,              -- 'telegram' or 'headhunter'
-    category TEXT NOT NULL DEFAULT '', -- Telegram folder or HH search query
-    payload TEXT NOT NULL,             -- Raw message text / JSON payload
-    published_at TEXT NOT NULL,        -- Post origin timestamp (for retention pruning)
-    processed_at TEXT                  -- NULL when pending, timestamp when normalized
+    hh_id TEXT,                        -- Extracted HH vacancy ID
+    tg_id TEXT,                        -- Extracted TG channel:message ID
+    category TEXT NOT NULL DEFAULT '', -- Telegram folder name or HH search query
+    payload TEXT NOT NULL,             -- Raw message text or API JSON payload
+    published_at TEXT NOT NULL,        -- Original publication timestamp
+    processed_at TEXT                  -- NULL when pending/failed, timestamp when completed
 );
-CREATE INDEX IF NOT EXISTS idx_ads_fingerprint ON ads(fingerprint);
-CREATE INDEX IF NOT EXISTS idx_ads_unprocessed ON ads(processed_at) WHERE processed_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_ads_published_at ON ads(published_at);
 ```
 
-### 2. `jobs` (Normalized Vacancies)
-Stores clean structured vacancy data extracted from raw postings.
+### 2. `jobs` (Normalized & Ranked Vacancies)
+Holds fully cleaned, structured vacancies evaluated by LLM:
 
 ```sql
 CREATE TABLE IF NOT EXISTS jobs (
@@ -36,55 +34,24 @@ CREATE TABLE IF NOT EXISTS jobs (
     title TEXT NOT NULL,
     employer TEXT NOT NULL,
     location TEXT,
-    work_mode TEXT,
+    work_mode TEXT,                    -- remote, hybrid, office
     salary TEXT,
-    body TEXT NOT NULL,
-    score INTEGER,
-    tier TEXT,
-    fit_reason TEXT,
-    ranked_at TEXT
+    body TEXT NOT NULL,                -- Clean 3-5 bullet points of responsibilities
+    score INTEGER,                     -- LLM relevance score (0-100)
+    fit_reason TEXT,                   -- 1-2 sentence evaluation rationale in Russian
+    ranked_at TEXT,
+    extra_urls TEXT DEFAULT ''         -- Comma-separated links from duplicate reposts
 );
 ```
-*(Origin URLs are computed deterministically from `ads_id`)*
 
 ### 3. `digests` (Delivered Digest History)
-Stores historical Telegram digests for WebUI status preview.
+Stores formatted Telegram digest text and delivery status (`delivered`, `pending_delivery`, `failed`).
 
-```sql
-CREATE TABLE IF NOT EXISTS digests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at TEXT NOT NULL,
-    digest_text TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'delivered'
-);
-CREATE INDEX IF NOT EXISTS idx_digests_created_at ON digests(created_at);
-```
+### 4. `schedule` (Scheduler Task Coordination)
+Coordinates background intervals and health statuses for `tg`, `hh`, `digest`, `hh_raise`.
 
-### 4. `settings` (User Configuration & Prompts)
-Unified key-value configuration.
+### 5. `settings` (Runtime Key-Value Store)
+Stores user configuration: `ai_look_for`, `ai_avoid`, `ai_min_score`, `ai_system_prompt`, `telegram_token`, `telegram_chat_id`, `hh_cookies`, `hh_queries`.
 
-```sql
-CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-```
-
-### 5. `schedule` (Task Execution Schedule)
-Defines execution frequency and timing for background tasks.
-
-```sql
-CREATE TABLE IF NOT EXISTS schedule (
-    task_name TEXT PRIMARY KEY,          -- 'fetch', 'digest', 'cleanup'
-    period TEXT NOT NULL,                -- 'daily' or 'every_n_hours'
-    interval_hours INTEGER NOT NULL DEFAULT 1,
-    first_run_time TEXT NOT NULL,        -- '09:00' (time of day)
-    last_run_at TEXT,
-    is_enabled INTEGER NOT NULL DEFAULT 1
-);
-```
-
-## See Also
-
-- `internal/db`
+### 6. `leaderboard` & `bugs`
+Records human verdicts (like/dislike) from the `/swiper` card deck and normalization issue reports.

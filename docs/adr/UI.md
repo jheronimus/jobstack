@@ -1,31 +1,23 @@
-# WebUI
+# WebUI & Card Deck
 
 ## Problem
 
-Single-page conversational narrative views blend configuration, task execution, and status reporting into prose, creating cognitive overload and obscuring accurate operational metrics. Furthermore, Telegram message character limits (4096 chars) truncate digest delivery with "... и еще N вакансий в веб-интерфейсе", requiring a dedicated place to view complete compiled digests.
+Command-line only daemons obscure system health, provide no visual confirmation of digest formatting, and lack a fast feedback loop for evaluating classification quality.
 
 ## Solution
 
-The WebUI uses a clean 5-tab navigation model rendered with Go `html/template` and styled with a lightweight modern dark theme.
+Jobstack provides a server-rendered HTMX WebUI styled with a lightweight modern dark theme:
 
-1. **Tab Structure**:
-   - **Dashboard**: Component health status grid (AI Gateway, Telegram MTProto session, HeadHunter session/automation, Queue and database counts) + Scheduler execution table with on-demand `[▶ Run now]` actions for each pipeline stage.
-   - **Digest**: Full untruncated latest digest reader displaying candidate vacancies grouped by tier (`⭐ Рекомендую`, `👍 Можно рассмотреть`, `📁 На всякий случай`) with role, company, salary, work format, fit reasons, and direct links to source postings. Includes expandable raw Telegram HTML view.
-   - **Telegram**: MTProto client QR code and phone code authentication, monitored channel sources and folders count, Bot token and recipient chat ID settings.
-   - **HeadHunter**: Session cookies, search queries list, resume auto-raise automation controls, and manual execution triggers.
-   - **AI Settings**: Local LLM endpoint, model identifiers (System 1/2), target criteria (look for), disqualifiers (avoid), and minimum digest score threshold.
+1. **Dashboard & Controls (`/`)**:
+   - **Service Health Grid**: Real-time status for AI Gateway, Telegram MTProto, and HeadHunter session.
+   - **Task Dispatcher Controls**: On-demand action buttons with real-time HTMX badge polling for `tg`, `hh`, `digest`, and `hh_raise`.
+   - **Digest Reader**: Complete unclipped preview of the latest generated digest.
+   - **Settings Tabs**: Telegram authentication (QR code / phone login), HeadHunter cookies and search queries, and AI scoring preferences (`ai_look_for`, `ai_avoid`, `ai_min_score`, `ai_system_prompt`).
 
-2. **URL-Based Persistent Navigation**:
-   - Tabs are query-param addressable (`/?tab=dashboard`, `/?tab=digest`, `/?tab=telegram`, `/?tab=headhunter`, `/?tab=settings`), defaulting to `dashboard`.
-   - Browser refresh preserves active tab state.
+2. **Swipeable Card Deck (`/swiper`)**:
+   - Tinder-style swipe interface for fast human judgment on today's scored vacancies.
+   - Hotkeys: `←` / `J` (Reject), `→` / `K` (Save / Like), `B` (Report Normalization Bug), `U` (Undo).
+   - Records human verdicts in `leaderboard` table to measure LLM precision against user ground truth.
 
-3. **Decoupled Digest Pipeline**:
-   - Background tasks (cron/triggers) format the complete untruncated HTML digest and save it to SQLite `digests` store.
-   - Telegram delivery pathway formats a character-bounded version with omitted counters.
-   - WebUI Digest tab displays 100% of the ranked opportunities.
-
-## See Also
-
-- `internal/server`
-- `internal/server/templates`
-- `internal/server/static`
+3. **Persistent URL State**:
+   - Navigation preserves tab state via query parameters (`/?tab=dashboard`, `/?tab=digest`, `/?tab=telegram`, `/?tab=headhunter`, `/?tab=settings`).
