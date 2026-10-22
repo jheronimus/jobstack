@@ -42,8 +42,6 @@ type Post struct {
 	MessageID int64     `json:"message_id"`
 	Text      string    `json:"text"`
 	Date      time.Time `json:"date"`
-	Views     int       `json:"views"`
-	Forwards  int       `json:"forwards"`
 	URL       string    `json:"url"`
 }
 
@@ -317,8 +315,6 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 					MessageID: int64(msg.ID),
 					Text:      text,
 					Date:      time.Unix(int64(msg.Date), 0).UTC(),
-					Views:     msg.Views,
-					Forwards:  msg.Forwards,
 					URL:       postURL,
 				})
 			}
