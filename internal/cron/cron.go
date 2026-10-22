@@ -91,13 +91,15 @@ func (s *Scheduler) Start(ctx context.Context) {
 			// 1. Periodic TG & HH runs (every 1 hour, staggered to avoid LLM contention)
 			if time.Since(lastTGTime) >= 1*time.Hour && !s.disp.IsRunning(TaskHeadHunter) {
 				slog.Info("triggering periodic telegram pipeline")
-				_ = s.disp.Trigger(TaskTelegram)
-				lastTGTime = now
+				if err := s.disp.Trigger(TaskTelegram); err == nil {
+					lastTGTime = now
+				}
 			}
 			if time.Since(lastHHTime) >= 1*time.Hour && !s.disp.IsRunning(TaskTelegram) {
 				slog.Info("triggering periodic headhunter pipeline")
-				_ = s.disp.Trigger(TaskHeadHunter)
-				lastHHTime = now
+				if err := s.disp.Trigger(TaskHeadHunter); err == nil {
+					lastHHTime = now
+				}
 			}
 
 			// 2. HeadHunter Auto-Raise (~every 4 hours with human jitter)

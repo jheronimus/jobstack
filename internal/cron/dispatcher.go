@@ -42,6 +42,7 @@ type Dispatcher struct {
 
 	mu      sync.Mutex
 	running map[string]bool
+	pipeMu  sync.Mutex // serializes AI ingestion pipelines to prevent LLM contention
 }
 
 // NewDispatcher initializes a unified task dispatcher.
@@ -67,11 +68,18 @@ func (d *Dispatcher) Trigger(taskName string) error {
 		d.mu.Unlock()
 		return ErrTaskAlreadyRunning
 	}
+	d.running[taskName] = true
 	d.mu.Unlock()
 
 	go func() {
+		defer func() {
+			d.mu.Lock()
+			delete(d.running, taskName)
+			d.mu.Unlock()
+		}()
+
 		ctx := context.Background()
-		if err := d.Run(ctx, taskName); err != nil && !errors.Is(err, ErrTaskAlreadyRunning) {
+		if err := d.execute(ctx, taskName); err != nil && !errors.Is(err, ErrTaskAlreadyRunning) {
 			slog.Error("dispatched task failed", "task", taskName, "error", err)
 		}
 	}()
@@ -94,6 +102,10 @@ func (d *Dispatcher) Run(ctx context.Context, taskName string) error {
 		d.mu.Unlock()
 	}()
 
+	return d.execute(ctx, taskName)
+}
+
+func (d *Dispatcher) execute(ctx context.Context, taskName string) error {
 	switch taskName {
 	case TaskTelegram, TaskFetchTelegram:
 		return d.runTelegram(ctx)
@@ -113,6 +125,9 @@ func (d *Dispatcher) Run(ctx context.Context, taskName string) error {
 }
 
 func (d *Dispatcher) runTelegram(ctx context.Context) error {
+	d.pipeMu.Lock()
+	defer d.pipeMu.Unlock()
+
 	slog.Info("starting telegram pipeline run")
 	eng := tg.NewEngine(d.st, d.cfg.ConfigDir)
 	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
@@ -122,7 +137,13 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 	count, err := eng.Run(taskCtx, 50)
 	if err != nil {
 		slog.Warn("telegram pipeline error", "error", err)
-		_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, "error", err.Error(), count)
+		status := "error"
+		msg := err.Error()
+		if count > 0 {
+			status = "warning"
+			msg = fmt.Sprintf("+%d вакансий (%s)", count, err.Error())
+		}
+		_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, status, msg, count)
 		return err
 	}
 	status := "success"
@@ -135,6 +156,9 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 }
 
 func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
+	d.pipeMu.Lock()
+	defer d.pipeMu.Unlock()
+
 	slog.Info("starting headhunter pipeline run")
 	eng := hh.NewEngine(d.st)
 	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)

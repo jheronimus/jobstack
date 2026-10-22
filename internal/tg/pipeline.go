@@ -102,6 +102,13 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 		return 0, nil
 	}
 
+	// Skip posts older than 72 hours (stale for daily digest)
+	if !post.Date.IsZero() && time.Since(post.Date) > 72*time.Hour {
+		slog.Debug("telegram ad dropped: stale", "id", post.ID, "date", post.Date)
+		_ = e.st.MarkAdProcessed(ctx, post.ID)
+		return 0, nil
+	}
+
 	text := post.Text
 	extURL := FirstExternalURL(text)
 
