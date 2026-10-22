@@ -78,13 +78,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 				slog.Warn("catchup delivery notice", "error", err)
 			}
 
-			// 1. Periodic TG & HH runs (every 2 hours)
-			if time.Since(lastTGTime) >= 2*time.Hour {
+			// 1. Periodic TG & HH runs (every 1 hour)
+			if time.Since(lastTGTime) >= 1*time.Hour {
 				slog.Info("triggering periodic telegram pipeline")
 				_ = s.disp.Trigger(TaskTelegram)
 				lastTGTime = now
 			}
-			if time.Since(lastHHTime) >= 2*time.Hour {
+			if time.Since(lastHHTime) >= 1*time.Hour {
 				slog.Info("triggering periodic headhunter pipeline")
 				_ = s.disp.Trigger(TaskHeadHunter)
 				lastHHTime = now
