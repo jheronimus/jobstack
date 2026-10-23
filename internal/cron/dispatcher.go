@@ -130,11 +130,11 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 
 	slog.Info("starting telegram pipeline run")
 	eng := tg.NewEngine(d.st, d.cfg.ConfigDir)
-	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
-	count, err := eng.Run(taskCtx, 50)
+	count, err := eng.Run(taskCtx, 20)
 	if err != nil {
 		slog.Warn("telegram pipeline error", "error", err)
 		status := "error"
@@ -161,14 +161,20 @@ func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
 
 	slog.Info("starting headhunter pipeline run")
 	eng := hh.NewEngine(d.st)
-	taskCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
 	count, err := eng.Run(taskCtx, 20)
 	if err != nil {
 		slog.Warn("headhunter pipeline error", "error", err)
-		_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, "error", err.Error(), count)
+		status := "error"
+		msg := err.Error()
+		if count > 0 {
+			status = "warning"
+			msg = fmt.Sprintf("+%d вакансий (%s)", count, err.Error())
+		}
+		_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, status, msg, count)
 		return err
 	}
 	status := "success"
