@@ -109,7 +109,7 @@ func ExtractJob(ctx context.Context, st *db.Store, text string, titleHint, compa
 			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
 	}
 
-	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
+	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company","work_mode","summary"]}`
 
 	resp, err := Prompt(genCtx, st, Request{
 		Type:        TypeJSON,

@@ -82,6 +82,11 @@ func (s *Store) InitSchema(ctx context.Context) error {
 	return initSchema(ctx, s.db)
 }
 
+// DB returns the underlying sql.DB instance for raw queries or migrations.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
 // Close closes the underlying SQLite connection.
 func (s *Store) Close() error {
 	if s.db != nil {
