@@ -85,15 +85,30 @@ func IsJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 }
 
 // ExtractJob extracts normalized title, company, work mode, and summary from raw text.
-func ExtractJob(ctx context.Context, st *db.Store, text string) (*ExtractedJob, error) {
+// When titleHint and companyHint are provided (e.g. from structured platforms like HeadHunter),
+// the model is instructed to focus on work_mode and summary without re-inferring title/company,
+// and the canonical hints are preserved in the returned result.
+func ExtractJob(ctx context.Context, st *db.Store, text string, titleHint, companyHint string) (*ExtractedJob, error) {
 	genCtx, cancelGen := context.WithTimeout(ctx, 150*time.Second)
 	defer cancelGen()
 
-	prompt := fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
-	systemPrompt := "Ты эксперт по анализу вакансий.\n" +
-		"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и краткий маркированный список обязанностей и требований (summary).\n" +
-		"Все текстовые поля пиши на русском языке.\n" +
-		"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+	var prompt string
+	var systemPrompt string
+
+	if titleHint != "" || companyHint != "" {
+		prompt = fmt.Sprintf("Вакансия: %s\nКомпания: %s\n\nТекст описания:\n%s", titleHint, companyHint, text)
+		systemPrompt = "Ты эксперт по анализу вакансий.\n" +
+			"Для указанной вакансии определи формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• ').\n" +
+			"Все текстовые поля пиши на русском языке.\n" +
+			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+	} else {
+		prompt = fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
+		systemPrompt = "Ты эксперт по анализу вакансий.\n" +
+			"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• ').\n" +
+			"Все текстовые поля пиши на русском языке.\n" +
+			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+	}
+
 	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company"]}`
 
 	resp, err := Prompt(genCtx, st, Request{
@@ -119,6 +134,14 @@ func ExtractJob(ctx context.Context, st *db.Store, text string) (*ExtractedJob, 
 	if err := json.Unmarshal([]byte(cleanText), &res); err != nil {
 		return nil, fmt.Errorf("unmarshal extracted job json: %w (raw: %s)", err, cleanText)
 	}
+
+	if titleHint != "" {
+		res.Title = titleHint
+	}
+	if companyHint != "" {
+		res.Company = companyHint
+	}
+
 	return &res, nil
 }
 

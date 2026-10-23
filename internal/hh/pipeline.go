@@ -105,11 +105,22 @@ func (e *Engine) processVacancy(ctx context.Context, v Job, query string) (int, 
 	salary := formatSalary(v.SalaryMin, v.SalaryMax, v.SalaryCurrency)
 	body := CleanHTML(v.Description)
 
+	// Extract work_mode and a clean 5-bullet summary using unified LLM extraction
+	workMode := ""
+	extracted, err := llm.ExtractJob(ctx, e.st, body, v.Title, v.Employer)
+	if err == nil && extracted != nil {
+		if strings.TrimSpace(extracted.Summary) != "" {
+			body = extracted.Summary
+		}
+		workMode = extracted.WorkMode
+	}
+
 	job := model.Job{
 		AdsID:    adID,
 		Title:    v.Title,
 		Employer: v.Employer,
 		Location: v.Location,
+		WorkMode: workMode,
 		Salary:   salary,
 		Body:     body,
 		HHID:     v.ID,

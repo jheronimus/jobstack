@@ -42,12 +42,21 @@ func TestExtractJob(t *testing.T) {
 	defer srv.Close()
 
 	st := setupTestStore(t, srv.URL)
-	extracted, err := llm.ExtractJob(ctx, st, "Ищем Product Manager в Яндекс...")
+	extracted, err := llm.ExtractJob(ctx, st, "Ищем Product Manager в Яндекс...", "", "")
 	if err != nil {
 		t.Fatalf("ExtractJob failed: %v", err)
 	}
 	if extracted.Title != "Product Manager" || extracted.Company != "Yandex" {
 		t.Errorf("unexpected extracted job: %+v", extracted)
+	}
+
+	// Test with hints (preserves provided title and company)
+	hinted, err := llm.ExtractJob(ctx, st, "Описание вакансии...", "Senior PM", "Ozon")
+	if err != nil {
+		t.Fatalf("ExtractJob with hints failed: %v", err)
+	}
+	if hinted.Title != "Senior PM" || hinted.Company != "Ozon" || hinted.WorkMode != "remote" {
+		t.Errorf("unexpected hinted job: %+v", hinted)
 	}
 }
 

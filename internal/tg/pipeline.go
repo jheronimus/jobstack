@@ -133,7 +133,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 					continue
 				}
 
-				extracted, err := llm.ExtractJob(ctx, e.st, v.Text)
+				extracted, err := llm.ExtractJob(ctx, e.st, v.Text, "", "")
 				if err != nil {
 					continue
 				}
@@ -185,7 +185,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 		return 0, nil
 	}
 
-	extracted, err := llm.ExtractJob(ctx, e.st, text)
+	extracted, err := llm.ExtractJob(ctx, e.st, text, "", "")
 	if err != nil {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil

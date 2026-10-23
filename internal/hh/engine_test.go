@@ -28,6 +28,13 @@ func TestCleanHTML(t *testing.T) {
 	if got != expected {
 		t.Errorf("CleanHTML(%q) = %q; want %q", input, got, expected)
 	}
+
+	listInput := `<p>Обязанности:</p><ul><li>Разработка стратегии</li><li>Аналитика</li></ul>`
+	listExpected := "Обязанности:\n• Разработка стратегии\n• Аналитика"
+	listGot := hh.CleanHTML(listInput)
+	if listGot != listExpected {
+		t.Errorf("CleanHTML list = %q; want %q", listGot, listExpected)
+	}
 }
 
 func TestEngine_EmptySearch(t *testing.T) {

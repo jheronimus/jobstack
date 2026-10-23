@@ -30,8 +30,11 @@ var (
 	actionableBtnRe   = regexp.MustCompile(`data-qa="resume-update-button"|Поднять в поиске`)
 	vacancyLinkRegex  = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
 	jsonLDScriptRegex = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	brTagRegex        = regexp.MustCompile(`(?i)<br\s*/?>`)
+	pCloseRegex       = regexp.MustCompile(`(?i)</p>`)
+	liTagRegex        = regexp.MustCompile(`(?i)<li[^>]*>`)
 	htmlTagRegex      = regexp.MustCompile(`<[^>]*>`)
-	whitespaceRegex   = regexp.MustCompile(`\s+`)
+	whitespaceRegex   = regexp.MustCompile(`[ \t\r\f\v]+`)
 )
 
 // Job represents a vacancy retrieved from HeadHunter.
@@ -499,10 +502,21 @@ func extractJobPosting(vacancyID, pageHTML string) (*Job, error) {
 	return nil, fmt.Errorf("no JobPosting schema found for vacancy %s", vacancyID)
 }
 
-// CleanHTML strips HTML tags, unescapes entities, and normalizes whitespace.
+// CleanHTML strips HTML tags, unescapes entities, and normalizes line breaks and whitespace.
 func CleanHTML(raw string) string {
-	noTags := htmlTagRegex.ReplaceAllString(raw, " ")
-	unescaped := html.UnescapeString(noTags)
-	return strings.TrimSpace(whitespaceRegex.ReplaceAllString(unescaped, " "))
+	s := brTagRegex.ReplaceAllString(raw, "\n")
+	s = pCloseRegex.ReplaceAllString(s, "\n\n")
+	s = liTagRegex.ReplaceAllString(s, "\n• ")
+	s = htmlTagRegex.ReplaceAllString(s, " ")
+	s = html.UnescapeString(s)
+
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		trimmed := strings.TrimSpace(whitespaceRegex.ReplaceAllString(line, " "))
+		if trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
