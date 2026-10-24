@@ -31,7 +31,79 @@ const (
 	DefaultAppID      = 2040
 	DefaultAppHash    = "b18441a1ff607e10a989891a5462e627"
 	DefaultBotBaseURL = "https://api.telegram.org"
+
+	// DefaultRPCTimeout bounds a single MTProto request. Telegram silently
+	// drops responses from rate-limited sessions, so without a per-request
+	// deadline one black-holed call stalls the pipeline until the run
+	// deadline expires.
+	DefaultRPCTimeout = 30 * time.Second
+	// FloodWaitBudget is the longest server-requested FLOOD_WAIT we honor
+	// with a sleep-and-retry. Longer waits abort the run so the next
+	// scheduled attempt retries instead of burning the whole budget asleep.
+	FloodWaitBudget = 90 * time.Second
+	// channelPace throttles consecutive channel history fetches to ease
+	// server-side rate limiting of the account.
+	channelPace = 1 * time.Second
 )
+
+// ErrFloodWaitExceeded reports a FLOOD_WAIT longer than FloodWaitBudget.
+var ErrFloodWaitExceeded = errors.New("telegram flood wait exceeds fetch budget")
+
+// FloodWaitAction tells the fetch loop how to react to a FLOOD_WAIT error.
+type FloodWaitAction int
+
+const (
+	// FloodWaitRetry sleeps the requested duration, then retries once.
+	FloodWaitRetry FloodWaitAction = iota
+	// FloodWaitAbort gives up on the whole run: the wait is account-wide,
+	// so grinding through remaining channels is pointless.
+	FloodWaitAbort
+)
+
+// PlanFloodWait maps a server-requested FLOOD_WAIT duration to an action.
+func PlanFloodWait(wait time.Duration) FloodWaitAction {
+	if wait > FloodWaitBudget {
+		return FloodWaitAbort
+	}
+	return FloodWaitRetry
+}
+
+// HistoryInvoke issues one messages.getHistory request.
+type HistoryInvoke func(ctx context.Context) (tg.MessagesMessagesClass, error)
+
+// FetchHistory runs one channel history request under a per-RPC deadline,
+// retrying once after a budgeted FLOOD_WAIT. Waits beyond FloodWaitBudget
+// return an error wrapping ErrFloodWaitExceeded.
+func FetchHistory(ctx context.Context, rpcTimeout time.Duration, invoke HistoryInvoke) (tg.MessagesMessagesClass, error) {
+	history, err := invokeRPC(ctx, rpcTimeout, invoke)
+	if err == nil {
+		return history, nil
+	}
+
+	wait, ok := tgerr.AsFloodWait(err)
+	if !ok {
+		return nil, err
+	}
+	slog.Info("telegram flood wait encountered, backing off", "duration", wait)
+	if PlanFloodWait(wait) == FloodWaitAbort {
+		return nil, fmt.Errorf("%w: %s", ErrFloodWaitExceeded, wait)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(wait):
+	}
+	return invokeRPC(ctx, rpcTimeout, invoke)
+}
+
+func invokeRPC[T any](ctx context.Context, rpcTimeout time.Duration, invoke func(context.Context) (T, error)) (T, error) {
+	if rpcTimeout <= 0 {
+		rpcTimeout = DefaultRPCTimeout
+	}
+	rpcCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	return invoke(rpcCtx)
+}
 
 // Post represents a single raw post retrieved from a Telegram channel.
 type Post struct {
@@ -217,17 +289,18 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var fetchErr error
 	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
 		defer cancel()
 		api := tgClient.API()
 
-		dialogs, err := api.MessagesGetDialogs(ctx, &tg.MessagesGetDialogsRequest{
-			OffsetPeer: &tg.InputPeerEmpty{},
-			Limit:      100,
+		dialogs, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (tg.MessagesDialogsClass, error) {
+			return api.MessagesGetDialogs(rpcCtx, &tg.MessagesGetDialogsRequest{
+				OffsetPeer: &tg.InputPeerEmpty{},
+				Limit:      100,
+			})
 		})
 		if err != nil {
-			slog.Warn("failed to load telegram dialogs", "error", err)
+			return fmt.Errorf("load telegram dialogs: %w", err)
 		}
 
 		type targetChannel struct {
@@ -240,31 +313,30 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 		var targets []targetChannel
 		seenChannels := make(map[int64]bool)
 
-		if dialogs != nil {
-			var chats []tg.ChatClass
-			switch d := dialogs.(type) {
-			case *tg.MessagesDialogs:
-				chats = d.Chats
-			case *tg.MessagesDialogsSlice:
-				chats = d.Chats
-			}
+		var chats []tg.ChatClass
+		switch d := dialogs.(type) {
+		case *tg.MessagesDialogs:
+			chats = d.Chats
+		case *tg.MessagesDialogsSlice:
+			chats = d.Chats
+		}
 
-			for _, chat := range chats {
-				if ch, ok := chat.(*tg.Channel); ok {
-					if !seenChannels[ch.ID] {
-						seenChannels[ch.ID] = true
-						targets = append(targets, targetChannel{
-							ID:         ch.ID,
-							AccessHash: ch.AccessHash,
-							Title:      ch.Title,
-							Category:   "telegram",
-						})
-					}
+		for _, chat := range chats {
+			if ch, ok := chat.(*tg.Channel); ok {
+				if !seenChannels[ch.ID] {
+					seenChannels[ch.ID] = true
+					targets = append(targets, targetChannel{
+						ID:         ch.ID,
+						AccessHash: ch.AccessHash,
+						Title:      ch.Title,
+						Category:   "telegram",
+					})
 				}
 			}
 		}
 
 		// 2. Fetch history for each target channel
+		failedChannels := 0
 		for _, target := range targets {
 			select {
 			case <-ctx.Done():
@@ -272,29 +344,20 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 			default:
 			}
 
-			history, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
-				Peer: &tg.InputPeerChannel{
-					ChannelID:  target.ID,
-					AccessHash: target.AccessHash,
-				},
-				Limit: limitPerChannel,
-			})
-			if d, ok := tgerr.AsFloodWait(err); ok {
-				slog.Info("telegram flood wait encountered, backing off", "duration", d)
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(d):
-				}
-				history, err = api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
+			history, err := FetchHistory(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (tg.MessagesMessagesClass, error) {
+				return api.MessagesGetHistory(rpcCtx, &tg.MessagesGetHistoryRequest{
 					Peer: &tg.InputPeerChannel{
 						ChannelID:  target.ID,
 						AccessHash: target.AccessHash,
 					},
 					Limit: limitPerChannel,
 				})
+			})
+			if errors.Is(err, ErrFloodWaitExceeded) {
+				return err
 			}
 			if err != nil {
+				failedChannels++
 				slog.Warn("failed to fetch telegram channel history", "channel_id", target.ID, "error", err)
 				continue
 			}
@@ -338,15 +401,24 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 				})
 			}
 
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(channelPace):
+			}
+		}
+
+		slog.Info("telegram fetch completed",
+			"channels", len(targets),
+			"failed", failedChannels,
+			"posts", len(posts))
+		if len(targets) > 0 && failedChannels == len(targets) {
+			return fmt.Errorf("all %d telegram channel fetches failed", len(targets))
 		}
 
 		return nil
 	})
 
-	if fetchErr != nil {
-		return nil, fetchErr
-	}
 	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
 		err = nil
 	}
