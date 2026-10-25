@@ -205,3 +205,21 @@ func TestJitterPaceStaysInBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitEligibleChannels(t *testing.T) {
+	fetched := map[int64]int{1: 3, 2: 5, 3: 0, 4: 2}
+	// Channel 2 missed two posts (interrupted mid-run); channel 4 had a
+	// processing failure on one post. Neither may advance its watermark.
+	processed := map[int64]int{1: 3, 2: 3, 3: 0, 4: 1}
+
+	eligible := tg.CommitEligibleChannels(fetched, processed)
+	if len(eligible) != 2 || eligible[0] != 1 || eligible[1] != 3 {
+		t.Fatalf("eligible = %v, want [1 3]", eligible)
+	}
+}
+
+func TestCommitEligibleChannels_EmptyRun(t *testing.T) {
+	if got := tg.CommitEligibleChannels(nil, nil); len(got) != 0 {
+		t.Fatalf("eligible = %v, want empty", got)
+	}
+}

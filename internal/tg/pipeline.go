@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,32 +54,69 @@ func (e *Engine) Run(ctx context.Context, limitPerChannel int) (int, error) {
 	}
 
 	savedCount := 0
-	runClean := true
+	fetchedPerChannel := make(map[int64]int)
+	processedPerChannel := make(map[int64]int)
+	for _, post := range posts {
+		fetchedPerChannel[post.ChannelID]++
+	}
+
 	for _, post := range posts {
 		if ctx.Err() != nil {
-			return savedCount, ctx.Err()
+			break
 		}
 
 		n, err := e.processPost(ctx, post)
 		if err != nil {
-			runClean = false
 			slog.Warn("process telegram post failed", "post_id", post.ID, "error", err)
 			continue
 		}
+		processedPerChannel[post.ChannelID]++
 		savedCount += n
 	}
 
-	// Commit watermarks only after a fully successful run; interrupted or
-	// failing runs replay their fetch window next time (dedup absorbs it).
-	if runClean && ctx.Err() == nil {
-		for channelID, messageID := range cursors {
-			if err := e.st.SaveLastMessageID(ctx, channelID, messageID); err != nil {
-				slog.Warn("save channel watermark failed", "channel_id", channelID, "error", err)
-			}
+	// Commit a channel's watermark once every fetched post of that channel
+	// has been processed, even when the run was interrupted partway: posts
+	// are newest-first per channel, so a partially processed channel must
+	// replay its whole window or the unprocessed tail would be skipped.
+	committed := 0
+	commitCtx, cancelCommit := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelCommit()
+	for _, channelID := range CommitEligibleChannels(fetchedPerChannel, processedPerChannel) {
+		messageID, ok := cursors[channelID]
+		if !ok {
+			continue
 		}
+		if err := e.st.SaveLastMessageID(commitCtx, channelID, messageID); err != nil {
+			slog.Warn("save channel watermark failed", "channel_id", channelID, "error", err)
+			continue
+		}
+		committed++
+	}
+	if len(cursors) > 0 {
+		slog.Info("telegram watermarks committed",
+			"channels_committed", committed,
+			"channels_pending", len(cursors)-committed)
 	}
 
+	if ctx.Err() != nil {
+		return savedCount, ctx.Err()
+	}
 	return savedCount, nil
+}
+
+// CommitEligibleChannels returns channels whose every fetched post was
+// processed. Only those may advance their watermark: posts arrive
+// newest-first per channel, so a partially processed channel must replay
+// its whole window or its unprocessed tail would be skipped forever.
+func CommitEligibleChannels(fetched, processed map[int64]int) []int64 {
+	var eligible []int64
+	for channelID, total := range fetched {
+		if processed[channelID] == total {
+			eligible = append(eligible, channelID)
+		}
+	}
+	slices.Sort(eligible)
+	return eligible
 }
 
 func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
