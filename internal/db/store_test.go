@@ -708,5 +708,39 @@ func TestInitSchema_ExplicitCall(t *testing.T) {
 	}
 }
 
+func TestChannelWatermarks_Roundtrip(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
 
+	ids, err := st.LastMessageIDs(ctx)
+	if err != nil {
+		t.Fatalf("LastMessageIDs on empty store: %v", err)
+	}
+	if len(ids) != 0 {
+		t.Fatalf("expected empty watermark map, got %v", ids)
+	}
 
+	if err := st.SaveLastMessageID(ctx, 1001, 500); err != nil {
+		t.Fatalf("SaveLastMessageID: %v", err)
+	}
+	if err := st.SaveLastMessageID(ctx, 1002, 900); err != nil {
+		t.Fatalf("SaveLastMessageID: %v", err)
+	}
+	if err := st.SaveLastMessageID(ctx, 1001, 650); err != nil {
+		t.Fatalf("SaveLastMessageID upsert: %v", err)
+	}
+
+	ids, err = st.LastMessageIDs(ctx)
+	if err != nil {
+		t.Fatalf("LastMessageIDs: %v", err)
+	}
+	want := map[int64]int64{1001: 650, 1002: 900}
+	if len(ids) != len(want) {
+		t.Fatalf("watermark map = %v, want %v", ids, want)
+	}
+	for ch, id := range want {
+		if ids[ch] != id {
+			t.Fatalf("watermark for channel %d = %d, want %d", ch, ids[ch], id)
+		}
+	}
+}

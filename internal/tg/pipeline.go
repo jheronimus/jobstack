@@ -47,12 +47,13 @@ func (e *Engine) Run(ctx context.Context, limitPerChannel int) (int, error) {
 		SessionPath: sessionPath,
 	}
 
-	posts, err := client.FetchPosts(ctx, limitPerChannel)
+	posts, cursors, err := client.FetchPosts(ctx, limitPerChannel, e.st)
 	if err != nil {
 		return 0, fmt.Errorf("fetch telegram posts: %w", err)
 	}
 
 	savedCount := 0
+	runClean := true
 	for _, post := range posts {
 		if ctx.Err() != nil {
 			return savedCount, ctx.Err()
@@ -60,10 +61,21 @@ func (e *Engine) Run(ctx context.Context, limitPerChannel int) (int, error) {
 
 		n, err := e.processPost(ctx, post)
 		if err != nil {
+			runClean = false
 			slog.Warn("process telegram post failed", "post_id", post.ID, "error", err)
 			continue
 		}
 		savedCount += n
+	}
+
+	// Commit watermarks only after a fully successful run; interrupted or
+	// failing runs replay their fetch window next time (dedup absorbs it).
+	if runClean && ctx.Err() == nil {
+		for channelID, messageID := range cursors {
+			if err := e.st.SaveLastMessageID(ctx, channelID, messageID); err != nil {
+				slog.Warn("save channel watermark failed", "channel_id", channelID, "error", err)
+			}
+		}
 	}
 
 	return savedCount, nil

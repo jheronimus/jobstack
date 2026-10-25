@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,9 +42,6 @@ const (
 	// with a sleep-and-retry. Longer waits abort the run so the next
 	// scheduled attempt retries instead of burning the whole budget asleep.
 	FloodWaitBudget = 90 * time.Second
-	// channelPace throttles consecutive channel history fetches to ease
-	// server-side rate limiting of the account.
-	channelPace = 1 * time.Second
 )
 
 // ErrFloodWaitExceeded reports a FLOOD_WAIT longer than FloodWaitBudget.
@@ -70,6 +68,14 @@ func PlanFloodWait(wait time.Duration) FloodWaitAction {
 
 // HistoryInvoke issues one messages.getHistory request.
 type HistoryInvoke func(ctx context.Context) (tg.MessagesMessagesClass, error)
+
+// Watermarks stores per-channel incremental fetch positions (highest message
+// ID already ingested). Implementations must tolerate replay: cursors are
+// committed only after a run fully succeeds, so interrupted runs re-fetch.
+type Watermarks interface {
+	LastMessageIDs(ctx context.Context) (map[int64]int64, error)
+	SaveLastMessageID(ctx context.Context, channelID, messageID int64) error
+}
 
 // FetchHistory runs one channel history request under a per-RPC deadline,
 // retrying once after a budgeted FLOOD_WAIT. Waits beyond FloodWaitBudget
@@ -256,19 +262,30 @@ func (c *Client) Auth(ctx context.Context) error {
 	return err
 }
 
-// FetchPosts connects to Telegram via MTProto and fetches recent posts.
-func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, error) {
+// FetchPosts connects to Telegram via MTProto and fetches posts newer than
+// the per-channel watermarks. It returns the posts plus the per-channel
+// highest fetched message IDs; the caller commits them as new watermarks
+// only after the posts are fully processed.
+func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int, wm Watermarks) ([]Post, map[int64]int64, error) {
 	if limitPerChannel <= 0 {
 		limitPerChannel = 50
 	}
 
 	if c.SessionPath == "" {
-		return nil, errors.New("cannot fetch telegram posts: session path not configured")
+		return nil, nil, errors.New("cannot fetch telegram posts: session path not configured")
 	}
+
+	var watermarks map[int64]int64
 
 	storage, err := c.buildSessionStorage(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if wm != nil {
+		watermarks, err = wm.LastMessageIDs(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load channel watermarks: %w", err)
+		}
 	}
 
 	appID := c.AppID
@@ -285,6 +302,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 	})
 
 	var posts []Post
+	cursors := make(map[int64]int64)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -335,7 +353,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 			}
 		}
 
-		// 2. Fetch history for each target channel
+		// 2. Fetch only messages newer than each channel's watermark.
 		failedChannels := 0
 		for _, target := range targets {
 			select {
@@ -344,6 +362,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 			default:
 			}
 
+			minID := watermarks[target.ID]
 			history, err := FetchHistory(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (tg.MessagesMessagesClass, error) {
 				return api.MessagesGetHistory(rpcCtx, &tg.MessagesGetHistoryRequest{
 					Peer: &tg.InputPeerChannel{
@@ -351,6 +370,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 						AccessHash: target.AccessHash,
 					},
 					Limit: limitPerChannel,
+					MinID: int(minID),
 				})
 			})
 			if errors.Is(err, ErrFloodWaitExceeded) {
@@ -372,39 +392,16 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 				msgs = h.Messages
 			}
 
-			for _, m := range msgs {
-				msg, ok := m.(*tg.Message)
-				if !ok || strings.TrimSpace(msg.Message) == "" {
-					continue
-				}
-
-				text := msg.Message
-				for _, ent := range msg.Entities {
-					if textURL, ok := ent.(*tg.MessageEntityTextURL); ok && textURL.URL != "" {
-						if !strings.Contains(text, textURL.URL) {
-							text += "\n" + textURL.URL
-						}
-					}
-				}
-
-				postID := fmt.Sprintf("tg:%d:%d", target.ID, msg.ID)
-				postURL := fmt.Sprintf("https://t.me/c/%d/%d", target.ID, msg.ID)
-
-				posts = append(posts, Post{
-					ID:        postID,
-					ChannelID: target.ID,
-					Category:  target.Category,
-					MessageID: int64(msg.ID),
-					Text:      text,
-					Date:      time.Unix(int64(msg.Date), 0).UTC(),
-					URL:       postURL,
-				})
+			channelPosts, maxID := PostsFromMessages(target.ID, msgs, minID)
+			if maxID > minID {
+				cursors[target.ID] = maxID
 			}
+			posts = append(posts, channelPosts...)
 
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(channelPace):
+			case <-time.After(JitterPace()):
 			}
 		}
 
@@ -423,10 +420,60 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int) ([]Post, e
 		err = nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("telegram mtproto run: %w", err)
+		return nil, nil, fmt.Errorf("telegram mtproto run: %w", err)
 	}
 
-	return posts, nil
+	return posts, cursors, nil
+}
+
+// JitterPace returns a randomized delay between channel fetches; a fixed
+// rhythm reads as bot traffic to server-side rate limiters.
+func JitterPace() time.Duration {
+	return time.Duration(1000+rand.Int64N(2000)) * time.Millisecond
+}
+
+// PostsFromMessages converts channel messages into posts, keeping only
+// messages above the channel watermark, and reports the highest message ID
+// seen. The ID filter also drops pinned old messages the server may return
+// despite MinID.
+func PostsFromMessages(channelID int64, msgs []tg.MessageClass, minID int64) ([]Post, int64) {
+	var posts []Post
+	maxID := minID
+	for _, m := range msgs {
+		msg, ok := m.(*tg.Message)
+		if !ok {
+			continue
+		}
+		if int64(msg.ID) > maxID {
+			maxID = int64(msg.ID)
+		}
+		if int64(msg.ID) <= minID || strings.TrimSpace(msg.Message) == "" {
+			continue
+		}
+
+		text := msg.Message
+		for _, ent := range msg.Entities {
+			if textURL, ok := ent.(*tg.MessageEntityTextURL); ok && textURL.URL != "" {
+				if !strings.Contains(text, textURL.URL) {
+					text += "\n" + textURL.URL
+				}
+			}
+		}
+
+		postID := fmt.Sprintf("tg:%d:%d", channelID, msg.ID)
+		postURL := fmt.Sprintf("https://t.me/c/%d/%d", channelID, msg.ID)
+
+		posts = append(posts, Post{
+			ID:        postID,
+			ChannelID: channelID,
+			Category:  "telegram",
+			MessageID: int64(msg.ID),
+			Text:      text,
+			Date:      time.Unix(int64(msg.Date), 0).UTC(),
+			URL:       postURL,
+		})
+	}
+	return posts, maxID
 }
 
 // Send delivers a text message to the configured ChatID via Telegram Bot API with HTML parse mode.

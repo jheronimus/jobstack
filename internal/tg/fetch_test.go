@@ -3,12 +3,14 @@ package tg_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	gotd "github.com/gotd/td/tg"
 	"github.com/gotd/td/tgerr"
 
+	"jobstack/internal/db"
 	"jobstack/internal/tg"
 )
 
@@ -135,5 +137,71 @@ func TestFetchHistoryPassesRPCTimeoutToInvoke(t *testing.T) {
 	})
 	if !gotDeadline {
 		t.Fatal("invoke received a context without deadline")
+	}
+}
+
+// db.Store must satisfy the incremental fetch watermark contract.
+var _ tg.Watermarks = (*db.Store)(nil)
+
+func TestPostsFromMessages_WatermarkFiltering(t *testing.T) {
+	msgs := []gotd.MessageClass{
+		&gotd.Message{ID: 98, Message: "old pinned post"}, // at-or-below watermark: dropped
+		&gotd.MessageService{ID: 99},                      // not a message: ignored
+		&gotd.Message{ID: 100, Message: "   "},            // empty text: dropped but advances max
+		&gotd.Message{ID: 101, Message: "Product Lead, remote"},
+		&gotd.Message{
+			ID:      102,
+			Message: "vacancy digest",
+			Entities: []gotd.MessageEntityClass{
+				&gotd.MessageEntityTextURL{Length: 6, URL: "https://example.com/jobs"},
+			},
+		},
+	}
+
+	posts, maxID := tg.PostsFromMessages(777, msgs, 98)
+	if maxID != 102 {
+		t.Fatalf("maxID = %d, want 102 (must advance past empty-text messages)", maxID)
+	}
+	if len(posts) != 2 {
+		t.Fatalf("posts = %d, want 2", len(posts))
+	}
+	if posts[0].ID != "tg:777:101" || posts[0].MessageID != 101 {
+		t.Fatalf("first post = %+v, want message 101", posts[0])
+	}
+	if posts[0].Category != "telegram" || posts[0].ChannelID != 777 {
+		t.Fatalf("post metadata wrong: %+v", posts[0])
+	}
+	if !strings.Contains(posts[1].Text, "https://example.com/jobs") {
+		t.Fatalf("text URL entity not appended: %q", posts[1].Text)
+	}
+}
+
+func TestPostsFromMessages_AllOldOrEmpty(t *testing.T) {
+	msgs := []gotd.MessageClass{
+		&gotd.Message{ID: 50, Message: "old"},
+		&gotd.Message{ID: 51, Message: ""},
+	}
+	posts, maxID := tg.PostsFromMessages(1, msgs, 50)
+	if len(posts) != 0 {
+		t.Fatalf("posts = %d, want 0", len(posts))
+	}
+	if maxID != 51 {
+		t.Fatalf("maxID = %d, want 51", maxID)
+	}
+}
+
+func TestPostsFromMessages_EmptyInputKeepsWatermark(t *testing.T) {
+	posts, maxID := tg.PostsFromMessages(1, nil, 500)
+	if len(posts) != 0 || maxID != 500 {
+		t.Fatalf("posts=%d maxID=%d, want 0/500 (watermark must not regress)", len(posts), maxID)
+	}
+}
+
+func TestJitterPaceStaysInBounds(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		d := tg.JitterPace()
+		if d < time.Second || d >= 3*time.Second {
+			t.Fatalf("jitter pace %s outside [1s, 3s)", d)
+		}
 	}
 }

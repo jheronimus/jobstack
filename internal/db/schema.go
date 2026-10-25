@@ -80,6 +80,12 @@ CREATE TABLE IF NOT EXISTS bugs (
     note TEXT NOT NULL,
     filed_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS channel_state (
+    channel_id INTEGER PRIMARY KEY,
+    last_message_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
 `
 
 func initSchema(ctx context.Context, db *sql.DB) error {
