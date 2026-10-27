@@ -54,5 +54,5 @@ Enforces `go test ./...` and `go vet ./...`. Wired locally to `pre-push` hook vi
 **No markdown file (`docs/*.md`, `AGENTS.md`) may exceed 5 KB.** If a document crosses that threshold, stop, notify the user, and plan a split before adding content.
 
 ### Layout rules
-- `cmd/jobstack/` contains application entrypoint (`main.go`).
+- `main.go` at repository root contains application entrypoint.
 - `internal/` contains domain packages communicating via public APIs.
