@@ -2,9 +2,13 @@ package hh_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"jobstack/internal/hh"
 )
@@ -144,5 +148,96 @@ func TestClient_RaiseSuccess(t *testing.T) {
 	}
 	if res.Raised != 1 || raisedCount != 1 {
 		t.Errorf("expected 1 raised resume, got res.Raised=%d raisedCount=%d", res.Raised, raisedCount)
+	}
+}
+
+func TestClient_Raise_EmbeddedState(t *testing.T) {
+	raisedResumes := []string{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/applicant/my_resumes":
+			// Simulates HeadHunter HTML page with embedded HTML-escaped JSON state
+			htmlPayload := `<html><body>
+				<div data-state="&#34;applicantResumes&#34;:[{&#34;_attributes&#34;:{&#34;hash&#34;:&#34;hash-1&#34;,&#34;canTouch&#34;:true,&#34;nextTouchAt&#34;:0}},{&#34;_attributes&#34;:{&#34;hash&#34;:&#34;hash-2&#34;,&#34;canTouch&#34;:false,&#34;nextTouchAt&#34;:9999999999999}}]}"></div>
+			</body></html>`
+			_, _ = w.Write([]byte(htmlPayload))
+		case "/applicant/resumes/touch":
+			resID := r.URL.Query().Get("resume")
+			raisedResumes = append(raisedResumes, resID)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	client := hh.NewWithBaseURL(ts.URL, "token=1; _xsrf=csrf999")
+	client.FastSleep = true
+
+	res, err := client.RaiseCVs(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if res.Discovered != 2 {
+		t.Errorf("expected 2 discovered, got %d", res.Discovered)
+	}
+	if res.Actionable != 1 {
+		t.Errorf("expected 1 actionable, got %d", res.Actionable)
+	}
+	if res.Raised != 1 {
+		t.Errorf("expected 1 raised, got %d", res.Raised)
+	}
+	if len(raisedResumes) != 1 || raisedResumes[0] != "hash-1" {
+		t.Errorf("unexpected raised resumes: %v", raisedResumes)
+	}
+}
+
+func TestClient_Raise_AllActiveAdaptive(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/applicant/my_resumes" {
+			// 1 hour in the future
+			futureMs := time.Now().Add(1 * time.Hour).UnixMilli()
+			htmlPayload := fmt.Sprintf(`<html><body>
+				<div data-state="&#34;applicantResumes&#34;:[{&#34;_attributes&#34;:{&#34;hash&#34;:&#34;hash-1&#34;,&#34;canTouch&#34;:false,&#34;nextTouchAt&#34;:%d}}]}"></div>
+			</body></html>`, futureMs)
+			_, _ = w.Write([]byte(htmlPayload))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	client := hh.NewWithBaseURL(ts.URL, "token=1; _xsrf=csrf999")
+	client.FastSleep = true
+
+	res, err := client.RaiseCVs(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if res.Discovered != 1 || res.Actionable != 0 || res.Raised != 0 {
+		t.Errorf("unexpected counts: %+v", res)
+	}
+	if res.NextTouchIn <= 0 {
+		t.Errorf("expected NextTouchIn > 0, got %v", res.NextTouchIn)
+	}
+	if !strings.Contains(res.Message, "Ближайшее поднятие через") {
+		t.Errorf("expected adaptive message, got: %s", res.Message)
+	}
+}
+
+func TestClient_Raise_SessionExpired(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer ts.Close()
+
+	client := hh.NewWithBaseURL(ts.URL, "token=expired")
+	client.FastSleep = true
+
+	_, err := client.RaiseCVs(context.Background())
+	if !errors.Is(err, hh.ErrSessionExpired) {
+		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 }

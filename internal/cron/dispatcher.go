@@ -217,6 +217,10 @@ func (d *Dispatcher) RunHHRaise(ctx context.Context) (*hh.RaiseResult, error) {
 	res, err := hh.New(cookies).RaiseCVs(taskCtx)
 	now := time.Now().UTC()
 	if err != nil {
+		if errors.Is(err, hh.ErrSessionExpired) {
+			_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, "warning", "Сессия истекла (обновите cookies)", 0)
+			return nil, nil
+		}
 		_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, "error", err.Error(), 0)
 		return nil, fmt.Errorf("hh raise resumes: %w", err)
 	}
@@ -224,7 +228,7 @@ func (d *Dispatcher) RunHHRaise(ctx context.Context) (*hh.RaiseResult, error) {
 		return nil, nil
 	}
 	status := "success"
-	if res.Raised == 0 {
+	if res.Actionable > 0 && res.Raised == 0 {
 		status = "warning"
 	}
 	_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, status, res.Message, res.Raised)
