@@ -27,12 +27,6 @@ const (
 	TaskHeadHunter = "hh"
 	TaskDigest     = "digest"
 	TaskHHRaise    = "hh_raise"
-
-	// Legacy aliases
-	TaskFetchTelegram   = "fetch_telegram"
-	TaskFetchHeadHunter = "fetch_headhunter"
-	TaskFilter          = "filter"
-	TaskRank            = "rank"
 )
 
 // Dispatcher coordinates background task execution with per-task mutual exclusion.
@@ -107,18 +101,15 @@ func (d *Dispatcher) Run(ctx context.Context, taskName string) error {
 
 func (d *Dispatcher) execute(ctx context.Context, taskName string) error {
 	switch taskName {
-	case TaskTelegram, TaskFetchTelegram:
+	case TaskTelegram:
 		return d.runTelegram(ctx)
-	case TaskHeadHunter, TaskFetchHeadHunter:
+	case TaskHeadHunter:
 		return d.runHeadHunter(ctx)
 	case TaskDigest:
 		return d.runDigest(ctx)
 	case TaskHHRaise:
 		_, err := d.RunHHRaise(ctx)
 		return err
-	case TaskFilter, TaskRank:
-		slog.Info("task superseded by vertical pipeline", "task", taskName)
-		return nil
 	default:
 		return fmt.Errorf("%w: %s", ErrUnknownTask, taskName)
 	}

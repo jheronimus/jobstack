@@ -1,6 +1,7 @@
 package mcp_test
 
 import (
+	"jobstack/internal/model"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -105,7 +106,7 @@ func TestGetJobsAndGetJob(t *testing.T) {
 
 	// Seed dummy ad and job
 	now := time.Now().UTC()
-	rawAd := db.RawAd{
+	rawAd := model.RawAd{
 		ID:          "hh:99999",
 		Fingerprint: "fp99999",
 		Source:      "headhunter",
@@ -115,11 +116,11 @@ func TestGetJobsAndGetJob(t *testing.T) {
 		PublishedAt: now,
 		ProcessedAt: &now,
 	}
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{rawAd}); err != nil {
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{rawAd}); err != nil {
 		t.Fatalf("seed raw ad: %v", err)
 	}
 
-	job := db.Job{
+	job := model.Job{
 		AdsID:    "hh:99999",
 		Title:    "Head of Content",
 		Employer: "Media Corp",

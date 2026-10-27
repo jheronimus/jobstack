@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ func setupTestStore(t *testing.T) *db.Store {
 	_ = st.SetSetting(ctx, "ai_min_score", "70")
 
 	// 2. Save sample raw ads
-	rawAds := []db.RawAd{
+	rawAds := []model.RawAd{
 		{
 			ID:          "tg:1001:1",
 			Fingerprint: "fp1",
@@ -54,7 +55,7 @@ func setupTestStore(t *testing.T) *db.Store {
 	}
 
 	// 4. Save normalized jobs
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:    "tg:1001:1",
 			Title:    "Head of Product",
@@ -80,7 +81,7 @@ func setupTestStore(t *testing.T) *db.Store {
 
 	// 5. Save rankings
 	now := time.Now().UTC()
-	_ = st.SaveJobRankings(ctx, []db.JobRanking{
+	_ = st.SaveJobRankings(ctx, []model.JobRanking{
 		{
 			AdsID:     "tg:1001:1",
 			Score:     92,

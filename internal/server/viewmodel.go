@@ -1,6 +1,7 @@
 package server
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"jobstack/internal/cron"
-	"jobstack/internal/db"
 	"jobstack/internal/digest"
 	"jobstack/internal/hh"
 	"jobstack/internal/llm"
@@ -415,7 +415,7 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string, now time.Ti
 		}
 	}
 
-	var sched db.ScheduleItem
+	var sched model.ScheduleItem
 	if sItem, err := s.st.GetScheduleTask(ctx, taskName); err == nil && sItem != nil {
 		sched = *sItem
 	}
@@ -430,11 +430,11 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string, now time.Ti
 	}
 
 	switch taskName {
-	case cron.TaskTelegram, cron.TaskFetchTelegram:
+	case cron.TaskTelegram:
 		tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
 		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d постов", tgCount), "", 2*time.Hour+15*time.Minute, now)
 
-	case cron.TaskHeadHunter, cron.TaskFetchHeadHunter:
+	case cron.TaskHeadHunter:
 		hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
 		return buildTaskStatus(sched, nil, fmt.Sprintf("+%d вакансий", hhCount), "", 2*time.Hour+15*time.Minute, now)
 
@@ -470,7 +470,7 @@ func (s *Server) getTaskStatus(ctx context.Context, taskName string, now time.Ti
 }
 
 func buildTaskStatus(
-	sched db.ScheduleItem,
+	sched model.ScheduleItem,
 	fallbackTime *time.Time,
 	fallbackResult string,
 	fallbackStatus string,

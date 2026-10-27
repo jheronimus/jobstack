@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"path/filepath"
 	"testing"
@@ -25,7 +26,7 @@ func TestSaveRawAds_InsertAndDedup(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "tg:1001:10",
 			Fingerprint: "fp_hash_1",
@@ -80,7 +81,7 @@ func TestSaveRawAds_FingerprintLookup(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ad := db.RawAd{
+	ad := model.RawAd{
 		ID:          "tg:1001:55",
 		Fingerprint: "fp_hash_unique_123",
 		Source:      "telegram",
@@ -89,7 +90,7 @@ func TestSaveRawAds_FingerprintLookup(t *testing.T) {
 		PublishedAt: now,
 	}
 
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{ad}); err != nil {
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{ad}); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
@@ -117,7 +118,7 @@ func TestGetLatestMessageID_Checkpoint(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "tg:1001:10",
 			Fingerprint: "fp1",
@@ -180,7 +181,7 @@ func TestPendingRawAdsAndProcessing(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "tg:1001:1",
 			Fingerprint: "fp1",
@@ -262,7 +263,7 @@ func TestGetJobsSince(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// Save raw ads with different published/processed times
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "hh:100",
 			Fingerprint: "fp100",
@@ -282,7 +283,7 @@ func TestGetJobsSince(t *testing.T) {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:    "hh:100",
 			Title:    "Old Job",
@@ -326,7 +327,7 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "hh:501",
 			Fingerprint: "fp501",
@@ -346,7 +347,7 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:    "hh:501",
 			Title:    "Lead PM",
@@ -382,7 +383,7 @@ func TestSaveJobRankingsAndUnranked(t *testing.T) {
 	}
 
 	// Save ranking for one job
-	rankings := []db.JobRanking{
+	rankings := []model.JobRanking{
 		{
 			AdsID:     "hh:501",
 			Score:     95,
@@ -420,7 +421,7 @@ func TestMigrationAndSourceResolving(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// 1. Insert raw ads with explicit HHID and TGID
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{
 			ID:          "hh:778899",
 			Fingerprint: "fp_hh_1",
@@ -445,7 +446,7 @@ func TestMigrationAndSourceResolving(t *testing.T) {
 	}
 
 	// 2. Insert jobs referencing these ads
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:    "hh:778899",
 			Title:    "Product Manager",
@@ -515,7 +516,7 @@ func TestDeduplicateJobs_MergesAndDeletesDuplicates(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// Create ads
-	ads := []db.RawAd{
+	ads := []model.RawAd{
 		{ID: "tg:1:1", Fingerprint: "fp1", Source: "telegram", PublishedAt: now.Add(-2 * time.Hour), Payload: "{}"},
 		{ID: "tg:2:2", Fingerprint: "fp2", Source: "telegram", PublishedAt: now.Add(-1 * time.Hour), Payload: "{}"},
 		{ID: "hh:303", Fingerprint: "fp3", Source: "headhunter", HHID: "303", PublishedAt: now, Payload: "{}"},
@@ -526,7 +527,7 @@ func TestDeduplicateJobs_MergesAndDeletesDuplicates(t *testing.T) {
 	}
 
 	score90 := 90
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{AdsID: "tg:1:1", Title: "Head of Content", Employer: "SmartSix", Body: "duties 1", Score: &score90},
 		{AdsID: "tg:2:2", Title: "Head of Content", Employer: "SmartSix", Body: "duties 2"},
 		{AdsID: "hh:303", Title: "Head of Content", Employer: "SmartSix", Body: "duties 3", HHID: "303"},

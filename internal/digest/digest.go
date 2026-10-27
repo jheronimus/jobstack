@@ -8,7 +8,7 @@ import (
 	"strings"
 	"text/template"
 
-	"jobstack/internal/db"
+	"jobstack/internal/model"
 )
 
 // DigestViewModel represents the top-level data context passed to the Go template.
@@ -59,7 +59,7 @@ const DefaultDigestTemplate = `{{- if .Items }}
 `
 
 // BuildViewModel converts scored jobs into DigestItems for template rendering.
-func BuildViewModel(jobs []db.Job) DigestViewModel {
+func BuildViewModel(jobs []model.Job) DigestViewModel {
 	var items []DigestItem
 	for _, j := range jobs {
 		items = append(items, ToDigestItem(j))
@@ -72,7 +72,7 @@ func BuildViewModel(jobs []db.Job) DigestViewModel {
 }
 
 // FormatFull renders all scored jobs using Go's built-in template engine without character limits.
-func FormatFull(jobs []db.Job) string {
+func FormatFull(jobs []model.Job) string {
 	tmpl := template.Must(template.New("digest").Parse(DefaultDigestTemplate))
 
 	vm := BuildViewModel(jobs)
@@ -176,7 +176,7 @@ func extractCards(text string) []string {
 }
 
 // ToDigestItem converts a single normalized/scored job into a template-friendly DigestItem.
-func ToDigestItem(j db.Job) DigestItem {
+func ToDigestItem(j model.Job) DigestItem {
 	title := html.EscapeString(j.Title)
 	if title == "" {
 		title = "Вакансия"

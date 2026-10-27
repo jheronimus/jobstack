@@ -5,16 +5,16 @@ import (
 	"strings"
 	"testing"
 
-	"jobstack/internal/db"
 	"jobstack/internal/digest"
+	"jobstack/internal/model"
 )
 
 func intPtr(v int) *int {
 	return &v
 }
 
-func sampleJobs() []db.Job {
-	return []db.Job{
+func sampleJobs() []model.Job {
+	return []model.Job{
 		{
 			AdsID:     "tg:101:1",
 			Title:     "Lead Product Manager",
@@ -87,7 +87,7 @@ func TestFormatFull_RendersAllWithoutLimits(t *testing.T) {
 }
 
 func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
-	jobs := []db.Job{}
+	jobs := []model.Job{}
 	text := digest.FormatFull(jobs)
 
 	if !strings.Contains(text, "Нет подходящих вакансий (с оценкой 70%+).") {
@@ -97,7 +97,7 @@ func TestFormat_EmptyJobsPlaceholder(t *testing.T) {
 
 func TestFormat_DualLinkWithTelegramOrigin(t *testing.T) {
 	score := 90
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:     "hh:123456",
 			Title:     "Head of Marketing",
@@ -169,7 +169,7 @@ func TestSplitTextChunks(t *testing.T) {
 func TestFormatFull_DoubleNewlineSeparation(t *testing.T) {
 	score1 := 85
 	score2 := 80
-	jobs := []db.Job{
+	jobs := []model.Job{
 		{
 			AdsID:     "hh:1001",
 			Title:     "Product Manager",

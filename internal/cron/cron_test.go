@@ -1,6 +1,7 @@
 package cron_test
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"encoding/json"
 	"io"
@@ -126,7 +127,7 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 	_ = st.SetSetting(ctx, "endpoint", mockLLM.URL)
 
 	// 4. Save sample raw ad
-	_, _ = st.SaveRawAds(ctx, []db.RawAd{
+	_, _ = st.SaveRawAds(ctx, []model.RawAd{
 		{
 			ID:          "tg:10:1",
 			Fingerprint: "fp_orch_1",
@@ -230,19 +231,19 @@ func TestDispatcher_MutualExclusionAndLifecycle(t *testing.T) {
 		t.Error("expected error for nonexistent task, got nil")
 	}
 
-	// 2. Running filter on empty queue succeeds
-	if err := disp.Run(ctx, cron.TaskFilter); err != nil {
-		t.Fatalf("run filter on empty queue failed: %v", err)
+	// 2. Running hh_raise with empty cookies succeeds (no-op)
+	if err := disp.Run(ctx, cron.TaskHHRaise); err != nil {
+		t.Fatalf("run hh_raise with empty cookies failed: %v", err)
 	}
 
-	// 3. Concurrency check: Trigger filter
-	if err := disp.Trigger(cron.TaskFilter); err != nil {
-		t.Fatalf("trigger filter failed: %v", err)
+	// 3. Concurrency check: Trigger hh_raise
+	if err := disp.Trigger(cron.TaskHHRaise); err != nil {
+		t.Fatalf("trigger hh_raise failed: %v", err)
 	}
 
 	// Wait for background task to complete before closing DB
 	for i := 0; i < 50; i++ {
-		if !disp.IsRunning(cron.TaskFilter) {
+		if !disp.IsRunning(cron.TaskHHRaise) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)

@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"testing"
 	"time"
@@ -15,13 +16,13 @@ func TestLeaderboardVerdict_Upsert(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	// FK requires the ad to exist.
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{
 		{ID: "hh:9001", Fingerprint: "fp9001", Source: "headhunter", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	if err := st.AddVerdict(ctx, db.LeaderboardVerdict{AdsID: "hh:9001", Verdict: true, ReviewedAt: now}); err != nil {
+	if err := st.AddVerdict(ctx, model.LeaderboardVerdict{AdsID: "hh:9001", Verdict: true, ReviewedAt: now}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
 
@@ -35,7 +36,7 @@ func TestLeaderboardVerdict_Upsert(t *testing.T) {
 
 	// Upsert flips the verdict without creating a second row.
 	later := now.Add(time.Minute)
-	if err := st.AddVerdict(ctx, db.LeaderboardVerdict{AdsID: "hh:9001", Verdict: false, ReviewedAt: later}); err != nil {
+	if err := st.AddVerdict(ctx, model.LeaderboardVerdict{AdsID: "hh:9001", Verdict: false, ReviewedAt: later}); err != nil {
 		t.Fatalf("AddVerdict upsert failed: %v", err)
 	}
 	got, err = st.GetLeaderboardVerdict(ctx, "hh:9001")
@@ -61,13 +62,13 @@ func TestReportBug_Upsert(t *testing.T) {
 	st := setupTestStore(t)
 
 	now := time.Now().UTC().Truncate(time.Second)
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{
 		{ID: "tg:101:77", Fingerprint: "fp77", Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	if err := st.ReportBug(ctx, db.BugReport{AdsID: "tg:101:77", Note: "salary lost", FiledAt: now}); err != nil {
+	if err := st.ReportBug(ctx, model.BugReport{AdsID: "tg:101:77", Note: "salary lost", FiledAt: now}); err != nil {
 		t.Fatalf("ReportBug failed: %v", err)
 	}
 
@@ -81,7 +82,7 @@ func TestReportBug_Upsert(t *testing.T) {
 
 	// Upsert replaces the note.
 	later := now.Add(2 * time.Minute)
-	if err := st.ReportBug(ctx, db.BugReport{AdsID: "tg:101:77", Note: "also bad formatting", FiledAt: later}); err != nil {
+	if err := st.ReportBug(ctx, model.BugReport{AdsID: "tg:101:77", Note: "also bad formatting", FiledAt: later}); err != nil {
 		t.Fatalf("ReportBug upsert failed: %v", err)
 	}
 	got, _ = st.BugReportByAdsID(ctx, "tg:101:77")
@@ -98,25 +99,25 @@ func setupServableFixture(t *testing.T, st *db.Store, n int) []string {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	ads := make([]db.RawAd, 0, n+1)
-	jobs := make([]db.Job, 0, n+1)
+	ads := make([]model.RawAd, 0, n+1)
+	jobs := make([]model.Job, 0, n+1)
 	ids := make([]string, 0, n+1)
 	for i := 0; i < n; i++ {
 		id := "tg:servable:" + string(rune('a'+i))
 		ids = append(ids, id)
-		ads = append(ads, db.RawAd{
+		ads = append(ads, model.RawAd{
 			ID: id, Fingerprint: "fp:" + id, Source: "telegram",
 			Payload: "{}", PublishedAt: now,
 		})
-		jobs = append(jobs, db.Job{AdsID: id, Title: "Job " + id, Employer: "Co", Body: "body"})
+		jobs = append(jobs, model.Job{AdsID: id, Title: "Job " + id, Employer: "Co", Body: "body"})
 	}
 	hhID := "hh:servable:sidecar"
 	ids = append(ids, hhID)
-	ads = append(ads, db.RawAd{
+	ads = append(ads, model.RawAd{
 		ID: hhID, Fingerprint: "fp:hh", Source: "headhunter",
 		Payload: "{}", PublishedAt: now,
 	})
-	jobs = append(jobs, db.Job{AdsID: hhID, Title: "HH Job", Employer: "Co", Body: "- duty 1\n- duty 2"})
+	jobs = append(jobs, model.Job{AdsID: hhID, Title: "HH Job", Employer: "Co", Body: "- duty 1\n- duty 2"})
 	if _, err := st.SaveRawAds(ctx, ads); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
@@ -139,20 +140,20 @@ func TestGetServableJobs_ExcludesReviewedAndUnprocessed(t *testing.T) {
 	ids := setupServableFixture(t, st, 4)
 
 	// tg:...:a => verdict (match), tg:...:b => bug: both should disappear.
-	if err := st.AddVerdict(ctx, db.LeaderboardVerdict{AdsID: ids[0], Verdict: true, ReviewedAt: now}); err != nil {
+	if err := st.AddVerdict(ctx, model.LeaderboardVerdict{AdsID: ids[0], Verdict: true, ReviewedAt: now}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
-	if err := st.ReportBug(ctx, db.BugReport{AdsID: ids[1], Note: "salary missing", FiledAt: now}); err != nil {
+	if err := st.ReportBug(ctx, model.BugReport{AdsID: ids[1], Note: "salary missing", FiledAt: now}); err != nil {
 		t.Fatalf("ReportBug failed: %v", err)
 	}
 
 	// An ad that was never processed must not appear even if it has a job row.
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{
 		{ID: "tg:rawonly", Fingerprint: "fp:rawonly", Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
 		t.Fatalf("SaveRawAds rawonly failed: %v", err)
 	}
-	if _, err := st.SaveJobs(ctx, []db.Job{{AdsID: "tg:rawonly", Title: "RawOnly", Employer: "Co", Body: "b"}}); err != nil {
+	if _, err := st.SaveJobs(ctx, []model.Job{{AdsID: "tg:rawonly", Title: "RawOnly", Employer: "Co", Body: "b"}}); err != nil {
 		t.Fatalf("SaveJobs rawonly failed: %v", err)
 	}
 
@@ -213,7 +214,7 @@ func TestGetServableJobs_ProcessedWindow(t *testing.T) {
 	}
 
 	// Marking one as processed earlier via a verdict removes it from count.
-	if err := st.AddVerdict(ctx, db.LeaderboardVerdict{AdsID: ids[0], Verdict: false, ReviewedAt: now}); err != nil {
+	if err := st.AddVerdict(ctx, model.LeaderboardVerdict{AdsID: ids[0], Verdict: false, ReviewedAt: now}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
 	remaining, err := st.CountServableJobs(ctx, now.Add(-7*24*time.Hour))

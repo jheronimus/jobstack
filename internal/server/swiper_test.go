@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"jobstack/internal/model"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 
 	"jobstack/internal/db"
 	"jobstack/internal/server"
-	"jobstack/internal/swiper"
 )
 
 func setupSwiperStore(t *testing.T) *db.Store {
@@ -24,7 +24,7 @@ func setupSwiperStore(t *testing.T) *db.Store {
 	t.Cleanup(func() { _ = st.Close() })
 
 	now := time.Now().UTC().Truncate(time.Second)
-	if _, err := st.SaveRawAds(ctx, []db.RawAd{
+	if _, err := st.SaveRawAds(ctx, []model.RawAd{
 		{ID: "tg:-100123456789:451", Fingerprint: "fp:swipe1", Source: "telegram", Payload: "{}", PublishedAt: now},
 		{ID: "tg:-100123456789:452", Fingerprint: "fp:swipe2", Source: "telegram", Payload: "{}", PublishedAt: now},
 	}); err != nil {
@@ -33,7 +33,7 @@ func setupSwiperStore(t *testing.T) *db.Store {
 	if err := st.MarkAdsProcessed(ctx, []string{"tg:-100123456789:451", "tg:-100123456789:452"}); err != nil {
 		t.Fatalf("MarkAdsProcessed failed: %v", err)
 	}
-	if _, err := st.SaveJobs(ctx, []db.Job{
+	if _, err := st.SaveJobs(ctx, []model.Job{
 		{AdsID: "tg:-100123456789:451", Title: "Growth Lead", Employer: "Acme", Location: "Moscow", WorkMode: "hybrid", Salary: "250k", Body: "Lead growth"},
 		{AdsID: "tg:-100123456789:452", Title: "PM", Employer: "Beta", Location: "Remote", WorkMode: "remote", Salary: "300k", Body: "Run product"},
 	}); err != nil {
@@ -247,7 +247,7 @@ func TestSwiperUndoEndpoint(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	var resp struct {
-		Cards []swiper.Card `json:"cards"`
+		Cards []server.Card `json:"cards"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("bad deck JSON: %v", err)
@@ -270,10 +270,10 @@ func TestSwiperDeck_ExcludesSearchedAndSwiped(t *testing.T) {
 	srv := server.New(st, server.Config{ConfigDir: t.TempDir()})
 
 	// Swipe one, bug the other.
-	if err := st.AddVerdict(context.Background(), db.LeaderboardVerdict{AdsID: "tg:-100123456789:451", Verdict: true, ReviewedAt: time.Now().UTC()}); err != nil {
+	if err := st.AddVerdict(context.Background(), model.LeaderboardVerdict{AdsID: "tg:-100123456789:451", Verdict: true, ReviewedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("AddVerdict failed: %v", err)
 	}
-	if err := st.ReportBug(context.Background(), db.BugReport{AdsID: "tg:-100123456789:452", Note: "nope", FiledAt: time.Now().UTC()}); err != nil {
+	if err := st.ReportBug(context.Background(), model.BugReport{AdsID: "tg:-100123456789:452", Note: "nope", FiledAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("ReportBug failed: %v", err)
 	}
 
@@ -282,7 +282,7 @@ func TestSwiperDeck_ExcludesSearchedAndSwiped(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 
 	var resp struct {
-		Cards          []swiper.Card `json:"cards"`
+		Cards          []server.Card `json:"cards"`
 		RemainingToday int           `json:"remaining_today"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {

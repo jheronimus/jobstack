@@ -22,22 +22,6 @@ func (s *Server) handleHeadHunter(w http.ResponseWriter, r *http.Request) {
 	s.triggerTask(w, cron.TaskHeadHunter, "Сбор и ранжирование с HeadHunter запущены в фоне!", "Обработка HeadHunter уже выполняется!")
 }
 
-func (s *Server) handleFetchTelegram(w http.ResponseWriter, r *http.Request) {
-	s.handleTelegram(w, r)
-}
-
-func (s *Server) handleFetchHeadhunter(w http.ResponseWriter, r *http.Request) {
-	s.handleHeadHunter(w, r)
-}
-
-func (s *Server) handleFilter(w http.ResponseWriter, r *http.Request) {
-	s.handleTelegram(w, r)
-}
-
-func (s *Server) handleRank(w http.ResponseWriter, r *http.Request) {
-	s.handleTelegram(w, r)
-}
-
 func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 	s.triggerTask(w, cron.TaskDigest, "Формирование и отправка дайджеста запущены в фоне!", "Формирование дайджеста уже выполняется!")
 }
@@ -64,7 +48,7 @@ func (s *Server) triggerTask(w http.ResponseWriter, taskName, successMsg, alread
 func (s *Server) handleTaskBadge(w http.ResponseWriter, r *http.Request) {
 	taskName := r.PathValue("task")
 	switch taskName {
-	case cron.TaskTelegram, cron.TaskHeadHunter, cron.TaskDigest, cron.TaskHHRaise, cron.TaskFetchTelegram, cron.TaskFetchHeadHunter, cron.TaskFilter, cron.TaskRank:
+	case cron.TaskTelegram, cron.TaskHeadHunter, cron.TaskDigest, cron.TaskHHRaise:
 	default:
 		http.NotFound(w, r)
 		return
