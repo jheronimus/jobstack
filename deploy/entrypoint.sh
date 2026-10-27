@@ -10,10 +10,12 @@ if command -v llama-server >/dev/null 2>&1; then
 	export LLAMA_ARG_REPEAT_PENALTY=1.1
 	export LLAMA_ARG_FREQUENCY_PENALTY=0.3
 	export LLAMA_ARG_PRESENCE_PENALTY=0.3
+	export LLAMA_ARG_THREADS=2
 	llama-server \
 		--models-dir "$models_dir" \
 		--host 127.0.0.1 \
 		--port 8081 \
+		--threads 2 \
 		--ctx-size 4096 \
 		--n-predict 2048 \
 		--parallel 1 \
