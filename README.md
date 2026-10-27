@@ -37,15 +37,10 @@ Set deployment variables in `deploy.cfg`:
 All deployment and maintenance tasks use `task`:
 
 ```sh
-# Local operations
-task validate       # Run full quality gate (tests + vet)
-task build          # Build binary to bin/jobstack
-task test           # Run test suite
-
-# Remote server (server.local)
-task remote-update  # Cross-compile for Linux AMD64 and restart daemon
-task remote-status  # Check remote container and process status
-task remote-logs    # Tail live remote logs
+task validate  # Run quality gate (tests + vet)
+task build     # Build Linux AMD64 binary
+task deploy    # Build and deploy binary to server container
+task status    # Check remote container health and service status
 ```
 
 Detailed ADRs and domain designs are documented in `docs/adr/`.

@@ -1,45 +1,23 @@
 version: '3'
 
-dotenv: ['deploy.cfg']
-
 vars:
-  DEPLOY_REMOTE: '{{.DEPLOY_REMOTE | default "devbox"}}'
-  DEPLOY_DEVBOX: '{{.DEPLOY_DEVBOX | default "projects"}}'
-  DEPLOY_APP_DIR: '{{.DEPLOY_APP_DIR | default "/projects/jobstack"}}'
-  DEPLOY_LOG_FILE: '{{.DEPLOY_LOG_FILE | default "/home/user/.local/share/jobstack/jobstack.log"}}'
-
-  BIN_DIR: '{{.ROOT_DIR}}/bin'
-  BIN_PATH: '{{.BIN_DIR}}/jobstack'
-  REPO_DIR: '{{.ROOT_DIR}}'
-  PLIST_LABEL: 'com.jobstack.daemon'
-  PLIST_PATH: '{{.HOME}}/Library/LaunchAgents/{{.PLIST_LABEL}}.plist'
-  LOCAL_DATA_DIR: '{{.HOME}}/.local/share/jobstack'
-  LOCAL_CONF_DIR: '{{.HOME}}/.config/jobstack'
-  LOCAL_LOG_FILE: '{{.LOCAL_DATA_DIR}}/jobstack.log'
-  JOBSTACK_PORT: '{{.JOBSTACK_PORT | default "8000"}}'
+  DEPLOY_HOST: '{{.DEPLOY_HOST | default "server"}}'
+  DEPLOY_DIR: '{{.DEPLOY_DIR | default "/home/user/projects/jobstack"}}'
 
 tasks:
-  default:
-    desc: List available tasks
+  validate:
+    desc: Run tests and quality verification checks
+    aliases: [default]
     cmds:
-      - task --list
-    silent: true
-
-  test:
-    desc: Run tests
-    cmds:
-      - go test -v ./...
-
-  lint:
-    desc: Run linter
-    cmds:
+      - go test ./...
       - go vet ./...
+      - echo "All Go quality checks passed successfully!"
 
   build:
-    desc: Build binary
+    desc: Build Linux AMD64 binary
     cmds:
       - mkdir -p bin
-      - go build -v -o bin/jobstack ./cmd/jobstack
+      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack ./cmd/jobstack
     sources:
       - '**/*.go'
       - 'go.mod'
@@ -47,136 +25,18 @@ tasks:
     generates:
       - bin/jobstack
 
-  validate:
-    desc: Run all quality checks
-    cmds:
-      - go test ./...
-      - go vet ./...
-      - echo "All Go quality checks passed successfully!"
-
-  init:
-    desc: Setup local git hooks
-    cmds:
-      - git config core.hooksPath scripts/hooks
-      - echo "Git pre-push hook configured successfully!"
-
-  get-models:
-    desc: Download and setup required AI models for llama.cpp and System 1
-    cmds:
-      - ./scripts/get-models.sh
-
-  run:
-    desc: Run daemon locally in foreground
+  deploy:
+    desc: Build and deploy binary to server container
     deps: [build]
     cmds:
-      - ./bin/jobstack
-
-  install:
-    desc: Install daemon to launchd and start it
-    deps: [build]
-    cmds:
-      - mkdir -p "$HOME/Library/LaunchAgents" "{{.LOCAL_DATA_DIR}}" "{{.LOCAL_CONF_DIR}}"
-      - sed -e "s|__BINARY__|{{.BIN_PATH}}|g" -e "s|__WORKDIR__|{{.REPO_DIR}}|g" -e "s|__LOGFILE__|{{.LOCAL_LOG_FILE}}|g" -e "s|__PATH__|/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin|g" -e "s|__PORT__|{{.JOBSTACK_PORT}}|g" deploy/com.jobstack.daemon.plist.template > "{{.PLIST_PATH}}"
-      - launchctl unload "{{.PLIST_PATH}}" 2>/dev/null || true
-      - launchctl load -w "{{.PLIST_PATH}}"
-      - echo "Jobstack daemon installed and launched via launchd on port {{.JOBSTACK_PORT}}!"
-
-  uninstall:
-    desc: Uninstall daemon from launchd
-    cmds:
-      - launchctl unload "{{.PLIST_PATH}}" 2>/dev/null || true
-      - rm -f "{{.PLIST_PATH}}"
-      - echo "Jobstack daemon uninstalled from launchd."
-
-  start:
-    desc: Start local daemon
-    cmds:
-      - launchctl load -w "{{.PLIST_PATH}}"
-      - echo "Jobstack started!"
-
-  stop:
-    desc: Stop local daemon
-    cmds:
-      - launchctl unload "{{.PLIST_PATH}}" 2>/dev/null || true
-      - echo "Jobstack stopped!"
-
-  restart:
-    desc: Rebuild and restart local daemon
-    deps: [build]
-    cmds:
-      - launchctl unload "{{.PLIST_PATH}}" 2>/dev/null || true
-      - launchctl load -w "{{.PLIST_PATH}}"
-      - echo "Jobstack restarted!"
-
-  logs:
-    desc: View live logs of local running daemon
-    vars:
-      LINES: '{{.LINES | default 100}}'
-    cmds:
-      - tail -f -n {{.LINES}} "{{.LOCAL_LOG_FILE}}"
+      - scp bin/jobstack {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/bin/jobstack.tmp
+      - ssh {{.DEPLOY_HOST}} "install -m 755 {{.DEPLOY_DIR}}/bin/jobstack.tmp {{.DEPLOY_DIR}}/bin/jobstack && ln -sf jobstack {{.DEPLOY_DIR}}/bin/jobstack-linux && rm -f {{.DEPLOY_DIR}}/bin/jobstack.tmp"
+      - ssh {{.DEPLOY_HOST}} "docker restart jobstack"
+      - echo "Jobstack deployed and restarted on {{.DEPLOY_HOST}}!"
 
   status:
-    desc: Check local daemon status, DB stats, and WebUI health
+    desc: Check remote container health and service status
     cmds:
-      - echo "=== launchd status ==="
-      - launchctl list | grep {{.PLIST_LABEL}} || echo "Daemon not loaded in launchd"
-      - echo "=== Process status ==="
-      - pgrep -a jobstack | grep -v defunct || echo "No running jobstack process"
-      - echo "=== Database & Service stats ==="
-      - ./bin/jobstack -status 2>/dev/null || echo "Cannot read local DB status"
-      - echo "=== WebUI HTTP health (http://localhost:{{.JOBSTACK_PORT}}/) ==="
-      - curl -s -m 2 http://localhost:{{.JOBSTACK_PORT}}/status && echo "" || echo "WebUI not responding on :{{.JOBSTACK_PORT}}"
-
-  migrate-from-server:
-    desc: Migrate DB and sessions from server devbox container
-    cmds:
-      - mkdir -p "{{.LOCAL_DATA_DIR}}" "{{.LOCAL_CONF_DIR}}"
-      - echo "Backing up existing local data if present..."
-      - if [ -f "{{.LOCAL_DATA_DIR}}/jobstack.db" ]; then cp "{{.LOCAL_DATA_DIR}}/jobstack.db" "{{.LOCAL_DATA_DIR}}/jobstack.db.bak"; fi
-      - echo "Fetching DB and state from {{.DEPLOY_REMOTE}}..."
-      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} tar -cz --exclude='*.log' --exclude='*.pid' -C /home/user/.local/share jobstack" | tar -xz -C "$HOME/.local/share"
-      - echo "Fetching telegram session from {{.DEPLOY_REMOTE}}..."
-      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} tar -cz -C /home/user/.config jobstack" | tar -xz -C "$HOME/.config"
-      - echo "Migration complete!"
-
-  migrate-to-server:
-    desc: Migrate local DB and session data to server devbox container
-    cmds:
-      - echo "Stopping any running daemon on remote {{.DEPLOY_REMOTE}}..."
-      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} pkill -x jobstack 2>/dev/null || true"
-      - echo "Backing up remote DB if present..."
-      - ssh {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} bash -c 'if [ -f /home/user/.local/share/jobstack/jobstack.db ]; then cp /home/user/.local/share/jobstack/jobstack.db /home/user/.local/share/jobstack/jobstack.db.bak; fi'"
-      - echo "Syncing local jobstack data directory to remote {{.DEPLOY_REMOTE}}..."
-      - tar -cz --exclude='*.log' --exclude='*.pid' --exclude='*.bak' --exclude='*.db-shm' --exclude='*.db-wal' -C "$HOME/.local/share" jobstack | ssh {{.DEPLOY_REMOTE}} "docker exec -i {{.DEPLOY_DEVBOX}} tar -xz -C /home/user/.local/share"
-      - echo "Syncing local config to remote {{.DEPLOY_REMOTE}}..."
-      - if [ -d "$HOME/.config/jobstack" ]; then tar -cz -C "$HOME/.config" jobstack | ssh {{.DEPLOY_REMOTE}} "docker exec -i {{.DEPLOY_DEVBOX}} tar -xz -C /home/user/.config"; fi
-      - echo "Migration to {{.DEPLOY_REMOTE}} complete!"
-
-  remote-update:
-    desc: Build linux binary, ship it to the devbox bind mount, restart the jobstack container
-    vars:
-      DEPLOY_HOST: '{{.DEPLOY_HOST | default "server"}}'
-    cmds:
-      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack-linux ./cmd/jobstack
-      - scp bin/jobstack-linux {{.DEPLOY_REMOTE}}:{{.DEPLOY_APP_DIR}}/bin/jobstack-linux.tmp
-      - ssh {{.DEPLOY_REMOTE}} "install -m 755 {{.DEPLOY_APP_DIR}}/bin/jobstack-linux.tmp {{.DEPLOY_APP_DIR}}/bin/jobstack-linux && rm -f {{.DEPLOY_APP_DIR}}/bin/jobstack-linux.tmp"
-      - ssh {{.DEPLOY_HOST}} "docker restart jobstack"
-      - echo "Jobstack updated and container restarted on {{.DEPLOY_HOST}}!"
-
-  remote-shell:
-    desc: Open interactive shell inside devbox in the project directory
-    cmds:
-      - ssh -t {{.DEPLOY_REMOTE}} "docker exec -it {{.DEPLOY_DEVBOX}} bash -c 'cd {{.DEPLOY_APP_DIR}} && exec bash'"
-
-  remote-logs:
-    desc: View live logs of the running daemon on server.local
-    vars:
-      LINES: '{{.LINES | default 100}}'
-    cmds:
-      - ssh -t {{.DEPLOY_REMOTE}} "docker exec {{.DEPLOY_DEVBOX}} tail -f -n {{.LINES}} {{.DEPLOY_LOG_FILE}}"
-
-  remote-status:
-    desc: Check daemon status and service health on server.local
-    cmds:
-      - |
-        ssh {{.DEPLOY_REMOTE}} "docker ps -f name={{.DEPLOY_DEVBOX}} && docker exec {{.DEPLOY_DEVBOX}} bash -c 'pgrep -a jobstack | grep -v defunct || echo \"WARN: no jobstack process\"' && curl -s http://localhost:8000/status && echo ''"
+      - ssh {{.DEPLOY_HOST}} "docker ps -f name=jobstack"
+      - ssh {{.DEPLOY_HOST}} "curl -s http://localhost:8000/status && echo ''"
+      - ssh {{.DEPLOY_HOST}} "docker logs jobstack --tail 15"

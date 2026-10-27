@@ -25,5 +25,6 @@ Jobstack is deployed as a lightweight, 100% self-hosted system on `server.local`
 
 4. **Taskfile Operations (`Taskfile.yml`)**:
    - `task validate`: Full verification gate (`go test ./...` + `go vet ./...`).
-   - `task remote-update`: Cross-compiles for Linux AMD64, updates binary, and restarts container.
-   - `task remote-status`: Checks container, process, and WebUI status.
+   - `task build`: Compiles Linux AMD64 binary.
+   - `task deploy`: Builds and ships binary to container mount on `server`, restarts daemon.
+   - `task status`: Checks container health and HTTP status API on `server`.
