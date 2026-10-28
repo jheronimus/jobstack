@@ -233,6 +233,9 @@ func (s *Store) GetAllScheduleTasks(ctx context.Context) (map[string]model.Sched
 		}
 		items[item.TaskName] = item
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate schedule tasks: %w", err)
+	}
 	return items, nil
 }
 
