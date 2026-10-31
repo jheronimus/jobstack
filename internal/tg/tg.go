@@ -262,6 +262,187 @@ func (c *Client) Auth(ctx context.Context) error {
 	return err
 }
 
+// DialogInfo represents an active Telegram channel or group dialog.
+type DialogInfo struct {
+	ID         int64  `json:"id"`
+	AccessHash int64  `json:"access_hash"`
+	Title      string `json:"title"`
+	Username   string `json:"username,omitempty"`
+	IsChannel  bool   `json:"is_channel"`
+	IsGroup    bool   `json:"is_group"`
+}
+
+// FetchDialogs connects via MTProto and returns all active channels and groups.
+func (c *Client) FetchDialogs(ctx context.Context) ([]DialogInfo, error) {
+	if c.SessionPath == "" {
+		return nil, errors.New("cannot fetch telegram dialogs: session path not configured")
+	}
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	tgClient := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	var result []DialogInfo
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	err = tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		api := tgClient.API()
+
+		var offsetPeer tg.InputPeerClass = &tg.InputPeerEmpty{}
+		var offsetID int
+		var offsetDate int
+		seen := make(map[int64]bool)
+
+		for {
+			dialogs, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (tg.MessagesDialogsClass, error) {
+				return api.MessagesGetDialogs(rpcCtx, &tg.MessagesGetDialogsRequest{
+					OffsetPeer: offsetPeer,
+					OffsetID:   offsetID,
+					OffsetDate: offsetDate,
+					Limit:      100,
+				})
+			})
+			if err != nil {
+				return fmt.Errorf("load telegram dialogs: %w", err)
+			}
+
+			var (
+				chats    []tg.ChatClass
+				messages []tg.MessageClass
+				dlgs     []tg.DialogClass
+			)
+			switch d := dialogs.(type) {
+			case *tg.MessagesDialogs:
+				chats = d.Chats
+				messages = d.Messages
+				dlgs = d.Dialogs
+			case *tg.MessagesDialogsSlice:
+				chats = d.Chats
+				messages = d.Messages
+				dlgs = d.Dialogs
+			}
+
+			for _, chat := range chats {
+				if ch, ok := chat.(*tg.Channel); ok {
+					if seen[ch.ID] || ch.Left {
+						continue
+					}
+					seen[ch.ID] = true
+					result = append(result, DialogInfo{
+						ID:         ch.ID,
+						AccessHash: ch.AccessHash,
+						Title:      ch.Title,
+						Username:   ch.Username,
+						IsChannel:  ch.Broadcast,
+						IsGroup:    ch.Megagroup || !ch.Broadcast,
+					})
+				}
+			}
+
+			if len(dlgs) == 0 || len(messages) == 0 {
+				break
+			}
+			if _, isSlice := dialogs.(*tg.MessagesDialogsSlice); !isSlice {
+				break
+			}
+
+			lastMsg := messages[len(messages)-1]
+			lastDate := 0
+			lastMsgID := 0
+			if m, ok := lastMsg.(*tg.Message); ok {
+				lastDate = m.Date
+				lastMsgID = m.ID
+			} else if m, ok := lastMsg.(*tg.MessageService); ok {
+				lastDate = m.Date
+				lastMsgID = m.ID
+			}
+			if lastMsgID == 0 || (lastMsgID == offsetID && lastDate == offsetDate) {
+				break
+			}
+			offsetID = lastMsgID
+			offsetDate = lastDate
+
+			lastDlg := dlgs[len(dlgs)-1]
+			if d, ok := lastDlg.(*tg.Dialog); ok {
+				switch p := d.Peer.(type) {
+				case *tg.PeerChannel:
+					var hash int64
+					for _, c := range chats {
+						if ch, ok := c.(*tg.Channel); ok && ch.ID == p.ChannelID {
+							hash = ch.AccessHash
+							break
+						}
+					}
+					offsetPeer = &tg.InputPeerChannel{ChannelID: p.ChannelID, AccessHash: hash}
+				case *tg.PeerChat:
+					offsetPeer = &tg.InputPeerChat{ChatID: p.ChatID}
+				case *tg.PeerUser:
+					offsetPeer = &tg.InputPeerUser{UserID: p.UserID}
+				default:
+					offsetPeer = &tg.InputPeerEmpty{}
+				}
+			}
+		}
+
+		return nil
+	})
+
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return nil, err
+	}
+	return result, nil
+}
+
+// LeaveChannel leaves a channel or supergroup by channel ID and access hash.
+func (c *Client) LeaveChannel(ctx context.Context, channelID int64, accessHash int64) error {
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return err
+	}
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	tgClient := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	return tgClient.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		api := tgClient.API()
+		_, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (tg.UpdatesClass, error) {
+			return api.ChannelsLeaveChannel(rpcCtx, &tg.InputChannel{
+				ChannelID:  channelID,
+				AccessHash: accessHash,
+			})
+		})
+		return err
+	})
+}
+
 // FetchPosts connects to Telegram via MTProto and fetches posts newer than
 // the per-channel watermarks. It returns the posts plus the per-channel
 // highest fetched message IDs; the caller commits them as new watermarks
@@ -341,6 +522,9 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int, wm Waterma
 
 		for _, chat := range chats {
 			if ch, ok := chat.(*tg.Channel); ok {
+				if !ch.Broadcast || ch.Megagroup || ch.Left {
+					continue
+				}
 				if !seenChannels[ch.ID] {
 					seenChannels[ch.ID] = true
 					targets = append(targets, targetChannel{

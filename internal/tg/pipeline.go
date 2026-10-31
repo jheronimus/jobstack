@@ -184,7 +184,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 				}
 
 				extracted, err := llm.ExtractJob(ctx, e.st, v.Text, "", "")
-				if err != nil {
+				if err != nil || strings.TrimSpace(extracted.Title) == "" {
 					continue
 				}
 
@@ -236,7 +236,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	extracted, err := llm.ExtractJob(ctx, e.st, text, "", "")
-	if err != nil {
+	if err != nil || strings.TrimSpace(extracted.Title) == "" {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil
 	}

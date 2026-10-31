@@ -21,6 +21,7 @@ import (
 	"jobstack/internal/hh"
 	"jobstack/internal/mcp"
 	"jobstack/internal/server"
+	"jobstack/internal/tg"
 )
 
 const version = "1.0.0 (go-rewrite)"
@@ -35,6 +36,8 @@ func main() {
 	rankFlag := flag.Bool("rank", false, "Deprecated: no-op")
 	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
 	searchHHFlag := flag.String("search-hh", "", "Search HeadHunter live vacancies, print JSON results to stdout and exit")
+	channelsFlag := flag.Bool("channels", false, "List all subscribed Telegram channels and groups and exit")
+	leaveChannelFlag := flag.Int64("leave-channel", 0, "Leave a Telegram channel or group by ID and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 
 	// Support subcommand syntax: jobstack mcp
@@ -144,6 +147,59 @@ func main() {
 			slog.Error("MCP stdio server encountered error", "error", err)
 			os.Exit(1)
 		}
+		return
+	}
+
+	if *channelsFlag || *leaveChannelFlag != 0 {
+		sessionPath := tg.FindSession(configDir)
+		if sessionPath == "" {
+			slog.Error("no telegram session found in config directory", "dir", configDir)
+			os.Exit(1)
+		}
+		storedID, _ := st.GetSetting(ctx, "tg_api_id")
+		storedHash, _ := st.GetSetting(ctx, "tg_api_hash")
+		appID, appHash := tg.Credentials(storedID, storedHash)
+
+		client := tg.Client{
+			AppID:       appID,
+			AppHash:     appHash,
+			SessionPath: sessionPath,
+		}
+
+		if *leaveChannelFlag != 0 {
+			dialogs, err := client.FetchDialogs(ctx)
+			if err != nil {
+				slog.Error("failed to fetch dialogs to locate target channel", "error", err)
+				os.Exit(1)
+			}
+			var target *tg.DialogInfo
+			for _, d := range dialogs {
+				if d.ID == *leaveChannelFlag {
+					target = &d
+					break
+				}
+			}
+			if target == nil {
+				slog.Error("channel ID not found among active dialogs", "id", *leaveChannelFlag)
+				os.Exit(1)
+			}
+			if err := client.LeaveChannel(ctx, target.ID, target.AccessHash); err != nil {
+				slog.Error("failed to leave channel", "id", target.ID, "title", target.Title, "error", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Successfully left: %s (ID: %d)\n", target.Title, target.ID)
+			return
+		}
+
+		dialogs, err := client.FetchDialogs(ctx)
+		if err != nil {
+			slog.Error("failed to fetch telegram dialogs", "error", err)
+			os.Exit(1)
+		}
+
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(dialogs)
 		return
 	}
 
