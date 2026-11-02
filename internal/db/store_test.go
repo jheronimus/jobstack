@@ -745,3 +745,74 @@ func TestChannelWatermarks_Roundtrip(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDBTime(t *testing.T) {
+	cases := []struct {
+		input   string
+		wantErr bool
+		wantY   int
+		wantM   time.Month
+		wantD   int
+		wantH   int
+	}{
+		{input: "2026-11-02 07:29:53", wantErr: false, wantY: 2026, wantM: 11, wantD: 2, wantH: 7},
+		{input: "2026-11-02T07:29:53Z", wantErr: false, wantY: 2026, wantM: 11, wantD: 2, wantH: 7},
+		{input: "2026-11-02T10:29:53+03:00", wantErr: false, wantY: 2026, wantM: 11, wantD: 2, wantH: 7},
+		{input: "2026-11-02", wantErr: false, wantY: 2026, wantM: 11, wantD: 2, wantH: 0},
+		{input: "invalid", wantErr: true},
+		{input: "", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		got, err := db.ParseDBTime(tc.input)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("ParseDBTime(%q) error = %v, wantErr %v", tc.input, err, tc.wantErr)
+			continue
+		}
+		if !tc.wantErr {
+			if got.Year() != tc.wantY || got.Month() != tc.wantM || got.Day() != tc.wantD || got.Hour() != tc.wantH {
+				t.Errorf("ParseDBTime(%q) = %v, want year %d month %d day %d hour %d", tc.input, got, tc.wantY, tc.wantM, tc.wantD, tc.wantH)
+			}
+		}
+	}
+}
+
+func TestGetDeliveredJobsHistory(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	sampleDigest := `<b><a href="https://hh.ru/vacancy/138742961">Руководитель группы контента (eCommerce) (85%)</a></b> (<a href="https://extra.com">Web</a>) · ООО "IT и e-com" · office
+Description text
+
+<b><a href="https://t.me/c/123/456">Шеф-редактор (80%)</a></b> · Медиа · remote
+Another description`
+
+	_, err := st.SaveDigest(ctx, sampleDigest, "delivered")
+	if err != nil {
+		t.Fatalf("SaveDigest failed: %v", err)
+	}
+
+	history, err := st.GetDeliveredJobsHistory(ctx, 14)
+	if err != nil {
+		t.Fatalf("GetDeliveredJobsHistory failed: %v", err)
+	}
+
+	// Verify URLs
+	if !history["https://hh.ru/vacancy/138742961"] {
+		t.Errorf("expected HH URL to be in history")
+	}
+	if !history["https://t.me/c/123/456"] {
+		t.Errorf("expected TG URL to be in history")
+	}
+
+	// Verify HH IDs
+	if !history["138742961"] || !history["hh:138742961"] {
+		t.Errorf("expected HH vacancy ID to be in history")
+	}
+
+	// Verify normalized title + employer
+	wantKey := model.CleanTextKey("Руководитель группы контента (eCommerce)") + "|" + model.CleanEmployerKey("ООО \"IT и e-com\"")
+	if !history[wantKey] {
+		t.Errorf("expected normalized title+employer key %q to be in history", wantKey)
+	}
+}

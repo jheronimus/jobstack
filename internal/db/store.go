@@ -149,6 +149,30 @@ func (s *Store) GetAllSettings(ctx context.Context) (map[string]string, error) {
 	return result, rows.Err()
 }
 
+// ParseDBTime parses timestamps stored in SQLite, accommodating RFC3339, standard SQLite
+// "2006-01-02 15:04:05", and other common variations.
+func ParseDBTime(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, errors.New("empty timestamp")
+	}
+	formats := []string{
+		time.RFC3339,
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02T15:04:05.999999999",
+		"2006-01-02 15:04:05Z07:00",
+		"2006-01-02",
+	}
+	for _, f := range formats {
+		if t, err := time.Parse(f, s); err == nil {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unable to parse db time %q", s)
+}
+
 // --- Schedule ---
 
 // GetScheduleTask retrieves the schedule record for the given task name.
@@ -185,7 +209,7 @@ func (s *Store) GetScheduleTask(ctx context.Context, taskName string) (*model.Sc
 
 	item.IsEnabled = isEnabled == 1
 	if lastRunStr.Valid && lastRunStr.String != "" {
-		if t, err := time.Parse(time.RFC3339, lastRunStr.String); err == nil {
+		if t, err := ParseDBTime(lastRunStr.String); err == nil {
 			item.LastRunAt = &t
 		}
 	}
@@ -227,7 +251,7 @@ func (s *Store) GetAllScheduleTasks(ctx context.Context) (map[string]model.Sched
 		}
 		item.IsEnabled = isEnabled == 1
 		if lastRunStr.Valid && lastRunStr.String != "" {
-			if t, err := time.Parse(time.RFC3339, lastRunStr.String); err == nil {
+			if t, err := ParseDBTime(lastRunStr.String); err == nil {
 				item.LastRunAt = &t
 			}
 		}

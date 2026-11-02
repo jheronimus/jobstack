@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"time"
 
@@ -91,7 +93,7 @@ func (s *Store) GetLeaderboardVerdict(ctx context.Context, adsID string) (*model
 	if err != nil {
 		return nil, fmt.Errorf("get verdict for %q: %w", adsID, err)
 	}
-	t, _ := time.Parse(time.RFC3339, revStr)
+	t, _ := ParseDBTime(revStr)
 	return &model.LeaderboardVerdict{AdsID: adsIDOut, Verdict: verdict == 1, ReviewedAt: t}, nil
 }
 
@@ -114,7 +116,7 @@ func (s *Store) BugReportByAdsID(ctx context.Context, adsID string) (*model.BugR
 	if err != nil {
 		return nil, fmt.Errorf("get bug for %q: %w", adsID, err)
 	}
-	t, _ := time.Parse(time.RFC3339, filedStr)
+	t, _ := ParseDBTime(filedStr)
 	return &model.BugReport{AdsID: adsIDOut, Note: note, FiledAt: t}, nil
 }
 
@@ -207,7 +209,7 @@ func scanCandidateJob(scanner interface{ Scan(dest ...any) error }) (CandidateJo
 		j.FitReason = fitReason.String
 	}
 	if rankedAt.Valid {
-		if t, err := time.Parse(time.RFC3339, rankedAt.String); err == nil {
+		if t, err := ParseDBTime(rankedAt.String); err == nil {
 			j.RankedAt = &t
 		}
 	}
@@ -221,7 +223,7 @@ func scanCandidateJob(scanner interface{ Scan(dest ...any) error }) (CandidateJo
 		j.Source = source.String
 	}
 	if processedAt.Valid {
-		if t, err := time.Parse(time.RFC3339, processedAt.String); err == nil {
+		if t, err := ParseDBTime(processedAt.String); err == nil {
 			j.ProcessedAt = t
 		}
 	}
@@ -291,7 +293,7 @@ func (s *Store) GetLastDigest(ctx context.Context) (*model.Digest, error) {
 		return nil, fmt.Errorf("query last digest: %w", err)
 	}
 
-	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
+	if t, err := ParseDBTime(timeStr); err == nil {
 		d.CreatedAt = t
 	}
 
@@ -344,7 +346,7 @@ func (s *Store) GetPendingDigest(ctx context.Context) (*model.Digest, error) {
 		return nil, fmt.Errorf("query pending digest: %w", err)
 	}
 
-	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
+	if t, err := ParseDBTime(timeStr); err == nil {
 		d.CreatedAt = t
 	}
 
@@ -390,9 +392,74 @@ func (s *Store) GetDigestByID(ctx context.Context, id int64) (*model.Digest, err
 		return nil, fmt.Errorf("query digest by id: %w", err)
 	}
 
-	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
+	if t, err := ParseDBTime(timeStr); err == nil {
 		d.CreatedAt = t
 	}
 
 	return &d, nil
+}
+
+var (
+	digestLinkRegex  = regexp.MustCompile(`<a\s+[^>]*href=["']([^"']+)["']`)
+	digestHHIDRegex  = regexp.MustCompile(`/vacancy/(\d+)`)
+	digestEntryRegex = regexp.MustCompile(`<b><a\s+[^>]*href=["'][^"']+["']>([^<]+?)\s*\(\d+%\)</a></b>.*?·\s*([^·\n]+)`)
+)
+
+func extractDigestKeys(text string, seen map[string]bool) {
+	for _, m := range digestLinkRegex.FindAllStringSubmatch(text, -1) {
+		if len(m) > 1 {
+			u := strings.TrimSpace(m[1])
+			if u != "" {
+				seen[u] = true
+				if idMatch := digestHHIDRegex.FindStringSubmatch(u); len(idMatch) > 1 {
+					seen[idMatch[1]] = true
+					seen["hh:"+idMatch[1]] = true
+				}
+			}
+		}
+	}
+	for _, m := range digestEntryRegex.FindAllStringSubmatch(text, -1) {
+		if len(m) > 2 {
+			title := html.UnescapeString(strings.TrimSpace(m[1]))
+			employer := html.UnescapeString(strings.TrimSpace(m[2]))
+			tKey := model.CleanTextKey(title)
+			eKey := model.CleanEmployerKey(employer)
+			if tKey != "" && eKey != "" {
+				seen[tKey+"|"+eKey] = true
+			}
+		}
+	}
+}
+
+// GetDeliveredJobsHistory retrieves unique identifiers (URLs, HH IDs, normalized title+employer keys)
+// for all jobs delivered in digests within the specified number of days.
+func (s *Store) GetDeliveredJobsHistory(ctx context.Context, windowDays int) (map[string]bool, error) {
+	if windowDays <= 0 {
+		windowDays = 14
+	}
+	const query = `
+	SELECT digest_text
+	FROM digests
+	WHERE created_at >= datetime('now', printf('-%d days', ?))
+	  AND status = 'delivered'
+	ORDER BY id DESC;
+	`
+	rows, err := s.db.QueryContext(ctx, query, windowDays)
+	if err != nil {
+		return nil, fmt.Errorf("query delivered digests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	seen := make(map[string]bool)
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, fmt.Errorf("scan digest text: %w", err)
+		}
+		extractDigestKeys(text, seen)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate delivered digests: %w", err)
+	}
+	return seen, nil
 }

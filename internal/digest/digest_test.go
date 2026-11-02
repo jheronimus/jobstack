@@ -188,3 +188,45 @@ func TestFormatFull_DoubleNewlineSeparation(t *testing.T) {
 		t.Fatalf("expected double newline between jobs in FormatFull, got:\n%s", rendered)
 	}
 }
+
+func TestIsJobDelivered(t *testing.T) {
+	history := map[string]bool{
+		"https://hh.ru/vacancy/12345": true,
+		"hh:12345":                    true,
+		"12345":                       true,
+		"главный редактор|клерк ру":   true,
+	}
+
+	// 1. Match by Primary URL
+	j1 := model.Job{
+		AdsID:    "hh:12345",
+		HHID:     "12345",
+		Title:    "Another Title",
+		Employer: "Another Employer",
+	}
+	if !digest.IsJobDelivered(j1, history) {
+		t.Errorf("expected j1 to be detected as delivered by HHID/URL")
+	}
+
+	// 2. Match by normalized title and employer
+	j2 := model.Job{
+		AdsID:    "hh:99999",
+		HHID:     "99999",
+		Title:    "Главный редактор",
+		Employer: "ООО «Клерк.Ру»",
+	}
+	if !digest.IsJobDelivered(j2, history) {
+		t.Errorf("expected j2 to be detected as delivered by title+employer")
+	}
+
+	// 3. New un-delivered job
+	j3 := model.Job{
+		AdsID:    "hh:88888",
+		HHID:     "88888",
+		Title:    "Шеф-редактор",
+		Employer: "Т—Ж",
+	}
+	if digest.IsJobDelivered(j3, history) {
+		t.Errorf("expected j3 to NOT be detected as delivered")
+	}
+}

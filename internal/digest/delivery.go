@@ -26,13 +26,13 @@ func BuildAndDeliver(ctx context.Context, st *db.Store, until *time.Time, botBas
 		since = &t
 	}
 
-	candidateJobs, err := st.GetJobsBetween(ctx, since, until, 200)
+	candidateJobs, err := st.GetJobsBetween(ctx, since, until, 500)
 	if err != nil {
 		return 0, fmt.Errorf("retrieve jobs for digest: %w", err)
 	}
 
 	if len(candidateJobs) == 0 && until == nil {
-		candidateJobs, err = st.GetJobsSince(ctx, nil, 50)
+		candidateJobs, err = st.GetJobsSince(ctx, nil, 100)
 		if err != nil {
 			return 0, fmt.Errorf("retrieve recent jobs for digest: %w", err)
 		}
@@ -45,11 +45,21 @@ func BuildAndDeliver(ctx context.Context, st *db.Store, until *time.Time, botBas
 		}
 	}
 
+	deliveredHistory, err := st.GetDeliveredJobsHistory(ctx, 14)
+	if err != nil {
+		slog.Warn("could not load delivered jobs history, skipping duplicate check", "error", err)
+	}
+
 	var scoredJobs []model.Job
 	for _, j := range candidateJobs {
-		if j.Score != nil && *j.Score >= minThreshold {
-			scoredJobs = append(scoredJobs, j)
+		if j.Score == nil || *j.Score < minThreshold {
+			continue
 		}
+		if deliveredHistory != nil && IsJobDelivered(j, deliveredHistory) {
+			slog.Info("skipping job already delivered in past 14 days", "ads_id", j.AdsID, "title", j.Title, "employer", j.Employer)
+			continue
+		}
+		scoredJobs = append(scoredJobs, j)
 	}
 
 	slices.SortFunc(scoredJobs, func(a, b model.Job) int {
@@ -97,4 +107,33 @@ func BuildAndDeliver(ctx context.Context, st *db.Store, until *time.Time, botBas
 	_ = st.UpdateDigestStatus(ctx, digestID, "delivered")
 	slog.Info("daily digest delivered", "digest_id", digestID, "jobs_count", len(scoredJobs), "chunks", len(chunks))
 	return len(scoredJobs), nil
+}
+
+// IsJobDelivered checks whether the given job has already been included in a recent digest.
+func IsJobDelivered(j model.Job, deliveredHistory map[string]bool) bool {
+	if len(deliveredHistory) == 0 {
+		return false
+	}
+	if u := j.PrimaryURL(); u != "" && deliveredHistory[u] {
+		return true
+	}
+	if j.AdsID != "" && deliveredHistory[j.AdsID] {
+		return true
+	}
+	if j.HHID != "" {
+		if deliveredHistory[j.HHID] || deliveredHistory["hh:"+j.HHID] {
+			return true
+		}
+	}
+	for _, u := range j.ExtraURLList() {
+		if deliveredHistory[u] {
+			return true
+		}
+	}
+	tKey := model.CleanTextKey(j.Title)
+	eKey := model.CleanEmployerKey(j.Employer)
+	if tKey != "" && eKey != "" && deliveredHistory[tKey+"|"+eKey] {
+		return true
+	}
+	return false
 }

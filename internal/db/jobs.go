@@ -119,7 +119,7 @@ func (s *Store) GetLastRankedInfo(ctx context.Context) (*time.Time, int, error) 
 	if err != nil || !maxRankedStr.Valid || maxRankedStr.String == "" {
 		return nil, 0, err
 	}
-	t, err := time.Parse(time.RFC3339, maxRankedStr.String)
+	t, err := ParseDBTime(maxRankedStr.String)
 	if err != nil {
 		return nil, count, nil
 	}
@@ -471,7 +471,7 @@ func scanJob(scanner interface{ Scan(dest ...any) error }) (model.Job, error) {
 		j.FitReason = fitReason.String
 	}
 	if rankedAt.Valid {
-		if t, err := time.Parse(time.RFC3339, rankedAt.String); err == nil {
+		if t, err := ParseDBTime(rankedAt.String); err == nil {
 			j.RankedAt = &t
 		}
 	}
@@ -766,7 +766,7 @@ func (s *Store) SaveRankedJob(ctx context.Context, job model.Job) error {
 		return fmt.Errorf("upsert ranked job (%s): %w", job.AdsID, err)
 	}
 
-	const adQuery = `UPDATE ads SET processed_at = datetime('now') WHERE id = ?;`
+	const adQuery = `UPDATE ads SET processed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND (processed_at IS NULL OR processed_at = '');`
 	if _, err := tx.ExecContext(ctx, adQuery, job.AdsID); err != nil {
 		return fmt.Errorf("mark ad processed (%s): %w", job.AdsID, err)
 	}
@@ -953,11 +953,11 @@ func (s *Store) GetPendingRawAds(ctx context.Context, limit int) ([]model.RawAd,
 		if tgVal.Valid {
 			a.TGID = tgVal.String
 		}
-		if t, err := time.Parse(time.RFC3339, pubStr); err == nil {
+		if t, err := ParseDBTime(pubStr); err == nil {
 			a.PublishedAt = t
 		}
 		if procStr.Valid {
-			if t, err := time.Parse(time.RFC3339, procStr.String); err == nil {
+			if t, err := ParseDBTime(procStr.String); err == nil {
 				a.ProcessedAt = &t
 			}
 		}
@@ -976,7 +976,7 @@ func (s *Store) MarkAdsProcessed(ctx context.Context, ids []string) error {
 	placeholders := strings.Repeat("?,", len(ids))
 	placeholders = placeholders[:len(placeholders)-1]
 
-	query := fmt.Sprintf("UPDATE ads SET processed_at = ? WHERE id IN (%s);", placeholders)
+	query := fmt.Sprintf("UPDATE ads SET processed_at = ? WHERE id IN (%s) AND (processed_at IS NULL OR processed_at = '');", placeholders)
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, now)
 	for _, id := range ids {
@@ -1042,11 +1042,13 @@ func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*mode
 	if tgVal.Valid {
 		a.TGID = tgVal.String
 	}
-	if t, err := time.Parse(time.RFC3339, pubStr); err == nil {
-		a.PublishedAt = t
+	if pubStr != "" {
+		if t, err := ParseDBTime(pubStr); err == nil {
+			a.PublishedAt = t
+		}
 	}
 	if procStr.Valid {
-		if t, err := time.Parse(time.RFC3339, procStr.String); err == nil {
+		if t, err := ParseDBTime(procStr.String); err == nil {
 			a.ProcessedAt = &t
 		}
 	}
@@ -1103,7 +1105,7 @@ func (s *Store) PurgeAd(ctx context.Context, id string) error {
 
 // MarkAdProcessed sets the processed_at timestamp on an ad row.
 func (s *Store) MarkAdProcessed(ctx context.Context, id string) error {
-	const query = `UPDATE ads SET processed_at = datetime('now') WHERE id = ?;`
+	const query = `UPDATE ads SET processed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ? AND (processed_at IS NULL OR processed_at = '');`
 	if _, err := s.db.ExecContext(ctx, query, id); err != nil {
 		return fmt.Errorf("mark ad processed %q: %w", id, err)
 	}
