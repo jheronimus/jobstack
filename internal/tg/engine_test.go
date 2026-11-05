@@ -28,6 +28,24 @@ func TestFilterHelpers(t *testing.T) {
 	if len(urls) != 1 || urls[0] != "https://hh.ru/vacancy/999" {
 		t.Errorf("unexpected external URLs: %v", urls)
 	}
+
+	// External URL prioritised
+	txt1 := "Vacancy at Acme https://t.me/recruiter and https://careers.acme.com/apply"
+	if u := tg.FirstApplyURL(txt1); u != "https://careers.acme.com/apply" {
+		t.Errorf("expected external URL, got %q", u)
+	}
+
+	// Public Telegram link when no external URL
+	txt2 := "Отклик в лс: https://t.me/hr_lead_bot"
+	if u := tg.FirstApplyURL(txt2); u != "https://t.me/hr_lead_bot" {
+		t.Errorf("expected public tg link, got %q", u)
+	}
+
+	// Private /c/ and join links ignored
+	txt3 := "Источник: https://t.me/c/123/456 и https://t.me/+inviteKey"
+	if u := tg.FirstApplyURL(txt3); u != "" {
+		t.Errorf("expected empty for private tg links, got %q", u)
+	}
 }
 
 func setupTestStore(t *testing.T, endpoint string) *db.Store {

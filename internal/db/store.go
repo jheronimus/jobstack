@@ -377,6 +377,8 @@ CREATE TABLE IF NOT EXISTS bugs (
 
 CREATE TABLE IF NOT EXISTS channel_state (
     channel_id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
     last_message_id INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT ''
 );
@@ -389,6 +391,8 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	_, _ = db.ExecContext(ctx, "ALTER TABLE jobs ADD COLUMN extra_urls TEXT DEFAULT '';")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_result TEXT;")
 	_, _ = db.ExecContext(ctx, "ALTER TABLE schedule ADD COLUMN last_count INTEGER DEFAULT 0;")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE channel_state ADD COLUMN username TEXT NOT NULL DEFAULT '';")
+	_, _ = db.ExecContext(ctx, "ALTER TABLE channel_state ADD COLUMN title TEXT NOT NULL DEFAULT '';")
 
 	// Backfill hh_id and tg_id for existing legacy ad records
 	_, _ = db.ExecContext(ctx, "UPDATE ads SET tg_id = SUBSTR(id, 4) WHERE id LIKE 'tg:%' AND (tg_id IS NULL OR tg_id = '');")

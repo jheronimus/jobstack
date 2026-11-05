@@ -70,6 +70,20 @@ func FirstExternalURL(text string) string {
 	return ""
 }
 
+// FirstApplyURL returns the first external non-Telegram URL, or a public Telegram contact URL if no external URL exists.
+func FirstApplyURL(text string) string {
+	ext := FirstExternalURL(text)
+	if ext != "" {
+		return ext
+	}
+	for _, u := range FindAllURLs(text) {
+		if strings.Contains(u, "t.me/") && !strings.Contains(u, "t.me/c/") && !strings.Contains(u, "t.me/+") && !strings.Contains(u, "t.me/joinchat/") {
+			return u
+		}
+	}
+	return ""
+}
+
 // IsMultiVacancyDigest returns true if the post has 2+ external URLs or 3+ URLs total.
 func IsMultiVacancyDigest(text string) bool {
 	extURLs := FindExternalURLs(text)

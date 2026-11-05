@@ -1152,3 +1152,34 @@ ON CONFLICT(channel_id) DO UPDATE SET
 	}
 	return nil
 }
+
+// SaveChannelMetadata updates or inserts channel metadata (username, title).
+func (s *Store) SaveChannelMetadata(ctx context.Context, channelID int64, username, title string) error {
+	const query = `
+INSERT INTO channel_state (channel_id, username, title, last_message_id, updated_at)
+VALUES (?, ?, ?, 0, ?)
+ON CONFLICT(channel_id) DO UPDATE SET
+	username = CASE WHEN excluded.username != '' THEN excluded.username ELSE channel_state.username END,
+	title = CASE WHEN excluded.title != '' THEN excluded.title ELSE channel_state.title END,
+	updated_at = excluded.updated_at;
+`
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := s.db.ExecContext(ctx, query, channelID, username, title, now); err != nil {
+		return fmt.Errorf("save channel metadata %d: %w", channelID, err)
+	}
+	return nil
+}
+
+// GetChannelUsername retrieves the cached username for a channel ID.
+func (s *Store) GetChannelUsername(ctx context.Context, channelID int64) (string, error) {
+	const query = `SELECT username FROM channel_state WHERE channel_id = ?;`
+	var u string
+	err := s.db.QueryRowContext(ctx, query, channelID).Scan(&u)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return u, nil
+}

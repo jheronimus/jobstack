@@ -176,6 +176,26 @@ func TestPostsFromMessages_WatermarkFiltering(t *testing.T) {
 	}
 }
 
+func TestPostsFromMessagesWithChannel_GeneratesPublicLinks(t *testing.T) {
+	msgs := []gotd.MessageClass{
+		&gotd.Message{ID: 201, Message: "Senior Marketing Manager"},
+	}
+
+	posts, maxID := tg.PostsFromMessagesWithChannel(888, "normrabota", msgs, 200)
+	if maxID != 201 {
+		t.Fatalf("maxID = %d, want 201", maxID)
+	}
+	if len(posts) != 1 {
+		t.Fatalf("posts = %d, want 1", len(posts))
+	}
+	if posts[0].URL != "https://t.me/normrabota/201" {
+		t.Fatalf("expected public URL 'https://t.me/normrabota/201', got %q", posts[0].URL)
+	}
+	if posts[0].Channel != "normrabota" {
+		t.Fatalf("expected channel 'normrabota', got %q", posts[0].Channel)
+	}
+}
+
 func TestPostsFromMessages_AllOldOrEmpty(t *testing.T) {
 	msgs := []gotd.MessageClass{
 		&gotd.Message{ID: 50, Message: "old"},

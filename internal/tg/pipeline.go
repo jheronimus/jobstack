@@ -121,6 +121,9 @@ func CommitEligibleChannels(fetched, processed map[int64]int) []int64 {
 
 func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	tgID := fmt.Sprintf("%d:%d", post.ChannelID, post.MessageID)
+	if post.Channel != "" {
+		tgID = fmt.Sprintf("%s:%d", strings.TrimPrefix(post.Channel, "@"), post.MessageID)
+	}
 
 	// Pre-LLM check: if raw ad was already processed, skip immediately.
 	existingAd, _ := e.st.GetRawAd(ctx, post.ID)
@@ -160,10 +163,10 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	text := post.Text
-	extURL := FirstExternalURL(text)
+	extURL := FirstApplyURL(text)
 
 	// Web unfurling for short posts with an external link
-	if extURL != "" && len([]rune(strings.TrimSpace(text))) < 350 {
+	if extURL != "" && !strings.Contains(extURL, "t.me/") && len([]rune(strings.TrimSpace(text))) < 350 {
 		scrapeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		scraped, err := ScrapeWebText(scrapeCtx, extURL)
 		cancel()

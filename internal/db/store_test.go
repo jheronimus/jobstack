@@ -816,3 +816,45 @@ Another description`
 		t.Errorf("expected normalized title+employer key %q to be in history", wantKey)
 	}
 }
+
+func TestChannelMetadata(t *testing.T) {
+	ctx := context.Background()
+	st, err := db.OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+
+	// 1. Initially empty
+	u, err := st.GetChannelUsername(ctx, 12345)
+	if err != nil {
+		t.Fatalf("GetChannelUsername: %v", err)
+	}
+	if u != "" {
+		t.Errorf("expected empty username, got %q", u)
+	}
+
+	// 2. Save channel metadata
+	if err := st.SaveChannelMetadata(ctx, 12345, "bestjobs", "Best Jobs Channel"); err != nil {
+		t.Fatalf("SaveChannelMetadata failed: %v", err)
+	}
+
+	u, err = st.GetChannelUsername(ctx, 12345)
+	if err != nil {
+		t.Fatalf("GetChannelUsername: %v", err)
+	}
+	if u != "bestjobs" {
+		t.Errorf("expected 'bestjobs', got %q", u)
+	}
+
+	// 3. Watermark update preserves username
+	if err := st.SaveLastMessageID(ctx, 12345, 999); err != nil {
+		t.Fatalf("SaveLastMessageID failed: %v", err)
+	}
+	u, err = st.GetChannelUsername(ctx, 12345)
+	if err != nil {
+		t.Fatalf("GetChannelUsername: %v", err)
+	}
+	if u != "bestjobs" {
+		t.Errorf("expected 'bestjobs' preserved after watermark update, got %q", u)
+	}
+}

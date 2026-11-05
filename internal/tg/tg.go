@@ -506,6 +506,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int, wm Waterma
 			ID         int64
 			AccessHash int64
 			Title      string
+			Username   string
 			Category   string
 		}
 
@@ -527,12 +528,19 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int, wm Waterma
 				}
 				if !seenChannels[ch.ID] {
 					seenChannels[ch.ID] = true
+					cleanUsername := strings.TrimPrefix(ch.Username, "@")
 					targets = append(targets, targetChannel{
 						ID:         ch.ID,
 						AccessHash: ch.AccessHash,
 						Title:      ch.Title,
+						Username:   cleanUsername,
 						Category:   "telegram",
 					})
+					if cs, ok := wm.(interface {
+						SaveChannelMetadata(ctx context.Context, channelID int64, username, title string) error
+					}); ok && wm != nil {
+						_ = cs.SaveChannelMetadata(ctx, ch.ID, cleanUsername, ch.Title)
+					}
 				}
 			}
 		}
@@ -576,7 +584,7 @@ func (c *Client) FetchPosts(ctx context.Context, limitPerChannel int, wm Waterma
 				msgs = h.Messages
 			}
 
-			channelPosts, maxID := PostsFromMessages(target.ID, msgs, minID)
+			channelPosts, maxID := PostsFromMessagesWithChannel(target.ID, target.Username, msgs, minID)
 			if maxID > minID {
 				cursors[target.ID] = maxID
 			}
@@ -616,13 +624,18 @@ func JitterPace() time.Duration {
 	return time.Duration(1000+rand.Int64N(2000)) * time.Millisecond
 }
 
-// PostsFromMessages converts channel messages into posts, keeping only
-// messages above the channel watermark, and reports the highest message ID
-// seen. The ID filter also drops pinned old messages the server may return
-// despite MinID.
+// PostsFromMessages converts channel messages into posts using fallback private channel URLs.
 func PostsFromMessages(channelID int64, msgs []tg.MessageClass, minID int64) ([]Post, int64) {
+	return PostsFromMessagesWithChannel(channelID, "", msgs, minID)
+}
+
+// PostsFromMessagesWithChannel converts channel messages into posts, generating canonical public
+// https://t.me/<username>/<id> URLs when channelUsername is available, or fallback /c/<id>/<id> URLs otherwise.
+// The ID filter also drops pinned old messages the server may return despite MinID.
+func PostsFromMessagesWithChannel(channelID int64, channelUsername string, msgs []tg.MessageClass, minID int64) ([]Post, int64) {
 	var posts []Post
 	maxID := minID
+	cleanUsername := strings.TrimPrefix(channelUsername, "@")
 	for _, m := range msgs {
 		msg, ok := m.(*tg.Message)
 		if !ok {
@@ -645,11 +658,17 @@ func PostsFromMessages(channelID int64, msgs []tg.MessageClass, minID int64) ([]
 		}
 
 		postID := fmt.Sprintf("tg:%d:%d", channelID, msg.ID)
-		postURL := fmt.Sprintf("https://t.me/c/%d/%d", channelID, msg.ID)
+		var postURL string
+		if cleanUsername != "" {
+			postURL = fmt.Sprintf("https://t.me/%s/%d", cleanUsername, msg.ID)
+		} else {
+			postURL = fmt.Sprintf("https://t.me/c/%d/%d", channelID, msg.ID)
+		}
 
 		posts = append(posts, Post{
 			ID:        postID,
 			ChannelID: channelID,
+			Channel:   cleanUsername,
 			Category:  "telegram",
 			MessageID: int64(msg.ID),
 			Text:      text,
