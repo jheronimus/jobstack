@@ -397,6 +397,17 @@ func initSchema(ctx context.Context, db *sql.DB) error {
 	// Backfill hh_id and tg_id for existing legacy ad records
 	_, _ = db.ExecContext(ctx, "UPDATE ads SET tg_id = SUBSTR(id, 4) WHERE id LIKE 'tg:%' AND (tg_id IS NULL OR tg_id = '');")
 	_, _ = db.ExecContext(ctx, "UPDATE ads SET hh_id = SUBSTR(id, 4) WHERE id LIKE 'hh:%' AND (hh_id IS NULL OR hh_id = '');")
+	_, _ = db.ExecContext(ctx, `
+UPDATE ads
+SET tg_id = (SELECT username FROM channel_state WHERE channel_state.channel_id = CAST(SUBSTR(ads.tg_id, 1, INSTR(ads.tg_id, ':') - 1) AS INTEGER)) || ':' || SUBSTR(ads.tg_id, INSTR(ads.tg_id, ':') + 1)
+WHERE ads.source = 'telegram'
+  AND ads.tg_id LIKE '%:%'
+  AND EXISTS (
+      SELECT 1 FROM channel_state
+      WHERE channel_state.channel_id = CAST(SUBSTR(ads.tg_id, 1, INSTR(ads.tg_id, ':') - 1) AS INTEGER)
+        AND channel_state.username != ''
+  );
+`)
 
 	if _, err := db.ExecContext(ctx, schemaDDL); err != nil {
 		return fmt.Errorf("init schema: %w", err)
