@@ -18,12 +18,19 @@ import (
 // BuildAndDeliver gathers scored vacancies since the last run, formats the daily digest,
 // saves it to the database, and delivers it via Telegram bot.
 func BuildAndDeliver(ctx context.Context, st *db.Store, until *time.Time, botBaseURL string) (int, error) {
-	var since *time.Time
-	if schedItem, err := st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
-		since = schedItem.LastRunAt
-	} else {
-		t := time.Now().Add(-24 * time.Hour)
-		since = &t
+	return BuildAndDeliverBetween(ctx, st, nil, until, botBaseURL)
+}
+
+// BuildAndDeliverBetween gathers scored vacancies between since and until, formats the daily digest,
+// saves it to the database, and delivers it via Telegram bot.
+func BuildAndDeliverBetween(ctx context.Context, st *db.Store, since *time.Time, until *time.Time, botBaseURL string) (int, error) {
+	if since == nil {
+		if schedItem, err := st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
+			since = schedItem.LastRunAt
+		} else {
+			t := time.Now().Add(-24 * time.Hour)
+			since = &t
+		}
 	}
 
 	candidateJobs, err := st.GetJobsBetween(ctx, since, until, 500)

@@ -8,37 +8,89 @@ import (
 
 var (
 	resumeRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:#резюме|ищу\s+работу|обо\s+мне|открыт\s+к\s+предложениям|ищу\s+проект|в\s+поисках\s+работы|мо[её]\s+резюме)(?:$|[^\p{L}\p{N}])`)
-	eventRegex  = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:вебинар|онлайн-митап|бесплатный\s+интенсив|слушайте\s+в\s+подкасте|новый\s+выпуск\s+подкаста|запись\s+эфира|прямой\s+эфир|курс\s+по|обучение\s+с\s+нуля)(?:$|[^\p{L}\p{N}])`)
-	eventDatetimeRegex = regexp.MustCompile(`(?i)\d{1,2}\s+(?:январ[ья]|феврал[ья]|март[а]|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])[^\n]{0,40}?(?:в\s+)?(?:[01]?\d|2[0-3]):[0-5]\d`)
-	spamRegex          = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
-
-	salaryRegex = regexp.MustCompile(`(?i)(?:от|до|\$|€|₽)?\s*(\d[\d\s]{2,})\s*(?:до|-|–|—)?\s*(\d[\d\s]{2,})?\s*(?:руб(?:лей)?|₽|rur|usd|\$|eur|€|к|k)(?:$|[^\p{L}\p{N}])`)
+	spamRegex   = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
 
 	urlRegex        = regexp.MustCompile(`https?://[^\s<>"'{}|\\^` + "`" + `]+`)
 	tgPostLinkRegex = regexp.MustCompile(`(?i)https?://t\.me/(?:c/)?([a-zA-Z0-9_+]+)/(\d+)`)
+
+	digestKeywordRegex   = regexp.MustCompile(`(?i)(?:дайджест|подборк[аи]|ваканси[йи]\s+недели|топ-\d+\s+вакансий|свежие\s+вакансии)`)
+	numberedVacancyRegex = regexp.MustCompile(`(?m)^\s*(?:[1-9]\.|\d+\))\s+[^\n]+(?:https?://|–|-|—)`)
+	vacancyURLRegex      = regexp.MustCompile(`(?i)(?:hh\.ru/vacancy/|careerspace\.app/job/|notion\.site/|tinkoff\.ru/career/|yandex\.ru/jobs/|[a-z0-9_-]+/vacanc(?:y|ies)/)`)
+
+	hiringSignalRegex = regexp.MustCompile(`(?i)(?:` +
+		`ваканси[яией]|` +
+		`ищ[еи]м|` +
+		`кого\s+ищут|` +
+		`нанимаем|` +
+		`требу[ею]тся|` +
+		`в\s+поисках\s+(?:кандидата|человека|специалиста|сотрудника|лида|хеда|продакта|дизайнера|редактора)|` +
+		`в\s+команд[уе]\s+(?:нужен|требуется|ищем)|` +
+		`отклик(?:нуться|аться|нулись|нулся|и)?|` +
+		`отклика(?:йтесь|ться|йся)|` +
+		`резюме|` +
+		`контакт[ы]?\s+для\s+(?:связи|отклика)|` +
+		`писать\s+(?:в\s+лс|в\s+личку|на\s+почту|сюда)|` +
+		`пиши(?:те)?\s+(?:в\s+лс|в\s+личку|на)|` +
+		`we(?:'re|\s+are)\s+hiring|` +
+		`job\s+opening|` +
+		`apply\s+(?:here|now|at)|` +
+		`send\s+cv|` +
+		`(?:send|submit)\s+(?:your\s+)?resume` +
+		`)`)
+
+	atsURLRegex = regexp.MustCompile(`(?i)(?:` +
+		`hh\.ru/|` +
+		`careerspace\.app/|` +
+		`remocate\.app/|` +
+		`career\.[a-z0-9_-]+\.[a-z]+|` +
+		`notion\.site/|` +
+		`forms\.gle/|` +
+		`docs\.google\.com/forms/|` +
+		`huntflow\.ru|` +
+		`potok\.io|` +
+		`talantix\.ru|` +
+		`lever\.co|` +
+		`greenhouse\.io|` +
+		`breezy\.hr|` +
+		`/[a-z0-9_-]+/vacanc(?:y|ies)/|` +
+		`/[a-z0-9_-]+/jobs?/` +
+		`)`)
 )
 
+// HasHiringSignals verifies that the post contains explicit hiring signals, ATS/job board links, or multi-vacancy lists.
+func HasHiringSignals(text string) bool {
+	if hiringSignalRegex.MatchString(text) {
+		return true
+	}
+	if atsURLRegex.MatchString(text) {
+		return true
+	}
+	if IsMultiVacancyDigest(text) {
+		return true
+	}
+	return false
+}
+
 // ShouldDrop deterministically evaluates whether a raw posting is spam, resume, or junk.
+// Short posts (<100 characters) are dropped only if they contain no URLs.
+// Posts lacking any hiring signals or application methods are dropped as non-vacancies.
 func ShouldDrop(text string) (bool, string) {
 	trimmed := strings.TrimSpace(text)
-	if len([]rune(trimmed)) < 30 {
-		return true, "short"
-	}
 
 	if resumeRegex.MatchString(trimmed) {
 		return true, "resume"
 	}
 
-	if eventRegex.MatchString(trimmed) {
-		return true, "event"
-	}
-
-	if eventDatetimeRegex.MatchString(trimmed) {
-		return true, "event"
-	}
-
 	if spamRegex.MatchString(trimmed) {
 		return true, "spam"
+	}
+
+	if len([]rune(trimmed)) < 100 && len(FindAllURLs(trimmed)) == 0 {
+		return true, "short"
+	}
+
+	if !HasHiringSignals(trimmed) {
+		return true, "no_hiring_signal"
 	}
 
 	return false, ""
@@ -84,23 +136,25 @@ func FirstApplyURL(text string) string {
 	return ""
 }
 
-// IsMultiVacancyDigest returns true if the post has 2+ external URLs or 3+ URLs total.
+// IsMultiVacancyDigest returns true if the post is explicitly a multi-vacancy digest or roundup.
 func IsMultiVacancyDigest(text string) bool {
-	extURLs := FindExternalURLs(text)
-	if len(extURLs) >= 2 {
+	firstLines := text
+	if idx := strings.Index(text, "\n\n"); idx > 0 && idx < 300 {
+		firstLines = text[:idx]
+	}
+	if digestKeywordRegex.MatchString(firstLines) {
 		return true
 	}
-	urls := FindAllURLs(text)
-	return len(urls) >= 3
-}
 
-// ExtractSalaryHeuristic parses salary ranges from Russian text.
-func ExtractSalaryHeuristic(text string) string {
-	matches := salaryRegex.FindStringSubmatch(text)
-	if len(matches) > 0 {
-		return strings.TrimSpace(matches[0])
+	if len(numberedVacancyRegex.FindAllString(text, -1)) >= 2 {
+		return true
 	}
-	return ""
+
+	if len(vacancyURLRegex.FindAllString(text, -1)) >= 3 {
+		return true
+	}
+
+	return false
 }
 
 // TGPostRef represents a parsed Telegram internal post link.

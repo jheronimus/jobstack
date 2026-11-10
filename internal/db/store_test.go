@@ -225,6 +225,60 @@ func TestPendingRawAdsAndProcessing(t *testing.T) {
 	}
 }
 
+func TestGetAndResetRawAdsBetween(t *testing.T) {
+	ctx := context.Background()
+	st := setupTestStore(t)
+
+	now := time.Now().UTC()
+	t1 := now.Add(-3 * time.Hour)
+	t2 := now.Add(-2 * time.Hour)
+	t3 := now.Add(-1 * time.Hour)
+
+	ads := []model.RawAd{
+		{ID: "tg:1", Source: "telegram", Category: "channel", Payload: `{"id":"tg:1"}`, PublishedAt: t1, ProcessedAt: &t1},
+		{ID: "tg:2", Source: "telegram", Category: "channel", Payload: `{"id":"tg:2"}`, PublishedAt: t2, ProcessedAt: &t2},
+		{ID: "tg:3", Source: "telegram", Category: "channel", Payload: `{"id":"tg:3"}`, PublishedAt: t3, ProcessedAt: &t3},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	// Create job for tg:2
+	err := st.SaveRankedJob(ctx, model.Job{
+		AdsID:    "tg:2",
+		Title:    "PM",
+		Employer: "Acme",
+	})
+	if err != nil {
+		t.Fatalf("SaveRankedJob failed: %v", err)
+	}
+
+	between, err := st.GetRawAdsBetween(ctx, t1.Add(-time.Minute), t2.Add(time.Minute), "telegram")
+	if err != nil {
+		t.Fatalf("GetRawAdsBetween failed: %v", err)
+	}
+	if len(between) != 2 {
+		t.Fatalf("expected 2 ads, got %d", len(between))
+	}
+
+	// Reset ads between t1 and t2
+	if err := st.ResetRawAdsBetween(ctx, t1.Add(-time.Minute), t2.Add(time.Minute), "telegram"); err != nil {
+		t.Fatalf("ResetRawAdsBetween failed: %v", err)
+	}
+
+	// Verify job for tg:2 is deleted
+	j, _ := st.GetJobByAdsID(ctx, "tg:2")
+	if j != nil {
+		t.Fatalf("expected job tg:2 to be deleted, got %+v", j)
+	}
+
+	// Verify ad tg:2 has nil processed_at
+	ad2, _ := st.GetRawAd(ctx, "tg:2")
+	if ad2 == nil || ad2.ProcessedAt != nil {
+		t.Fatalf("expected ad2 to have nil processed_at, got %+v", ad2)
+	}
+}
+
 func TestScheduleTasks(t *testing.T) {
 	ctx := context.Background()
 	st := setupTestStore(t)

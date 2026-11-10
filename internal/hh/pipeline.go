@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"jobstack/internal/db"
 	"jobstack/internal/llm"
@@ -128,12 +129,15 @@ func (e *Engine) processVacancy(ctx context.Context, v Job, query string) (int, 
 	}
 
 	ranking, err := llm.RankJob(ctx, e.st, job)
-	if err == nil && ranking != nil {
-		job.Score = &ranking.Score
-		job.FitReason = ranking.FitReason
-		job.Concerns = ranking.Concerns
-		job.RankedAt = &ranking.RankedAt
+	if err != nil || ranking == nil || ranking.Score <= 0 {
+		_ = e.st.MarkAdProcessed(ctx, adID)
+		return 0, nil
 	}
+
+	job.Score = &ranking.Score
+	job.FitReason = ranking.FitReason
+	job.Concerns = ranking.Concerns
+	job.RankedAt = &ranking.RankedAt
 
 	if err := e.st.SaveRankedJob(ctx, job); err != nil {
 		return 0, fmt.Errorf("save ranked job: %w", err)
@@ -189,4 +193,39 @@ func formatSalary(min, max int, currency string) string {
 		return fmt.Sprintf("от %d %s", min, curr)
 	}
 	return fmt.Sprintf("до %d %s", max, curr)
+}
+
+// ReprocessBetween re-evaluates all raw HeadHunter ads published between since and until.
+func (e *Engine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
+	ads, err := e.st.GetRawAdsBetween(ctx, since, until, "headhunter")
+	if err != nil {
+		return 0, fmt.Errorf("get raw ads between: %w", err)
+	}
+	if len(ads) == 0 {
+		return 0, nil
+	}
+
+	if err := e.st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
+		return 0, fmt.Errorf("reset ads between: %w", err)
+	}
+
+	saved := 0
+	for idx, ad := range ads {
+		if ctx.Err() != nil {
+			break
+		}
+		var v Job
+		if err := json.Unmarshal([]byte(ad.Payload), &v); err != nil {
+			slog.Warn("unmarshal raw hh ad payload failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		slog.Info("reprocessing hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
+		n, err := e.processVacancy(ctx, v, ad.Category)
+		if err != nil {
+			slog.Warn("reprocess hh vacancy failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		saved += n
+	}
+	return saved, nil
 }

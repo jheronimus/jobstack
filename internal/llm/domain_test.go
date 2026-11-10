@@ -33,7 +33,7 @@ func TestExtractJob(t *testing.T) {
 			"choices": []map[string]any{
 				{
 					"message": map[string]any{
-						"content": `{"title":"Product Manager","company":"Yandex","work_mode":"remote","summary":"• Lead product squad"}`,
+						"content": `{"is_job":true,"title":"Product Manager","company":"Yandex","work_mode":"remote","summary":"• Lead product squad"}`,
 					},
 				},
 			},
@@ -46,7 +46,7 @@ func TestExtractJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractJob failed: %v", err)
 	}
-	if extracted.Title != "Product Manager" || extracted.Company != "Yandex" {
+	if !extracted.IsJob || extracted.Title != "Product Manager" || extracted.Company != "Yandex" {
 		t.Errorf("unexpected extracted job: %+v", extracted)
 	}
 
@@ -55,7 +55,7 @@ func TestExtractJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExtractJob with hints failed: %v", err)
 	}
-	if hinted.Title != "Senior PM" || hinted.Company != "Ozon" || hinted.WorkMode != "remote" {
+	if !hinted.IsJob || hinted.Title != "Senior PM" || hinted.Company != "Ozon" || hinted.WorkMode != "remote" {
 		t.Errorf("unexpected hinted job: %+v", hinted)
 	}
 }
@@ -68,7 +68,7 @@ func TestRankJob(t *testing.T) {
 			"choices": []map[string]any{
 				{
 					"message": map[string]any{
-						"content": `{"score":85,"fit_reason":"Отличный продукт","concerns":""}`,
+						"content": `{"is_target_role":true,"is_engineering":false,"is_entry_level":false,"fit_reason":"Отличный продукт"}`,
 					},
 				},
 			},
@@ -86,7 +86,7 @@ func TestRankJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RankJob failed: %v", err)
 	}
-	if ranking.Score != 85 || ranking.FitReason != "Отличный продукт" {
+	if ranking.Score != 90 || ranking.FitReason != "Отличный продукт" {
 		t.Errorf("unexpected ranking: %+v", ranking)
 	}
 }

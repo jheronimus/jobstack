@@ -274,7 +274,7 @@ func fallbackDecisionChat(ctx context.Context, cfg Config, req Request, instruct
 	schema := `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`
 	chatReq := Request{
 		Type:        TypeJSON,
-		System:      "Ты строгий классификатор. " + instructions + " Ответ строго в формате JSON: {\"is_job\": boolean}",
+		System:      instructions + " Ответ строго в формате JSON: {\"is_job\": boolean}",
 		Prompt:      req.Prompt,
 		JSONSchema:  schema,
 		Temperature: 0.1,

@@ -29,7 +29,10 @@ const version = "1.0.0 (go-rewrite)"
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
+	digestSinceFlag := flag.String("digest-since", "", "Lower cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-14T11:00:00+03:00)")
 	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
+	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
+	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and ranking once and exit")
 	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and ranking once and exit")
 	filterFlag := flag.Bool("filter", false, "Deprecated: alias for -tg")
@@ -207,8 +210,49 @@ func main() {
 		ConfigDir: configDir,
 	})
 
+	if *reprocessSinceFlag != "" {
+		slog.Info("running raw ads reprocessing")
+		since, err := time.Parse(time.RFC3339, *reprocessSinceFlag)
+		if err != nil {
+			slog.Error("invalid reprocess-since timestamp, must be RFC3339", "error", err)
+			os.Exit(1)
+		}
+		until := time.Now().UTC()
+		if *reprocessUntilFlag != "" {
+			u, err := time.Parse(time.RFC3339, *reprocessUntilFlag)
+			if err != nil {
+				slog.Error("invalid reprocess-until timestamp, must be RFC3339", "error", err)
+				os.Exit(1)
+			}
+			until = u
+		}
+		engTG := tg.NewEngine(st, configDir)
+		savedTG, err := engTG.ReprocessBetween(ctx, since, until)
+		if err != nil {
+			slog.Error("tg reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		engHH := hh.NewEngine(st)
+		savedHH, err := engHH.ReprocessBetween(ctx, since, until)
+		if err != nil {
+			slog.Error("hh reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("reprocessing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
+		return
+	}
+
 	if *digestFlag {
 		slog.Info("running one-off digest pipeline")
+		var since *time.Time
+		if *digestSinceFlag != "" {
+			t, err := time.Parse(time.RFC3339, *digestSinceFlag)
+			if err != nil {
+				slog.Error("invalid digest-since timestamp, must be RFC3339", "error", err)
+				os.Exit(1)
+			}
+			since = &t
+		}
 		var until *time.Time
 		if *digestUntilFlag != "" {
 			t, err := time.Parse(time.RFC3339, *digestUntilFlag)
@@ -218,7 +262,7 @@ func main() {
 			}
 			until = &t
 		}
-		count, err := digest.BuildAndDeliver(ctx, st, until, "")
+		count, err := digest.BuildAndDeliverBetween(ctx, st, since, until, "")
 		if err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)

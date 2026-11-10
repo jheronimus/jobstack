@@ -354,12 +354,12 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	       a.hh_id, a.tg_id, a.source, j.extra_urls
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
-	WHERE (a.processed_at >= ? OR a.published_at >= ?)
+	WHERE a.published_at >= ?
 	ORDER BY a.published_at DESC
 	LIMIT ?;
 	`
 	timeStr := since.UTC().Format(time.RFC3339)
-	rows, err := s.db.QueryContext(ctx, query, timeStr, timeStr, limit)
+	rows, err := s.db.QueryContext(ctx, query, timeStr, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query jobs since: %w", err)
 	}
@@ -376,7 +376,7 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 	return jobs, nil
 }
 
-// GetJobsBetween retrieves normalized jobs belonging to ads processed or published between since and until.
+// GetJobsBetween retrieves normalized jobs belonging to ads published between since and until.
 func (s *Store) GetJobsBetween(ctx context.Context, since *time.Time, until *time.Time, limit int) ([]model.Job, error) {
 	if until == nil {
 		return s.GetJobsSince(ctx, since, limit)
@@ -391,11 +391,11 @@ func (s *Store) GetJobsBetween(ctx context.Context, since *time.Time, until *tim
 		       a.hh_id, a.tg_id, a.source, j.extra_urls
 		FROM jobs j
 		JOIN ads a ON j.ads_id = a.id
-		WHERE (a.processed_at <= ? OR a.published_at <= ?)
+		WHERE a.published_at <= ?
 		ORDER BY a.published_at DESC
 		LIMIT ?;
 		`
-		rows, err := s.db.QueryContext(ctx, query, untilStr, untilStr, limit)
+		rows, err := s.db.QueryContext(ctx, query, untilStr, limit)
 		if err != nil {
 			return nil, fmt.Errorf("query jobs until: %w", err)
 		}
@@ -417,13 +417,12 @@ func (s *Store) GetJobsBetween(ctx context.Context, since *time.Time, until *tim
 	       a.hh_id, a.tg_id, a.source, j.extra_urls
 	FROM jobs j
 	JOIN ads a ON j.ads_id = a.id
-	WHERE (a.processed_at >= ? OR a.published_at >= ?)
-	  AND (a.processed_at <= ? OR a.published_at <= ?)
+	WHERE a.published_at >= ? AND a.published_at <= ?
 	ORDER BY a.published_at DESC
 	LIMIT ?;
 	`
 	sinceStr := since.UTC().Format(time.RFC3339)
-	rows, err := s.db.QueryContext(ctx, query, sinceStr, sinceStr, untilStr, untilStr, limit)
+	rows, err := s.db.QueryContext(ctx, query, sinceStr, untilStr, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query jobs between: %w", err)
 	}
@@ -1110,6 +1109,78 @@ func (s *Store) MarkAdProcessed(ctx context.Context, id string) error {
 		return fmt.Errorf("mark ad processed %q: %w", id, err)
 	}
 	return nil
+}
+
+// GetRawAdsBetween retrieves raw ads published between since and until for a specific source.
+func (s *Store) GetRawAdsBetween(ctx context.Context, since, until time.Time, source string) ([]model.RawAd, error) {
+	sinceStr := since.UTC().Format(time.RFC3339)
+	untilStr := until.UTC().Format(time.RFC3339)
+	const query = `
+	SELECT id, fingerprint, source, hh_id, tg_id, category, payload, published_at, processed_at
+	FROM ads
+	WHERE source = ? AND published_at >= ? AND published_at <= ?
+	ORDER BY published_at ASC;
+	`
+	rows, err := s.db.QueryContext(ctx, query, source, sinceStr, untilStr)
+	if err != nil {
+		return nil, fmt.Errorf("query raw ads between: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var result []model.RawAd
+	for rows.Next() {
+		var a model.RawAd
+		var hhID, tgID, procStr sql.NullString
+		var pubStr string
+		if err := rows.Scan(&a.ID, &a.Fingerprint, &a.Source, &hhID, &tgID, &a.Category, &a.Payload, &pubStr, &procStr); err != nil {
+			return nil, fmt.Errorf("scan raw ad: %w", err)
+		}
+		if hhID.Valid {
+			a.HHID = hhID.String
+		}
+		if tgID.Valid {
+			a.TGID = tgID.String
+		}
+		if procStr.Valid && procStr.String != "" {
+			t, _ := time.Parse(time.RFC3339, procStr.String)
+			a.ProcessedAt = &t
+		}
+		t, _ := time.Parse(time.RFC3339, pubStr)
+		a.PublishedAt = t
+		result = append(result, a)
+	}
+	return result, nil
+}
+
+// ResetRawAdsBetween resets processed_at and deletes associated jobs for raw ads published between since and until.
+func (s *Store) ResetRawAdsBetween(ctx context.Context, since, until time.Time, source string) error {
+	sinceStr := since.UTC().Format(time.RFC3339)
+	untilStr := until.UTC().Format(time.RFC3339)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const delJobs = `
+	DELETE FROM jobs WHERE ads_id IN (
+		SELECT id FROM ads WHERE source = ? AND published_at >= ? AND published_at <= ?
+	);
+	`
+	if _, err := tx.ExecContext(ctx, delJobs, source, sinceStr, untilStr); err != nil {
+		return fmt.Errorf("delete jobs in range: %w", err)
+	}
+
+	const resetAds = `
+	UPDATE ads SET processed_at = NULL
+	WHERE source = ? AND published_at >= ? AND published_at <= ?;
+	`
+	if _, err := tx.ExecContext(ctx, resetAds, source, sinceStr, untilStr); err != nil {
+		return fmt.Errorf("reset ads in range: %w", err)
+	}
+
+	return tx.Commit()
 }
 
 // --- Channel Watermarks ---

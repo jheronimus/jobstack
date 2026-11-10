@@ -20,6 +20,7 @@ const DefaultAISystemPrompt = `Ты строгий оценщик ваканси
 
 // ExtractedJob holds normalized fields parsed by LLM from raw ad text.
 type ExtractedJob struct {
+	IsJob    bool   `json:"is_job"`
 	Title    string `json:"title"`
 	Company  string `json:"company"`
 	WorkMode string `json:"work_mode"`
@@ -66,8 +67,8 @@ func IsJobAd(ctx context.Context, st *db.Store, rawText string) (bool, error) {
 
 	escResp, err := Prompt(escCtx, st, Request{
 		Type:        TypeJSON,
-		System:      "Ты строгий валидатор вакансий. Определи, является ли этот текст вакансией о найме или работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
-		Prompt:      fmt.Sprintf("Является ли этот текст вакансией или предложением о работе?\n\n%s", rawText),
+		System:      "Определи, содержит ли этот текст вакансию или предложение о работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Содержит ли этот текст описание вакансии или предложение о работе?\n\n%s", rawText),
 		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
 		Temperature: 0.1,
 	})
@@ -97,19 +98,18 @@ func ExtractJob(ctx context.Context, st *db.Store, text string, titleHint, compa
 
 	if titleHint != "" || companyHint != "" {
 		prompt = fmt.Sprintf("Вакансия: %s\nКомпания: %s\n\nТекст описания:\n%s", titleHint, companyHint, text)
-		systemPrompt = "Ты эксперт по анализу вакансий.\n" +
-			"Для указанной вакансии определи формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• ').\n" +
+		systemPrompt = "Для указанной вакансии определи формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• '). Установи is_job в true.\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
-			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+			"Ответ строго в формате JSON: {\"is_job\": boolean, \"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
 	} else {
 		prompt = fmt.Sprintf("Извлеки данные о вакансии из этого текста:\n\n%s", text)
-		systemPrompt = "Ты эксперт по анализу вакансий.\n" +
-			"Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• ').\n" +
+		systemPrompt = "Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office) и составь краткий маркированный список обязанностей и требований (summary, до 5 содержательных пунктов, каждый с новой строки и начинается с '• ').\n" +
+			"Если текст не содержит предложения о работе от нанимателя с описанием обязанностей или условий, обязательно установи is_job в false.\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
-			"Ответ строго в формате JSON: {\"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
+			"Ответ строго в формате JSON: {\"is_job\": boolean, \"title\": string, \"company\": string, \"work_mode\": string, \"summary\": string}"
 	}
 
-	jsonSchema := `{"type":"object","properties":{"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["title","company","work_mode","summary"]}`
+	jsonSchema := `{"type":"object","properties":{"is_job":{"type":"boolean"},"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"summary":{"type":"string"}},"required":["is_job","title","company","work_mode","summary"]}`
 
 	resp, err := Prompt(genCtx, st, Request{
 		Type:        TypeJSON,
@@ -137,9 +137,11 @@ func ExtractJob(ctx context.Context, st *db.Store, text string, titleHint, compa
 
 	if titleHint != "" {
 		res.Title = titleHint
+		res.IsJob = true
 	}
 	if companyHint != "" {
 		res.Company = companyHint
+		res.IsJob = true
 	}
 
 	return &res, nil
@@ -150,8 +152,8 @@ func SplitDigest(ctx context.Context, st *db.Store, rawText string) ([]DigestVac
 	splitCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 
-	systemPrompt := "Ты эксперт по анализу вакансий. Твоя задача — разделить дайджест или подборку вакансий на отдельные вакансии.\n" +
-		"Для каждой вакансии верни название (title), краткий текст описания (text) и соответствующую ссылку на вакансию (url), если она указана.\n" +
+	systemPrompt := "Этот пост содержит подборку вакансий. Раздели его на отдельные вакансии.\n" +
+		"Для каждой вакансии верни название (title), краткий текст описания (text, до 300 символов) и соответствующую ссылку на вакансию (url), если она указана.\n" +
 		"Ответ строго в формате JSON: {\"vacancies\": [{\"title\": string, \"text\": string, \"url\": string}]}"
 	jsonSchema := `{"type":"object","properties":{"vacancies":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"url":{"type":"string"}},"required":["title","text"]}}},"required":["vacancies"]}`
 
@@ -186,27 +188,21 @@ func SplitDigest(ctx context.Context, st *db.Store, rawText string) ([]DigestVac
 
 // RankJob evaluates a single vacancy against user rubric and criteria.
 func RankJob(ctx context.Context, st *db.Store, job model.Job) (*model.JobRanking, error) {
-	systemPrompt, _ := st.GetSetting(ctx, "ai_system_prompt")
-	if strings.TrimSpace(systemPrompt) == "" {
-		systemPrompt = DefaultAISystemPrompt
-	}
-
 	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
 	if strings.TrimSpace(lookFor) == "" {
 		lookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
 	}
 
-	avoid, _ := st.GetSetting(ctx, "ai_avoid")
-	if strings.TrimSpace(avoid) == "" {
-		avoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
-	}
-
 	fullSystemPrompt := fmt.Sprintf(
-		"%s\n\n"+
-			"ЦЕЛЕВЫЕ КРИТЕРИИ (ИСКАТЬ):\n%s\n\n"+
-			"ИСКЛЮЧЕНИЯ (ИЗБЕГАТЬ):\n%s\n\n"+
-			"Ответ строго в формате JSON по заданной схеме. Обязательно заполни поля score, fit_reason.",
-		strings.TrimSpace(systemPrompt), lookFor, avoid,
+		"Оцени вакансию для кандидата.\n"+
+			"Целевой профиль (is_target_role = true):\n%s\n\n"+
+			"Правила заполнения:\n"+
+			"1. is_target_role: true, если роль и задачи соответствуют целевому профилю (Product, Marketing, Content, Growth, Digital/Tech).\n"+
+			"2. is_engineering: true, если позиция является инженерной разработкой ПО, тестированием (QA), DevOps или системным администрированием. Внимание: продуктовая аналитика, Product Data, SQL и Python для анализа НЕ считаются разработкой ПО.\n"+
+			"3. is_entry_level: true, если вакансия для стажеров, интернов или ассистентов без опыта.\n"+
+			"4. fit_reason: одно краткое предложение на русском языке с объяснением, какая роль совпала с профилем или почему она не подходит.\n"+
+			"Ответ строго в формате JSON по заданной схеме.",
+		lookFor,
 	)
 
 	summary := strings.TrimSpace(job.Body)
@@ -218,7 +214,6 @@ func RankJob(ctx context.Context, st *db.Store, job model.Job) (*model.JobRankin
 		"title":     job.Title,
 		"employer":  job.Employer,
 		"work_mode": job.WorkMode,
-		"salary":    job.Salary,
 		"location":  job.Location,
 		"summary":   summary,
 	})
@@ -227,7 +222,7 @@ func RankJob(ctx context.Context, st *db.Store, job model.Job) (*model.JobRankin
 	}
 
 	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
-	jsonSchema := `{"type":"object","properties":{"score":{"type":"number"},"fit_reason":{"type":"string"},"concerns":{"type":"string"}},"required":["score","fit_reason"]}`
+	jsonSchema := `{"type":"object","properties":{"is_target_role":{"type":"boolean"},"is_engineering":{"type":"boolean"},"is_entry_level":{"type":"boolean"},"fit_reason":{"type":"string"}},"required":["is_target_role","is_engineering","is_entry_level","fit_reason"]}`
 
 	resp, err := Prompt(ctx, st, Request{
 		Type:        TypeJSON,
@@ -249,26 +244,34 @@ func RankJob(ctx context.Context, st *db.Store, job model.Job) (*model.JobRankin
 	}
 
 	var eval struct {
-		Score     float64 `json:"score"`
-		FitReason string  `json:"fit_reason"`
-		Concerns  string  `json:"concerns"`
+		IsTargetRole  bool   `json:"is_target_role"`
+		IsEngineering bool   `json:"is_engineering"`
+		IsEntryLevel  bool   `json:"is_entry_level"`
+		FitReason     string `json:"fit_reason"`
 	}
 	if err := json.Unmarshal([]byte(cleanText), &eval); err != nil {
 		return nil, fmt.Errorf("unmarshal rank evaluation json: %w (raw: %s)", err, cleanText)
 	}
 
-	scoreInt := int(eval.Score)
-	if scoreInt < 0 {
-		scoreInt = 0
-	} else if scoreInt > 100 {
-		scoreInt = 100
+	score := 0
+	if eval.IsEngineering {
+		score = 0
+		if strings.TrimSpace(eval.FitReason) == "" {
+			eval.FitReason = "Инженерная разработка / DevOps"
+		}
+	} else if !eval.IsTargetRole {
+		score = 20
+	} else if eval.IsEntryLevel {
+		score = 50
+	} else {
+		score = 90
 	}
 
 	return &model.JobRanking{
 		AdsID:     job.AdsID,
-		Score:     scoreInt,
+		Score:     score,
 		FitReason: strings.TrimSpace(eval.FitReason),
-		Concerns:  strings.TrimSpace(eval.Concerns),
+		Concerns:  "",
 		RankedAt:  time.Now().UTC(),
 	}, nil
 }

@@ -187,7 +187,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 				}
 
 				extracted, err := llm.ExtractJob(ctx, e.st, v.Text, "", "")
-				if err != nil || strings.TrimSpace(extracted.Title) == "" {
+				if err != nil || !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
 					continue
 				}
 
@@ -207,7 +207,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 					Title:     extracted.Title,
 					Employer:  extracted.Company,
 					WorkMode:  extracted.WorkMode,
-					Salary:    ExtractSalaryHeuristic(v.Text),
+					Salary:    "",
 					Body:      extracted.Summary,
 					TGID:      tgID,
 					Source:    "telegram",
@@ -215,12 +215,14 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 				}
 
 				ranking, err := llm.RankJob(ctx, e.st, job)
-				if err == nil && ranking != nil {
-					job.Score = &ranking.Score
-					job.FitReason = ranking.FitReason
-					job.Concerns = ranking.Concerns
-					job.RankedAt = &ranking.RankedAt
+				if err != nil || ranking == nil || ranking.Score <= 0 {
+					continue
 				}
+
+				job.Score = &ranking.Score
+				job.FitReason = ranking.FitReason
+				job.Concerns = ranking.Concerns
+				job.RankedAt = &ranking.RankedAt
 
 				if err := e.st.SaveRankedJob(ctx, job); err == nil {
 					saved++
@@ -239,7 +241,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	extracted, err := llm.ExtractJob(ctx, e.st, text, "", "")
-	if err != nil || strings.TrimSpace(extracted.Title) == "" {
+	if err != nil || !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil
 	}
@@ -257,7 +259,7 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 		Title:     extracted.Title,
 		Employer:  extracted.Company,
 		WorkMode:  extracted.WorkMode,
-		Salary:    ExtractSalaryHeuristic(text),
+		Salary:    "",
 		Body:      extracted.Summary,
 		TGID:      tgID,
 		Source:    "telegram",
@@ -265,12 +267,15 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	ranking, err := llm.RankJob(ctx, e.st, job)
-	if err == nil && ranking != nil {
-		job.Score = &ranking.Score
-		job.FitReason = ranking.FitReason
-		job.Concerns = ranking.Concerns
-		job.RankedAt = &ranking.RankedAt
+	if err != nil || ranking == nil || ranking.Score <= 0 {
+		_ = e.st.MarkAdProcessed(ctx, post.ID)
+		return 0, nil
 	}
+
+	job.Score = &ranking.Score
+	job.FitReason = ranking.FitReason
+	job.Concerns = ranking.Concerns
+	job.RankedAt = &ranking.RankedAt
 
 	if err := e.st.SaveRankedJob(ctx, job); err != nil {
 		return 0, fmt.Errorf("save ranked job: %w", err)
@@ -278,4 +283,39 @@ func (e *Engine) processPost(ctx context.Context, post Post) (int, error) {
 
 	_ = e.st.MarkAdProcessed(ctx, post.ID)
 	return 1, nil
+}
+
+// ReprocessBetween re-evaluates all raw ads published between since and until with the current pipeline.
+func (e *Engine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
+	ads, err := e.st.GetRawAdsBetween(ctx, since, until, "telegram")
+	if err != nil {
+		return 0, fmt.Errorf("get raw ads between: %w", err)
+	}
+	if len(ads) == 0 {
+		return 0, nil
+	}
+
+	if err := e.st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
+		return 0, fmt.Errorf("reset ads between: %w", err)
+	}
+
+	saved := 0
+	for idx, ad := range ads {
+		if ctx.Err() != nil {
+			break
+		}
+		var post Post
+		if err := json.Unmarshal([]byte(ad.Payload), &post); err != nil {
+			slog.Warn("unmarshal raw ad payload failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		slog.Info("reprocessing post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
+		n, err := e.processPost(ctx, post)
+		if err != nil {
+			slog.Warn("reprocess telegram post failed", "post_id", post.ID, "error", err)
+			continue
+		}
+		saved += n
+	}
+	return saved, nil
 }

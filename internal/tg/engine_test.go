@@ -19,6 +19,33 @@ func TestFilterHelpers(t *testing.T) {
 		t.Errorf("expected drop spam, got drop=%v, reason=%s", drop, reason)
 	}
 
+	// Short post without link should drop
+	if drop, reason := tg.ShouldDrop("Привет, короткий пост без ссылок"); !drop || reason != "short" {
+		t.Errorf("expected drop short without link, got drop=%v, reason=%s", drop, reason)
+	}
+
+	// Short post with link should NOT drop
+	if drop, reason := tg.ShouldDrop("PM в Ozon: https://hh.ru/123"); drop {
+		t.Errorf("expected keep short with link, got drop=%v, reason=%s", drop, reason)
+	}
+
+	// Post with webinar/event mention in footer should NOT drop if it's a vacancy
+	if drop, reason := tg.ShouldDrop("Ищем продакта в финтех. Обязанности: запуск фичей. Запись эфира и вебинар тут: https://example.com"); drop {
+		t.Errorf("expected keep post with event footer, got drop=%v, reason=%s", drop, reason)
+	}
+
+	// PR / employer branding / rating voting post without hiring intent should drop
+	promoPost := "Иногда в карьере случаются повороты. Знакомьтесь, Сергей мечтал стать разработчиком. Поддержите компанию своим голосом в рейтинге работодателей: https://vk.cc/123"
+	if drop, reason := tg.ShouldDrop(promoPost); !drop || reason != "no_hiring_signal" {
+		t.Errorf("expected drop PR promo post, got drop=%v, reason=%s", drop, reason)
+	}
+
+	// Channel article announcement without hiring intent should drop
+	articlePost := "В крупной компании внезапно заработал сервер. В статье разбираем анатомию хакерских атак и три типа хакеров. Читайте по ссылке: https://u.habr.com/5Wu8g"
+	if drop, reason := tg.ShouldDrop(articlePost); !drop || reason != "no_hiring_signal" {
+		t.Errorf("expected drop article post, got drop=%v, reason=%s", drop, reason)
+	}
+
 	multi := "1. Dev: https://hh.ru/1\n2. PM: https://hh.ru/2\n3. QA: https://hh.ru/3"
 	if !tg.IsMultiVacancyDigest(multi) {
 		t.Errorf("expected IsMultiVacancyDigest=true")
