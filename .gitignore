@@ -38,6 +38,7 @@ walkthrough.md
 # Runtime data (stays in XDG dirs, not repo)
 *.session
 *.db
+*.bak
 *.db-shm
 *.db-wal
 cookies.json

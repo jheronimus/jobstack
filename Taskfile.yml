@@ -44,5 +44,5 @@ tasks:
   db:backup:
     desc: Create an SQLite snapshot on server and upload to MEGA (/jobstack-db)
     cmds:
-      - ssh user@{{.DEPLOY_HOST}} 'SNAPSHOT=/tmp/jobstack_snapshot_$(date +%Y%m%d_%H%M%S).db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
+      - ssh {{.DEPLOY_HOST}} 'SNAPSHOT=/tmp/jobstack_snapshot_$(date +%Y%m%d_%H%M%S).db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
       - echo "Database snapshot uploaded to MEGA /jobstack-db successfully!"
