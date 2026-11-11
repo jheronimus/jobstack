@@ -1,0 +1,612 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+var (
+	defaultHTTPClient  = &http.Client{Timeout: 300 * time.Second}
+	decisionHTTPClient = &http.Client{Timeout: 30 * time.Second}
+	healthHTTPClient   = &http.Client{Timeout: 5 * time.Second}
+)
+
+// RequestType denotes the inference execution mode.
+type RequestType string
+
+const (
+	TypeDecision RequestType = "decision"
+	TypeJSON     RequestType = "json"
+	TypeText     RequestType = "text"
+)
+
+// Request contains prompt payloads and schema constraints for LLM inference.
+type Request struct {
+	Type             RequestType
+	Prompt           string
+	System           string
+	JSONSchema       string
+	Temperature      float64
+	FrequencyPenalty *float64
+	PresencePenalty  *float64
+	RepeatPenalty    *float64
+}
+
+// Response contains structured or text output from the LLM.
+type Response struct {
+	Text        string
+	Probability float64
+	Raw         any
+}
+
+// LLMConfig holds connection parameters for the local LLM server.
+type LLMConfig struct {
+	Endpoint     string
+	System1Model string
+	System2Model string
+}
+
+// HealthStatus reports the reachability and readiness of the LLM server.
+type HealthStatus struct {
+	IsConfigured bool
+	IsHealthy    bool
+	Message      string
+	Endpoint     string
+}
+
+// GetLLMConfig retrieves endpoint and model settings from the database store.
+func GetLLMConfig(ctx context.Context, st *Store) LLMConfig {
+	ep, _ := st.GetSetting(ctx, "endpoint")
+	if strings.TrimSpace(ep) == "" {
+		ep, _ = st.GetSetting(ctx, "llmd_endpoint")
+	}
+	s1, _ := st.GetSetting(ctx, "system1_model")
+	s2, _ := st.GetSetting(ctx, "system2_model")
+
+	return LLMConfig{
+		Endpoint:     strings.TrimSpace(ep),
+		System1Model: strings.TrimSpace(s1),
+		System2Model: strings.TrimSpace(s2),
+	}
+}
+
+// CheckLLMHealth queries the llama.cpp server health.
+func CheckLLMHealth(ctx context.Context, endpoint string, models ...string) HealthStatus {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return HealthStatus{
+			IsConfigured: false,
+			IsHealthy:    false,
+			Message:      "LLM endpoint is not configured",
+		}
+	}
+
+	url := strings.TrimRight(endpoint, "/") + "/health"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Failed to construct health check request: %v", err),
+			Endpoint:     endpoint,
+		}
+	}
+
+	resp, err := healthHTTPClient.Do(req)
+	if err != nil {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Connection refused or timed out: %v", err),
+			Endpoint:     endpoint,
+		}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return HealthStatus{
+			IsConfigured: true,
+			IsHealthy:    false,
+			Message:      fmt.Sprintf("Health check returned status %d", resp.StatusCode),
+			Endpoint:     endpoint,
+		}
+	}
+
+	return HealthStatus{
+		IsConfigured: true,
+		IsHealthy:    true,
+		Message:      "LLM server is running and ready",
+		Endpoint:     endpoint,
+	}
+}
+
+// Prompt executes an inference request using settings from the store.
+func Prompt(ctx context.Context, st *Store, req Request) (*Response, error) {
+	cfg := GetLLMConfig(ctx, st)
+	return PromptWithConfig(ctx, cfg, req)
+}
+
+// PromptWithConfig executes an inference request against llama.cpp.
+func PromptWithConfig(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
+	if cfg.Endpoint == "" {
+		return nil, fmt.Errorf("LLM endpoint is not configured")
+	}
+
+	switch req.Type {
+	case TypeDecision:
+		return dispatchDecision(ctx, cfg, req)
+	case TypeJSON, TypeText:
+		return dispatchChatCompletion(ctx, cfg, req)
+	default:
+		return nil, fmt.Errorf("unsupported LLM request type: %s", req.Type)
+	}
+}
+
+func dispatchDecision(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
+	instructions := req.System
+	if instructions == "" {
+		instructions = "Is this text relevant?"
+	}
+
+	payload := map[string]any{
+		"prompt":      fmt.Sprintf("%s\n\nText:\n%s", instructions, req.Prompt),
+		"max_tokens":  1,
+		"temperature": 0.0,
+		"top_k":       1,
+	}
+	if cfg.System1Model != "" {
+		payload["model"] = cfg.System1Model
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal decision request: %w", err)
+	}
+
+	url := strings.TrimRight(cfg.Endpoint, "/") + "/v1/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("create decision request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := decisionHTTPClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("decision inference failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fallbackDecisionChat(ctx, cfg, req, instructions)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read decision response: %w", err)
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Text string `json:"text"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal decision response: %w", err)
+	}
+
+	if len(parsed.Choices) == 0 {
+		return nil, fmt.Errorf("no completion choices returned")
+	}
+
+	choiceText := strings.TrimSpace(strings.ToLower(parsed.Choices[0].Text))
+	prob := 0.0
+	if strings.HasPrefix(choiceText, "y") || strings.HasPrefix(choiceText, "1") || strings.HasPrefix(choiceText, "да") {
+		prob = 0.95
+	} else if strings.HasPrefix(choiceText, "n") || strings.HasPrefix(choiceText, "0") || strings.HasPrefix(choiceText, "нет") {
+		prob = 0.05
+	} else {
+		prob = 0.50
+	}
+
+	return &Response{
+		Text:        parsed.Choices[0].Text,
+		Probability: prob,
+		Raw:         parsed,
+	}, nil
+}
+
+func fallbackDecisionChat(ctx context.Context, cfg LLMConfig, req Request, instructions string) (*Response, error) {
+	chatReq := Request{
+		Type:        TypeJSON,
+		System:      instructions + " Answer strictly with JSON: {\"is_match\": boolean}",
+		Prompt:      req.Prompt,
+		JSONSchema:  `{"type":"object","properties":{"is_match":{"type":"boolean"}},"required":["is_match"]}`,
+		Temperature: 0.1,
+	}
+
+	resp, err := dispatchChatCompletion(ctx, cfg, chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("fallback chat decision: %w", err)
+	}
+
+	var res struct {
+		IsMatch bool `json:"is_match"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(resp.Text)), &res); err != nil {
+		return nil, fmt.Errorf("parse fallback decision JSON: %w (raw: %s)", err, resp.Text)
+	}
+
+	prob := 0.05
+	if res.IsMatch {
+		prob = 0.95
+	}
+	return &Response{
+		Text:        resp.Text,
+		Probability: prob,
+		Raw:         resp.Raw,
+	}, nil
+}
+
+func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
+	messages := make([]map[string]string, 0, 2)
+	if req.System != "" {
+		messages = append(messages, map[string]string{
+			"role":    "system",
+			"content": req.System,
+		})
+	}
+	messages = append(messages, map[string]string{
+		"role":    "user",
+		"content": req.Prompt,
+	})
+
+	payload := map[string]any{
+		"messages":    messages,
+		"temperature": req.Temperature,
+	}
+	if cfg.System2Model != "" {
+		payload["model"] = cfg.System2Model
+	}
+	if req.FrequencyPenalty != nil {
+		payload["frequency_penalty"] = *req.FrequencyPenalty
+	}
+	if req.PresencePenalty != nil {
+		payload["presence_penalty"] = *req.PresencePenalty
+	}
+	if req.RepeatPenalty != nil {
+		payload["repeat_penalty"] = *req.RepeatPenalty
+	}
+
+	if req.Type == TypeJSON && req.JSONSchema != "" {
+		var schemaMap map[string]any
+		if err := json.Unmarshal([]byte(req.JSONSchema), &schemaMap); err == nil {
+			payload["response_format"] = map[string]any{
+				"type": "json_object",
+				"schema": schemaMap,
+			}
+		}
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal chat request: %w", err)
+	}
+
+	url := strings.TrimRight(cfg.Endpoint, "/") + "/v1/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("create chat request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := defaultHTTPClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("chat completion failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read chat response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("LLM API returned %d: %s", resp.StatusCode, string(body))
+	}
+
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal chat response: %w", err)
+	}
+
+	if len(parsed.Choices) == 0 {
+		return nil, fmt.Errorf("no chat completion choices returned")
+	}
+
+	return &Response{
+		Text: parsed.Choices[0].Message.Content,
+		Raw:  parsed,
+	}, nil
+}
+
+// --- Domain Inference Operations ---
+
+// ExtractedJob holds normalized fields parsed by LLM from raw ad text.
+type ExtractedJob struct {
+	IsJob    bool   `json:"is_job"`
+	Title    string `json:"title"`
+	Company  string `json:"company"`
+	WorkMode string `json:"work_mode"`
+	Country  string `json:"country"`
+	Town     string `json:"town"`
+	Summary  string `json:"summary"`
+}
+
+// DigestVacancy represents an individual vacancy split from a multi-vacancy digest.
+type DigestVacancy struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	URL   string `json:"url"`
+}
+
+// IsJobAd evaluates whether raw text is a legitimate hiring vacancy.
+func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
+	decideCtx, cancelDecide := context.WithTimeout(ctx, 35*time.Second)
+	defer cancelDecide()
+
+	prompt := rawText
+	if runes := []rune(prompt); len(runes) > 800 {
+		prompt = string(runes[:800])
+	}
+
+	resp, err := Prompt(decideCtx, st, Request{
+		Type:   TypeDecision,
+		Prompt: prompt,
+		System: "Является ли этот текст вакансией о найме или работе?",
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 1 triage: %w", err)
+	}
+
+	if resp.Probability < 0.30 {
+		return false, nil
+	}
+	if resp.Probability >= 0.70 {
+		return true, nil
+	}
+
+	// Escalate ambiguous ad to System 2
+	escCtx, cancelEsc := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelEsc()
+
+	escResp, err := Prompt(escCtx, st, Request{
+		Type:        TypeJSON,
+		System:      "Определи, содержит ли этот текст вакансию или предложение о работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Содержит ли этот текст описание вакансии или предложение о работе?\n\n%s", rawText),
+		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return false, fmt.Errorf("system 2 escalation: %w", err)
+	}
+
+	var check struct {
+		IsJob bool `json:"is_job"`
+	}
+	clean := strings.TrimSpace(escResp.Text)
+	clean = strings.TrimPrefix(clean, "```json")
+	clean = strings.TrimPrefix(clean, "```")
+	clean = strings.TrimSuffix(clean, "```")
+	if err := json.Unmarshal([]byte(strings.TrimSpace(clean)), &check); err != nil {
+		return false, fmt.Errorf("parse escalation response: %w", err)
+	}
+	return check.IsJob, nil
+}
+
+// ExtractJob extracts normalized title, company, work mode, location, and summary from raw text.
+func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyHint string) (*ExtractedJob, error) {
+	genCtx, cancelGen := context.WithTimeout(ctx, 150*time.Second)
+	defer cancelGen()
+
+	var prompt string
+	var systemPrompt string
+
+	if titleHint != "" || companyHint != "" {
+		prompt = fmt.Sprintf("Вакансия: %s\nКомпания: %s\n\nТекст описания:\n%s", titleHint, companyHint, text)
+		systemPrompt = "Для указанной вакансии определи формат работы work_mode (remote/hybrid/office), страну country, город town и составь краткий маркированный список обязанностей и требований (summary, до 5 пунктов, начинающихся с '• '). Установи is_job в true.\n" +
+			"Все текстовые поля пиши на русском языке.\n" +
+			"Ответ строго в формате JSON."
+	} else {
+		prompt = fmt.Sprintf("Извлеки информацию о вакансии из текста:\n\n%s", text)
+		systemPrompt = "Ты помощник по структурированию вакансий. Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office), страну country, город town и краткое резюме требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• ').\n" +
+			"Если текст НЕ содержит вакансию, установи is_job в false.\n" +
+			"Все текстовые поля пиши на русском языке.\n" +
+			"Ответ строго в формате JSON."
+	}
+
+	jsonSchema := `{"type":"object","properties":{"is_job":{"type":"boolean"},"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"country":{"type":"string"},"town":{"type":"string"},"summary":{"type":"string"}},"required":["is_job","title","company","work_mode","summary"]}`
+
+	resp, err := Prompt(genCtx, st, Request{
+		Type:        TypeJSON,
+		System:      systemPrompt,
+		Prompt:      prompt,
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("extract job prompt: %w", err)
+	}
+
+	clean := strings.TrimSpace(resp.Text)
+	clean = strings.TrimPrefix(clean, "```json")
+	clean = strings.TrimPrefix(clean, "```")
+	clean = strings.TrimSuffix(clean, "```")
+
+	var extracted ExtractedJob
+	if err := json.Unmarshal([]byte(strings.TrimSpace(clean)), &extracted); err != nil {
+		return nil, fmt.Errorf("unmarshal extracted job: %w (raw: %s)", err, clean)
+	}
+
+	if titleHint != "" {
+		extracted.Title = titleHint
+	}
+	if companyHint != "" {
+		extracted.Company = companyHint
+	}
+
+	return &extracted, nil
+}
+
+// SplitDigest splits multi-vacancy text into individual vacancies.
+func SplitDigest(ctx context.Context, st *Store, rawText string) ([]DigestVacancy, error) {
+	splitCtx, cancelSplit := context.WithTimeout(ctx, 120*time.Second)
+	defer cancelSplit()
+
+	const systemPrompt = "Раздели текст дайджеста на отдельные вакансии. Для каждой вакансии верни title, полный текст вакансии text и ссылку url если есть. Ответ строго в формате JSON: {\"vacancies\": [...]}."
+	const jsonSchema = `{"type":"object","properties":{"vacancies":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"url":{"type":"string"}},"required":["title","text"]}}},"required":["vacancies"]}`
+
+	resp, err := Prompt(splitCtx, st, Request{
+		Type:        TypeJSON,
+		System:      systemPrompt,
+		Prompt:      fmt.Sprintf("Раздели этот дайджест на отдельные вакансии:\n\n%s", rawText),
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("split digest prompt: %w", err)
+	}
+
+	cleanResp := strings.TrimSpace(resp.Text)
+	cleanResp = strings.TrimPrefix(cleanResp, "```json")
+	cleanResp = strings.TrimPrefix(cleanResp, "```")
+	cleanResp = strings.TrimSuffix(cleanResp, "```")
+
+	var parsed struct {
+		Vacancies []DigestVacancy `json:"vacancies"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(cleanResp)), &parsed); err != nil {
+		return nil, fmt.Errorf("unmarshal split digest json: %w (raw: %s)", err, cleanResp)
+	}
+
+	return parsed.Vacancies, nil
+}
+
+// EvaluateJob performs System 2 evaluation of relevance, engineering role, entry level, location, and accessibility.
+func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
+	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
+	if strings.TrimSpace(lookFor) == "" {
+		lookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
+	}
+
+	fullSystemPrompt := fmt.Sprintf(
+		"Оцени вакансию для кандидата.\n"+
+			"Целевой профиль (is_target_role = true):\n%s\n\n"+
+			"Правила заполнения:\n"+
+			"1. is_target_role: true, если роль и задачи соответствуют целевому профилю (Product, Marketing, Content, Growth, Digital/Tech).\n"+
+			"2. is_engineering: true, если позиция является инженерной разработкой ПО, тестированием (QA), DevOps или системным администрированием. Внимание: продуктовая аналитика, Product Data, SQL и Python для анализа НЕ считаются разработкой ПО.\n"+
+			"3. is_entry_level: true, если вакансия для стажеров, интернов или ассистентов без опыта.\n"+
+			"4. country: страна вакансии или компании (например: Россия, США, Кипр). По умолчанию 'Россия', если не указано иное.\n"+
+			"5. town: город вакансии (например: Москва, Санкт-Петербург, Казань).\n"+
+			"6. work_mode: remote (удаленка), hybrid (гибрид) или on-site (офис).\n"+
+			"7. fit_reason: одно краткое предложение на русском языке с объяснением соответствия или причины отказа.\n"+
+			"Ответ строго в формате JSON по заданной схеме.",
+		lookFor,
+	)
+
+	summary := strings.TrimSpace(job.Body)
+	if runes := []rune(summary); len(runes) > 700 {
+		summary = string(runes[:700]) + "..."
+	}
+
+	inputPayload, err := json.Marshal(map[string]string{
+		"title":     job.Title,
+		"employer":  job.Employer,
+		"location":  job.Location,
+		"work_mode": job.WorkMode,
+		"summary":   summary,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal evaluate input: %w", err)
+	}
+
+	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
+	jsonSchema := `{"type":"object","properties":{"is_target_role":{"type":"boolean"},"is_engineering":{"type":"boolean"},"is_entry_level":{"type":"boolean"},"country":{"type":"string"},"town":{"type":"string"},"work_mode":{"type":"string"},"fit_reason":{"type":"string"}},"required":["is_target_role","is_engineering","is_entry_level","country","town","work_mode","fit_reason"]}`
+
+	resp, err := Prompt(ctx, st, Request{
+		Type:        TypeJSON,
+		System:      fullSystemPrompt,
+		Prompt:      prompt,
+		JSONSchema:  jsonSchema,
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("evaluate job prompt: %w", err)
+	}
+
+	cleanText := strings.TrimSpace(resp.Text)
+	cleanText = strings.TrimPrefix(cleanText, "```json")
+	cleanText = strings.TrimPrefix(cleanText, "```")
+	cleanText = strings.TrimSuffix(cleanText, "```")
+
+	var eval struct {
+		IsTargetRole  bool   `json:"is_target_role"`
+		IsEngineering bool   `json:"is_engineering"`
+		IsEntryLevel  bool   `json:"is_entry_level"`
+		Country       string `json:"country"`
+		Town          string `json:"town"`
+		WorkMode      string `json:"work_mode"`
+		FitReason     string `json:"fit_reason"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(cleanText)), &eval); err != nil {
+		return nil, fmt.Errorf("unmarshal evaluate json: %w (raw: %s)", err, cleanText)
+	}
+
+	// Consolidate location fields if provided in original Job
+	country := strings.TrimSpace(eval.Country)
+	if country == "" {
+		country = strings.TrimSpace(job.Country)
+	}
+	town := strings.TrimSpace(eval.Town)
+	if town == "" {
+		town = strings.TrimSpace(job.Town)
+	}
+	workMode := strings.TrimSpace(eval.WorkMode)
+	if workMode == "" {
+		workMode = strings.TrimSpace(job.WorkMode)
+	}
+
+	locEligible := IsEligibleLocation(country, town, workMode)
+	isEligible := eval.IsTargetRole && !eval.IsEngineering && !eval.IsEntryLevel && locEligible
+
+	fitReason := strings.TrimSpace(eval.FitReason)
+	if eval.IsEngineering && fitReason == "" {
+		fitReason = "Инженерная разработка / DevOps"
+	} else if !locEligible && fitReason == "" {
+		fitReason = fmt.Sprintf("Локация не подходит: %s, %s (%s)", country, town, workMode)
+	}
+
+	return &JobEval{
+		AdsID:         job.AdsID,
+		IsTargetRole:  eval.IsTargetRole,
+		IsEngineering: eval.IsEngineering,
+		IsEntryLevel:  eval.IsEntryLevel,
+		Country:       country,
+		Town:          town,
+		WorkMode:      workMode,
+		IsEligible:    isEligible,
+		FitReason:     fitReason,
+		EvaluatedAt:   time.Now().UTC(),
+	}, nil
+}

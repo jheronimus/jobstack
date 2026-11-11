@@ -1,0 +1,60 @@
+package main
+
+import (
+	"testing"
+)
+
+func TestIsEligibleLocation(t *testing.T) {
+	tests := []struct {
+		name     string
+		country  string
+		town     string
+		workMode string
+		want     bool
+	}{
+		{"Foreign country remote", "Cyprus", "Limassol", "remote", false},
+		{"Foreign country onsite", "USA", "New York", "office", false},
+		{"Russia remote anywhere", "Россия", "Казань", "remote", true},
+		{"Russia remote empty town", "Россия", "", "удаленка", true},
+		{"Russia Moscow onsite", "Россия", "Москва", "office", true},
+		{"Russia Moscow hybrid", "РФ", "город Москва", "гибрид", true},
+		{"Russia SPb onsite", "Россия", "Санкт-Петербург", "on-site", false},
+		{"Russia SPb hybrid", "Россия", "Санкт-Петербург", "hybrid", false},
+		{"Inferred Moscow without country", "", "Москва", "office", true},
+		{"Inferred remote without country", "", "", "remote", true},
+		{"Inferred other town onsite", "", "Новосибирск", "office", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := IsEligibleLocation(tt.country, tt.town, tt.workMode)
+			if got != tt.want {
+				t.Errorf("IsEligibleLocation(%q, %q, %q) = %v, want %v", tt.country, tt.town, tt.workMode, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMatchEmployers(t *testing.T) {
+	if !MatchEmployers("Яндекс", "ООО Яндекс") && !MatchEmployers(CleanEmployerKey("ООО Яндекс"), CleanEmployerKey("Яндекс")) {
+		t.Errorf("expected clean employer match")
+	}
+	if MatchEmployers("Google", "Microsoft") {
+		t.Errorf("expected mismatch")
+	}
+}
+
+func TestURLs(t *testing.T) {
+	job := Job{
+		AdsID: "hh:12345",
+		HHID:  "12345",
+		TGID:  "-100123456:789",
+	}
+	if job.PrimaryURL() != "https://hh.ru/vacancy/12345" {
+		t.Errorf("unexpected primary URL: %s", job.PrimaryURL())
+	}
+	if job.SecondaryTGURL() != "https://t.me/c/123456/789" {
+		t.Errorf("unexpected secondary TG URL: %s", job.SecondaryTGURL())
+	}
+}
+

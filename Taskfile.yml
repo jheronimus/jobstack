@@ -9,15 +9,15 @@ tasks:
     desc: Run tests and quality verification checks
     aliases: [default]
     cmds:
-      - go test ./...
-      - go vet ./...
+      - env -u GOROOT -u GOBIN go test ./...
+      - env -u GOROOT -u GOBIN go vet ./...
       - echo "All Go quality checks passed successfully!"
 
   build:
     desc: Build Linux AMD64 binary
     cmds:
       - mkdir -p bin
-      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack .
+      - env -u GOROOT -u GOBIN GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/jobstack .
     sources:
       - '**/*.go'
       - 'go.mod'
@@ -40,3 +40,9 @@ tasks:
       - ssh {{.DEPLOY_HOST}} "docker ps -f name=jobstack"
       - ssh {{.DEPLOY_HOST}} "curl -s http://localhost:8000/status && echo ''"
       - ssh {{.DEPLOY_HOST}} "docker logs jobstack --tail 15"
+
+  db:backup:
+    desc: Create an SQLite snapshot on server and upload to MEGA (/jobstack-db)
+    cmds:
+      - ssh user@{{.DEPLOY_HOST}} 'SNAPSHOT=/tmp/jobstack_snapshot_$(date +%Y%m%d_%H%M%S).db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
+      - echo "Database snapshot uploaded to MEGA /jobstack-db successfully!"

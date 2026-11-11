@@ -2,6 +2,7 @@
 bin/
 dist/
 build/
+jobstack
 *.exe
 *.exe~
 *.dll

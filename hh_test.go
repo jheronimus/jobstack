@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestHH_CleanHTML(t *testing.T) {
+	raw := `<p>Привет, мир!<br>Мы ищем разработчика.</p><ul><li>Опыт от 3 лет</li></ul>`
+	got := CleanHTML(raw)
+	if !strings.Contains(got, "Привет, мир!") {
+		t.Errorf("expected clean paragraph, got: %s", got)
+	}
+	if !strings.Contains(got, "• Опыт от 3 лет") {
+		t.Errorf("expected clean bullet list, got: %s", got)
+	}
+}
+
+func TestHH_ParseQueries(t *testing.T) {
+	cases := []struct {
+		input string
+		want  int
+	}{
+		{`["product manager", "маркетолог"]`, 2},
+		{`product manager, маркетолог, lead`, 3},
+		{"", 0},
+	}
+	for _, tc := range cases {
+		got := ParseQueries(tc.input)
+		if len(got) != tc.want {
+			t.Errorf("ParseQueries(%q) = %d items, want %d", tc.input, len(got), tc.want)
+		}
+	}
+}
+
+func TestHH_ClientAuthAndSearch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "my_resumes") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"applicantResumes":[{"_attributes":{"hash":"res1","title":"Product Manager","canTouch":true}}]}`))
+			return
+		}
+		if strings.Contains(r.URL.Path, "search/vacancy") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<a href="/vacancy/12345">Vacancy 1</a>`))
+			return
+		}
+		if strings.Contains(r.URL.Path, "vacancy/12345") {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`
+				<script type="application/ld+json">
+				{
+					"@type": "JobPosting",
+					"title": "Senior Product Manager",
+					"description": "Lead product",
+					"hiringOrganization": {"name": "Yandex"},
+					"jobLocation": {"address": {"addressLocality": "Москва"}}
+				}
+				</script>
+			`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	client := NewHHClientWithBaseURL(srv.URL, "session=valid;_xsrf=token")
+	client.FastSleep = true
+
+	if err := client.Auth(ctx); err != nil {
+		t.Fatalf("client.Auth failed: %v", err)
+	}
+
+	vacancies, err := client.Search(ctx, "product", 1)
+	if err != nil {
+		t.Fatalf("client.Search failed: %v", err)
+	}
+	if len(vacancies) != 1 || vacancies[0].ID != "12345" {
+		t.Fatalf("unexpected search results: %+v", vacancies)
+	}
+}
+
