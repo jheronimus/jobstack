@@ -173,7 +173,7 @@
               <div class="vacancy-card">
                 <div class="vacancy-header">
                   <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
-                  {{ if .Score }}<span class="vacancy-score-badge">Совпадение {{ .Score }}%</span>{{ end }}
+                  {{ if .Town }}<span class="vacancy-score-badge">📍 {{ .Town }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}</span>{{ else if .WorkMode }}<span class="vacancy-score-badge">📍 {{ .WorkMode }}</span>{{ end }}
                 </div>
                 <div class="vacancy-meta">
                   {{ if .Employer }}<span class="vacancy-meta-item">🏢 <strong>{{ .Employer }}</strong></span>{{ end }}
@@ -183,12 +183,8 @@
                 {{ if .FitReason }}
                   <div class="vacancy-fit">💡 {{ .FitReason }}</div>
                 {{ end }}
-                {{ if .Responsibilities }}
-                  <ul class="vacancy-bullets">
-                    {{ range .Responsibilities }}
-                      <li>{{ . }}</li>
-                    {{ end }}
-                  </ul>
+                {{ if .Description }}
+                  <div class="vacancy-desc">{{ .Description }}</div>
                 {{ end }}
                 {{ if or .OriginURL .SourceTGURL }}
                   <div class="vacancy-footer">
@@ -311,12 +307,7 @@
           <textarea name="ai_avoid" rows="3">{{ .AIAvoid }}</textarea>
         </div>
 
-        <div class="form-row" style="margin-bottom: 1.25rem;">
-          <label>Минимальный скор для дайджеста (0-100)</label>
-          <input type="number" name="ai_min_score" value="{{ .AIMinScore }}" min="0" max="100" style="width: 100px;">
-        </div>
-
-        <button type="submit" class="btn btn-primary">Сохранить критерии ранжирования</button>
+        <button type="submit" class="btn btn-primary">Сохранить критерии отбора</button>
       </form>
 
       <h2 class="section-title">Локальный LLM сервер (Router)</h2>

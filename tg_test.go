@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	gotd "github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+func TestFilterHelpers(t *testing.T) {
+	if drop, reason := ShouldDrop("Всем привет, ищу работу Product Manager, моё резюме доступно в лс"); !drop || reason != "resume" {
+		t.Errorf("expected drop resume, got drop=%v, reason=%s", drop, reason)
+	}
+
+	if drop, reason := ShouldDrop("Новый airdrop криптовалюты и криптобиржа с мгновенными выплатами"); !drop || reason != "spam" {
+		t.Errorf("expected drop spam, got drop=%v, reason=%s", drop, reason)
+	}
+
+	if drop, reason := ShouldDrop("Привет, короткий пост без ссылок"); !drop || reason != "short" {
+		t.Errorf("expected drop short without link, got drop=%v, reason=%s", drop, reason)
+	}
+
+	if drop, reason := ShouldDrop("PM в Ozon: https://hh.ru/123"); drop {
+		t.Errorf("expected keep short with link, got drop=%v, reason=%s", drop, reason)
+	}
+
+	if drop, reason := ShouldDrop("Ищем продакта в финтех. Обязанности: запуск фичей. Запись эфира и вебинар тут: https://example.com"); drop {
+		t.Errorf("expected keep post with event footer, got drop=%v, reason=%s", drop, reason)
+	}
+
+	promoPost := "Иногда в карьере случаются повороты. Знакомьтесь, Сергей мечтал стать разработчиком. Поддержите компанию своим голосом в рейтинге работодателей: https://vk.cc/123"
+	if drop, reason := ShouldDrop(promoPost); !drop || reason != "no_hiring_signal" {
+		t.Errorf("expected drop PR promo post, got drop=%v, reason=%s", drop, reason)
+	}
+
+	articlePost := "В крупной компании внезапно заработал сервер. В статье разбираем анатомию хакерских атак и три типа хакеров. Читайте по ссылке: https://u.habr.com/5Wu8g"
+	if drop, reason := ShouldDrop(articlePost); !drop || reason != "no_hiring_signal" {
+		t.Errorf("expected drop article post, got drop=%v, reason=%s", drop, reason)
+	}
+
+	multi := "1. Dev: https://hh.ru/1\n2. PM: https://hh.ru/2\n3. QA: https://hh.ru/3"
+	if !IsMultiVacancyDigest(multi) {
+		t.Errorf("expected IsMultiVacancyDigest=true")
+	}
+
+	urls := FindExternalURLs("check https://t.me/c/123/456 and https://hh.ru/vacancy/999")
+	if len(urls) != 1 || urls[0] != "https://hh.ru/vacancy/999" {
+		t.Errorf("unexpected external URLs: %v", urls)
+	}
+
+	txt1 := "Vacancy at Acme https://t.me/recruiter and https://careers.acme.com/apply"
+	if u := FirstApplyURL(txt1); u != "https://careers.acme.com/apply" {
+		t.Errorf("expected external URL, got %q", u)
+	}
+
+	txt2 := "Отклик в лс: https://t.me/hr_lead_bot"
+	if u := FirstApplyURL(txt2); u != "https://t.me/hr_lead_bot" {
+		t.Errorf("expected public tg link, got %q", u)
+	}
+
+	txt3 := "Источник: https://t.me/c/123/456 и https://t.me/+inviteKey"
+	if u := FirstApplyURL(txt3); u != "" {
+		t.Errorf("expected empty for private tg links, got %q", u)
+	}
+}
+
+func TestPlanFloodWait(t *testing.T) {
+	tests := []struct {
+		name string
+		wait time.Duration
+		want FloodWaitAction
+	}{
+		{"zero waits retry", 0, FloodWaitRetry},
+		{"budget waits retry", FloodWaitBudget, FloodWaitRetry},
+		{"beyond budget aborts", FloodWaitBudget + time.Second, FloodWaitAbort},
+		{"half-hour waits abort", 30 * time.Minute, FloodWaitAbort},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PlanFloodWait(tt.wait); got != tt.want {
+				t.Fatalf("PlanFloodWait(%s) = %v, want %v", tt.wait, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFetchHistorySuccess(t *testing.T) {
+	calls := 0
+	history, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+		calls++
+		return &gotd.MessagesMessages{}, nil
+	})
+	if err != nil {
+		t.Fatalf("FetchHistory: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("invoke calls = %d, want 1", calls)
+	}
+	if history == nil {
+		t.Fatal("history is nil")
+	}
+}
+
+func TestFetchHistoryRetriesAfterFloodWait(t *testing.T) {
+	calls := 0
+	history, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+		calls++
+		if calls == 1 {
+			return nil, tgerr.New(420, "FLOOD_WAIT_0")
+		}
+		return &gotd.MessagesMessages{}, nil
+	})
+	if err != nil {
+		t.Fatalf("FetchHistory: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("invoke calls = %d, want 2 (flood-wait retry)", calls)
+	}
+	if history == nil {
+		t.Fatal("history is nil")
+	}
+}
+
+func TestFetchHistoryAbortsOnLongFloodWait(t *testing.T) {
+	calls := 0
+	start := time.Now()
+	_, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+		calls++
+		return nil, tgerr.New(420, "FLOOD_WAIT_3600")
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, ErrFloodWaitExceeded) {
+		t.Fatalf("FetchHistory error = %v, want ErrFloodWaitExceeded", err)
+	}
+	if calls != 1 {
+		t.Fatalf("invoke calls = %d, want 1 (no retry after abort)", calls)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("abort took %s, want immediate return without sleeping", elapsed)
+	}
+}
+
+func TestFetchHistoryBoundsBlackHoledRequest(t *testing.T) {
+	start := time.Now()
+	_, err := FetchHistory(context.Background(), 50*time.Millisecond, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("FetchHistory error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("black-holed request took %s, want it bounded by the RPC timeout", elapsed)
+	}
+}
+
+func TestFetchHistoryFloodWaitSleepHonorsParentCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	_, err := FetchHistory(ctx, 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+		calls++
+		return nil, tgerr.New(420, "FLOOD_WAIT_60")
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("FetchHistory error = %v, want context.Canceled", err)
+	}
+	if calls != 1 {
+		t.Fatalf("invoke calls = %d, want 1 (canceled while sleeping)", calls)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("cancel took %s, want near-instant response", elapsed)
+	}
+}
+
+func TestClient_SendSuccess(t *testing.T) {
+	sent := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bot12345:token/sendMessage" {
+			sent = true
+			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 100}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	client := NewTGClientWithBaseURL(ts.URL, "12345:token", 987654321)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	err := client.Send(ctx, "Hello world daily digest")
+	if err != nil {
+		t.Fatalf("unexpected send error: %v", err)
+	}
+	if !sent {
+		t.Error("expected message to be sent to test server")
+	}
+}
+
+func TestClient_CheckHealth(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok": true}`))
+	}))
+	defer ts.Close()
+
+	client := NewTGClientWithBaseURL(ts.URL, "", 0)
+	status, err := client.CheckHealth(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected health error: %v", err)
+	}
+	if !status.IsHealthy {
+		t.Errorf("expected healthy=true, got %v", status.IsHealthy)
+	}
+}
+
+func TestScraper(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><head><title>Job</title></head><body><h1>Senior Product Manager</h1><p>We are hiring a product lead for our fintech squad.</p></body></html>`))
+	}))
+	defer srv.Close()
+
+	text, err := ScrapeWebText(ctx, srv.URL)
+	if err != nil {
+		t.Fatalf("ScrapeWebText failed: %v", err)
+	}
+	if text == "" {
+		t.Error("expected non-empty scraped text")
+	}
+}
+
+func TestEngine_EmptySession(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("open in-memory db: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	eng := NewTGEngine(st, t.TempDir())
+	n, err := eng.Run(ctx, 10)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("expected 0, got %d", n)
+	}
+}
+
+func TestCommitEligibleChannels(t *testing.T) {
+	fetched := map[int64]int{
+		1: 10,
+		2: 5,
+		3: 8,
+	}
+	processed := map[int64]int{
+		1: 10,
+		2: 4, // partial
+		3: 8,
+	}
+	eligible := CommitEligibleChannels(fetched, processed)
+	if len(eligible) != 2 || eligible[0] != 1 || eligible[1] != 3 {
+		t.Fatalf("unexpected eligible channels: %v", eligible)
+	}
+}

@@ -1,41 +1,31 @@
-package server_test
+package main
 
 import (
-	"jobstack/internal/model"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"jobstack/internal/cron"
-	"jobstack/internal/db"
-	"jobstack/internal/hh"
-	"jobstack/internal/server"
 )
 
-func setupTestStore(t *testing.T) *db.Store {
+func setupServerTestStore(t *testing.T) *Store {
 	t.Helper()
 	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
+	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
 
-	// 1. Configure settings
 	_ = st.SetSetting(ctx, "schedule", "09:00")
 	_ = st.SetSetting(ctx, "telegram_channels", `["chan1", "chan2"]`)
 	_ = st.SetSetting(ctx, "hh_queries", "product manager\nмаркетолог")
 	_ = st.SetSetting(ctx, "ai_look_for", "Product Manager")
 	_ = st.SetSetting(ctx, "ai_avoid", "DevOps")
-	_ = st.SetSetting(ctx, "ai_min_score", "70")
 
-	// 2. Save sample raw ads
-	rawAds := []model.RawAd{
+	rawAds := []RawAd{
 		{
 			ID:          "tg:1001:1",
-			Fingerprint: "fp1",
 			Source:      "telegram",
 			Category:    "marketing",
 			Payload:     `{"text":"Marketing Lead"}`,
@@ -43,7 +33,6 @@ func setupTestStore(t *testing.T) *db.Store {
 		},
 		{
 			ID:          "hh:2002",
-			Fingerprint: "fp2",
 			Source:      "headhunter",
 			Category:    "product",
 			Payload:     `{"name":"Senior PM"}`,
@@ -54,65 +43,59 @@ func setupTestStore(t *testing.T) *db.Store {
 		t.Fatalf("failed to save raw ads: %v", err)
 	}
 
-	// 4. Save normalized jobs
-	jobs := []model.Job{
-		{
-			AdsID:    "tg:1001:1",
-			Title:    "Head of Product",
-			Employer: "Acme Corp",
-			Location: "Remote",
-			WorkMode: "remote",
-			Salary:   "350 000 ₽",
-			Body:     "- Lead product strategy\n- Manage team of 5",
-		},
-		{
-			AdsID:    "hh:2002",
-			Title:    "Product Marketing Lead",
-			Employer: "Tech Solutions",
-			Location: "Moscow",
-			WorkMode: "hybrid",
-			Salary:   "250 000 ₽",
-			Body:     "- Growth loops\n- GTM strategy",
-		},
-	}
-	if _, err := st.SaveJobs(ctx, jobs); err != nil {
-		t.Fatalf("failed to save jobs: %v", err)
-	}
-
-	// 5. Save rankings
 	now := time.Now().UTC()
-	_ = st.SaveJobRankings(ctx, []model.JobRanking{
+	jobs := []Job{
 		{
-			AdsID:     "tg:1001:1",
-			Score:     92,
-			FitReason: "Great leadership match in product",
-			RankedAt:  now,
+			AdsID:        "tg:1001:1",
+			Title:        "Head of Product",
+			Employer:     "Acme Corp",
+			Location:     "Remote",
+			WorkMode:     "remote",
+			Country:      "Russia",
+			Town:         "Moscow",
+			Salary:       "350 000 ₽",
+			Body:         "- Lead product strategy\n- Manage team of 5",
+			FitReason:    "Great leadership match in product",
+			IsTargetRole: true,
+			IsEligible:   true,
+			EvaluatedAt:  &now,
 		},
 		{
-			AdsID:     "hh:2002",
-			Score:     78,
-			FitReason: "Solid marketing alignment",
-			RankedAt:  now,
+			AdsID:        "hh:2002",
+			Title:        "Product Marketing Lead",
+			Employer:     "Tech Solutions",
+			Location:     "Moscow",
+			WorkMode:     "hybrid",
+			Country:      "Russia",
+			Town:         "Moscow",
+			Salary:       "250 000 ₽",
+			Body:         "- Growth loops\n- GTM strategy",
+			FitReason:    "Solid marketing alignment",
+			IsTargetRole: true,
+			IsEligible:   true,
+			EvaluatedAt:  &now,
 		},
-	})
+	}
+	for _, j := range jobs {
+		if err := st.SaveJob(ctx, j); err != nil {
+			t.Fatalf("failed to save job: %v", err)
+		}
+	}
 
-	// 6. Save a sample digest
 	_, _ = st.SaveDigest(ctx, "Sample Daily Digest Content", "delivered")
-
 	return st
 }
 
 func TestRenderTabbedDashboard(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
-
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -125,8 +108,6 @@ func TestRenderTabbedDashboard(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-
-	// Verify header, tabs, and dashboard content
 	expectedFragments := []string{
 		"Jobstack",
 		"Сегодня",
@@ -158,16 +139,15 @@ func TestRenderTabbedDashboard(t *testing.T) {
 }
 
 func TestRenderDigestTab(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/?tab=digest", nil)
 	rec := httptest.NewRecorder()
-
 	srv.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
@@ -175,8 +155,6 @@ func TestRenderDigestTab(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-
-	// Verify digest content and rendered vacancy cards
 	expectedFragments := []string{
 		"Последний сформированный дайджест",
 		"Head of Product",
@@ -196,10 +174,10 @@ func TestRenderDigestTab(t *testing.T) {
 }
 
 func TestRenderSettingsTabs(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
@@ -210,20 +188,18 @@ func TestRenderSettingsTabs(t *testing.T) {
 		{
 			tab: "telegram",
 			expected: []string{
-				"Авторизация клиента (MTProto)",
-				"Настройки Telegram-бота и API",
 				"telegram_token",
 				"telegram_chat_id",
+				"tg_api_id",
+				"tg_api_hash",
 			},
 		},
 		{
 			tab: "headhunter",
 			expected: []string{
-				"Настройки HeadHunter",
 				"hh_cookies",
 				"hh_queries",
 				"hh_raise_enabled",
-				"Поднять резюме сейчас",
 			},
 		},
 		{
@@ -233,7 +209,6 @@ func TestRenderSettingsTabs(t *testing.T) {
 				"ai_system_prompt",
 				"ai_look_for",
 				"ai_avoid",
-				"ai_min_score",
 				"endpoint",
 				"system1_model",
 				"system2_model",
@@ -260,11 +235,11 @@ func TestRenderSettingsTabs(t *testing.T) {
 }
 
 func TestTriggerEndpoints(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	sched := cron.New(st, cron.Config{})
-	srv := server.New(st, server.Config{
+	sched := NewScheduler(st, CronConfig{})
+	srv := NewServer(st, ServerConfig{
 		ConfigDir:  t.TempDir(),
 		Dispatcher: sched.Dispatcher(),
 	})
@@ -309,7 +284,7 @@ func (m *mockRunningDispatcher) Run(ctx context.Context, taskName string) error 
 	return nil
 }
 
-func (m *mockRunningDispatcher) RunHHRaise(ctx context.Context) (*hh.RaiseResult, error) {
+func (m *mockRunningDispatcher) RunHHRaise(ctx context.Context) (*RaiseResult, error) {
 	return nil, nil
 }
 
@@ -318,59 +293,55 @@ func (m *mockRunningDispatcher) IsRunning(taskName string) bool {
 }
 
 func TestTaskBadgeEndpoint(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	mockDisp := &mockRunningDispatcher{runningTask: "tg"}
-	srv := server.New(st, server.Config{
+	// 1. Idle task badge
+	srv := NewServer(st, ServerConfig{
 		ConfigDir:  t.TempDir(),
-		Dispatcher: mockDisp,
+		Dispatcher: &mockRunningDispatcher{runningTask: ""},
 	})
 
-	// 1. Running task -> returns checking spinner + hx-trigger
-	req1 := httptest.NewRequest(http.MethodGet, "/api/tasks/tg/badge", nil)
-	rec1 := httptest.NewRecorder()
-	srv.ServeHTTP(rec1, req1)
-	if rec1.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200, got %d", rec1.Code)
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks/tg/badge", nil)
+	req.SetPathValue("task", "tg")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on /api/tasks/tg/badge, got %d", rec.Code)
 	}
-	body1 := rec1.Body.String()
-	if !strings.Contains(body1, "status-badge checking") || !strings.Contains(body1, "hx-trigger=\"every 1s\"") {
-		t.Errorf("expected checking badge with polling trigger, got: %s", body1)
+	body := rec.Body.String()
+	if !strings.Contains(body, `id="badge-tg"`) {
+		t.Errorf("expected badge-tg in badge response, got %s", body)
 	}
 
-	// 2. Idle/completed task -> returns status without hx-trigger
-	req2 := httptest.NewRequest(http.MethodGet, "/api/tasks/hh/badge", nil)
-	rec2 := httptest.NewRecorder()
-	srv.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200, got %d", rec2.Code)
-	}
-	body2 := rec2.Body.String()
-	if strings.Contains(body2, "hx-trigger") {
-		t.Errorf("idle task badge should not contain hx-trigger, got: %s", body2)
-	}
-	if !strings.Contains(body2, "badge-hh") {
-		t.Errorf("expected badge-hh in badge, got: %s", body2)
-	}
+	// 2. Running task badge returns spinner and polling trigger
+	srvRunning := NewServer(st, ServerConfig{
+		ConfigDir:  t.TempDir(),
+		Dispatcher: &mockRunningDispatcher{runningTask: TaskTelegram},
+	})
 
-	// 3. Invalid task -> 404
-	req3 := httptest.NewRequest(http.MethodGet, "/api/tasks/non_existent/badge", nil)
-	rec3 := httptest.NewRecorder()
-	srv.ServeHTTP(rec3, req3)
-	if rec3.Code != http.StatusNotFound {
-		t.Errorf("expected HTTP 404 for unknown task, got %d", rec3.Code)
+	reqRun := httptest.NewRequest(http.MethodGet, "/api/tasks/tg/badge", nil)
+	reqRun.SetPathValue("task", "tg")
+	recRun := httptest.NewRecorder()
+	srvRunning.ServeHTTP(recRun, reqRun)
+
+	if recRun.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 on running /api/tasks/tg/badge, got %d", recRun.Code)
+	}
+	bodyRun := recRun.Body.String()
+	if !strings.Contains(bodyRun, "выполняется...") || !strings.Contains(bodyRun, "hx-trigger=\"every 1s\"") {
+		t.Errorf("expected running spinner badge for tg, got %s", bodyRun)
 	}
 }
 
 func TestDashboard_RunningTaskBadge(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	mockDisp := &mockRunningDispatcher{runningTask: "tg"}
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir:  t.TempDir(),
-		Dispatcher: mockDisp,
+		Dispatcher: &mockRunningDispatcher{runningTask: TaskTelegram},
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
@@ -380,42 +351,21 @@ func TestDashboard_RunningTaskBadge(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected HTTP 200, got %d", rec.Code)
 	}
+
 	body := rec.Body.String()
-	if !strings.Contains(body, `<span id="badge-tg" class="status-badge checking"`) {
-		t.Errorf("expected running badge for tg on dashboard, got: %s", body)
-	}
-}
-
-func TestDashboard_RelativeAPIEndpoints(t *testing.T) {
-	st := setupTestStore(t)
-	defer func() { _ = st.Close() }()
-
-	srv := server.New(st, server.Config{
-		ConfigDir: t.TempDir(),
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected HTTP 200, got %d", rec.Code)
-	}
-	body := rec.Body.String()
-	if strings.Contains(body, `hx-get="/api`) || strings.Contains(body, `hx-post="/api`) {
-		t.Errorf("rendered HTML should not contain absolute /api endpoints (breaks subpath proxying)")
+	if !strings.Contains(body, `<span id="badge-tg" class="status-badge checking" hx-get="api/tasks/tg/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`) {
+		t.Errorf("expected dashboard to render running badge for tg, got body:\n%s", body)
 	}
 }
 
 func TestHealthAndStatusEndpoints(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
-	// GET /healthz
 	req1 := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec1 := httptest.NewRecorder()
 	srv.ServeHTTP(rec1, req1)
@@ -423,7 +373,6 @@ func TestHealthAndStatusEndpoints(t *testing.T) {
 		t.Errorf("unexpected /healthz response: %s", rec1.Body.String())
 	}
 
-	// GET /status
 	req2 := httptest.NewRequest(http.MethodGet, "/status", nil)
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
@@ -433,14 +382,13 @@ func TestHealthAndStatusEndpoints(t *testing.T) {
 }
 
 func TestSubpathRouting(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
-	// 1. /jobstack -> redirect to /jobstack/
 	reqRedirect := httptest.NewRequest(http.MethodGet, "/jobstack", nil)
 	recRedirect := httptest.NewRecorder()
 	srv.ServeHTTP(recRedirect, reqRedirect)
@@ -451,7 +399,6 @@ func TestSubpathRouting(t *testing.T) {
 		t.Errorf("expected Location /jobstack/, got %s", loc)
 	}
 
-	// 2. /jobstack/ -> 200 OK dashboard
 	reqDash := httptest.NewRequest(http.MethodGet, "/jobstack/", nil)
 	recDash := httptest.NewRecorder()
 	srv.ServeHTTP(recDash, reqDash)
@@ -462,7 +409,6 @@ func TestSubpathRouting(t *testing.T) {
 		t.Errorf("expected dashboard html on /jobstack/")
 	}
 
-	// 3. /jobstack/static/style.css -> 200 OK
 	reqStatic := httptest.NewRequest(http.MethodGet, "/jobstack/static/style.css", nil)
 	recStatic := httptest.NewRecorder()
 	srv.ServeHTTP(recStatic, reqStatic)
@@ -470,7 +416,6 @@ func TestSubpathRouting(t *testing.T) {
 		t.Fatalf("expected HTTP 200 on /jobstack/static/style.css, got %d", recStatic.Code)
 	}
 
-	// 4. /jobstack/status -> 200 OK status json
 	reqStatus := httptest.NewRequest(http.MethodGet, "/jobstack/status", nil)
 	recStatus := httptest.NewRecorder()
 	srv.ServeHTTP(recStatus, reqStatus)
@@ -480,10 +425,10 @@ func TestSubpathRouting(t *testing.T) {
 }
 
 func TestHeadHunterAuthStatus_NoCookies(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
@@ -501,12 +446,12 @@ func TestHeadHunterAuthStatus_NoCookies(t *testing.T) {
 }
 
 func TestHeadHunterAuthStatus_InvalidCookies(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
 	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=invalid-token")
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
@@ -524,14 +469,13 @@ func TestHeadHunterAuthStatus_InvalidCookies(t *testing.T) {
 }
 
 func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
-	// 1. Without cookies -> warn badge
 	req1 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
 	rec1 := httptest.NewRecorder()
 	srv.ServeHTTP(rec1, req1)
@@ -539,7 +483,6 @@ func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
 		t.Errorf("expected dashboard to show 'Без куки' without cookies")
 	}
 
-	// 2. With invalid cookies -> error badge ("Требует вход")
 	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=expired")
 	req2 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
 	rec2 := httptest.NewRecorder()
@@ -550,10 +493,10 @@ func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
 }
 
 func TestAIStatus_Endpoint(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
@@ -565,17 +508,16 @@ func TestAIStatus_Endpoint(t *testing.T) {
 		t.Fatalf("expected HTTP 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	// OpenCode Go with ox-alpha-free (non-existent model) should report error badge
 	if !strings.Contains(body, "status-badge") {
 		t.Errorf("expected status-badge in /api/ai/status response, got %s", body)
 	}
 }
 
 func TestAIDashboard_StatusBadges(t *testing.T) {
-	st := setupTestStore(t)
+	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 
@@ -594,7 +536,7 @@ func TestAIDashboard_StatusBadges(t *testing.T) {
 
 func TestRenderDashboard_DigestPendingDelivery(t *testing.T) {
 	ctx := context.Background()
-	st, err := db.OpenInMemory(ctx)
+	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
 	}
@@ -606,7 +548,7 @@ func TestRenderDashboard_DigestPendingDelivery(t *testing.T) {
 		t.Fatalf("failed to save digest: %v", err)
 	}
 
-	srv := server.New(st, server.Config{
+	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
 	})
 

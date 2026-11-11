@@ -12,19 +12,65 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
-
-	"jobstack/internal/cron"
-	"jobstack/internal/db"
-	"jobstack/internal/digest"
-	"jobstack/internal/hh"
-	"jobstack/internal/mcp"
-	"jobstack/internal/server"
-	"jobstack/internal/tg"
 )
 
 const version = "1.0.0 (go-rewrite)"
+
+type jobsFlagValue struct {
+	set   bool
+	limit int
+}
+
+func (f *jobsFlagValue) String() string {
+	return strconv.Itoa(f.limit)
+}
+
+func (f *jobsFlagValue) Set(s string) error {
+	f.set = true
+	if s == "" || s == "true" {
+		f.limit = 50
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	if n <= 0 {
+		n = 50
+	}
+	f.limit = n
+	return nil
+}
+
+func (f *jobsFlagValue) IsBoolFlag() bool {
+	return true
+}
+
+// JobCLIItem represents a job ad serialized for CLI and AI agent consumers.
+type JobCLIItem struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Company     string `json:"company"`
+	Location    string `json:"location,omitempty"`
+	WorkMode    string `json:"work_mode,omitempty"`
+	Salary      string `json:"salary,omitempty"`
+	URL         string `json:"url"`
+	SourceTGURL string `json:"source_tg_url,omitempty"`
+	FitReason   string `json:"fit_reason,omitempty"`
+	Description string `json:"description"`
+}
+
+// DigestCLIItem represents a digest entry serialized for CLI and AI agent consumers.
+type DigestCLIItem struct {
+	ID        int64     `json:"id"`
+	Text      string    `json:"text"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+}
 
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
@@ -33,22 +79,34 @@ func main() {
 	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
 	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
-	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and ranking once and exit")
-	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and ranking once and exit")
+	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
+	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and evaluation once and exit")
 	filterFlag := flag.Bool("filter", false, "Deprecated: alias for -tg")
 	rankFlag := flag.Bool("rank", false, "Deprecated: no-op")
-	mcpFlag := flag.Bool("mcp", false, "Run Model Context Protocol (MCP) server over stdio and exit")
+
+	var jobsFlag jobsFlagValue
+	flag.Var(&jobsFlag, "jobs", "List recent eligible jobs as JSON and exit (optional limit: -jobs=50)")
+	jobIDFlag := flag.String("job", "", "Show job details by ID as JSON and exit")
+	lastDigestFlag := flag.Bool("last-digest", false, "Show last digest as JSON and exit")
 	searchHHFlag := flag.String("search-hh", "", "Search HeadHunter live vacancies, print JSON results to stdout and exit")
+
 	channelsFlag := flag.Bool("channels", false, "List all subscribed Telegram channels and groups and exit")
 	leaveChannelFlag := flag.Int64("leave-channel", 0, "Leave a Telegram channel or group by ID and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 
-	// Support subcommand syntax: jobstack mcp
-	isMCPMode := len(os.Args) > 1 && os.Args[1] == "mcp"
-	if !isMCPMode {
-		flag.Parse()
-		isMCPMode = *mcpFlag
+	// Pre-scan os.Args for "-jobs <n>" pattern
+	for i := 1; i < len(os.Args); i++ {
+		if os.Args[i] == "-jobs" && i+1 < len(os.Args) && !strings.HasPrefix(os.Args[i+1], "-") {
+			if n, err := strconv.Atoi(os.Args[i+1]); err == nil && n > 0 {
+				jobsFlag.set = true
+				jobsFlag.limit = n
+				os.Args = append(os.Args[:i+1], os.Args[i+2:]...)
+				break
+			}
+		}
 	}
+
+	flag.Parse()
 
 	if *versionFlag {
 		fmt.Printf("jobstack version %s\n", version)
@@ -90,12 +148,13 @@ func main() {
 	dbPath := filepath.Join(dataDir, "jobstack.db")
 	slog.Info("opening database store", "path", dbPath)
 
-	var st *db.Store
+	isReadOnlyMode := jobsFlag.set || *jobIDFlag != "" || *lastDigestFlag || *searchHHFlag != ""
+	var st *Store
 	var err error
-	if isMCPMode || *searchHHFlag != "" {
-		st, err = db.OpenReadOnly(ctx, dbPath)
+	if isReadOnlyMode {
+		st, err = OpenReadOnly(ctx, dbPath)
 	} else {
-		st, err = db.Open(ctx, dbPath)
+		st, err = Open(ctx, dbPath)
 		if err == nil {
 			if initErr := st.InitSchema(ctx); initErr != nil {
 				slog.Error("failed to initialize database schema", "error", initErr)
@@ -109,15 +168,97 @@ func main() {
 	}
 	defer func() { _ = st.Close() }()
 
+	if jobsFlag.set {
+		limit := jobsFlag.limit
+		if limit <= 0 {
+			limit = 50
+		}
+		jobs, err := st.GetEligibleJobs(ctx, limit)
+		if err != nil {
+			slog.Error("failed to fetch eligible jobs", "error", err)
+			os.Exit(1)
+		}
+		items := make([]JobCLIItem, 0, len(jobs))
+		for _, j := range jobs {
+			items = append(items, JobCLIItem{
+				ID:          j.AdsID,
+				Title:       j.Title,
+				Company:     j.Employer,
+				Location:    j.Location,
+				WorkMode:    j.WorkMode,
+				Salary:      j.Salary,
+				URL:         j.PrimaryURL(),
+				SourceTGURL: j.SecondaryTGURL(),
+				FitReason:   j.FitReason,
+				Description: j.Body,
+			})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(items)
+		return
+	}
+
+	if *jobIDFlag != "" {
+		id := strings.TrimSpace(*jobIDFlag)
+		job, err := st.GetJobByAdsID(ctx, id)
+		if err != nil {
+			slog.Error("failed to fetch job by ID", "id", id, "error", err)
+			os.Exit(1)
+		}
+		if job == nil {
+			fmt.Fprintf(os.Stderr, "job with id %q not found\n", id)
+			os.Exit(1)
+		}
+		item := JobCLIItem{
+			ID:          job.AdsID,
+			Title:       job.Title,
+			Company:     job.Employer,
+			Location:    job.Location,
+			WorkMode:    job.WorkMode,
+			Salary:      job.Salary,
+			URL:         job.PrimaryURL(),
+			SourceTGURL: job.SecondaryTGURL(),
+			FitReason:   job.FitReason,
+			Description: job.Body,
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(item)
+		return
+	}
+
+	if *lastDigestFlag {
+		d, err := st.GetLastDigest(ctx)
+		if err != nil {
+			slog.Error("failed to fetch last digest", "error", err)
+			os.Exit(1)
+		}
+		if d == nil {
+			fmt.Println("null")
+			return
+		}
+		item := DigestCLIItem{
+			ID:        d.ID,
+			Text:      d.DigestText,
+			Status:    d.Status,
+			CreatedAt: d.CreatedAt,
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(item)
+		return
+	}
+
 	if *searchHHFlag != "" {
 		cookies, _ := st.GetSetting(ctx, "hh_cookies")
-		client := hh.New(cookies)
+		client := NewHHClient(cookies)
 		jobs, err := client.Search(ctx, *searchHHFlag, 20)
 		if err != nil {
 			slog.Error("search failed", "error", err)
 			os.Exit(1)
 		}
-		var items []mcp.JobItem
+		var items []JobCLIItem
 		for _, j := range jobs {
 			salStr := ""
 			if j.SalaryMin > 0 && j.SalaryMax > 0 {
@@ -127,7 +268,7 @@ func main() {
 			} else if j.SalaryMax > 0 {
 				salStr = fmt.Sprintf("до %d %s", j.SalaryMax, j.SalaryCurrency)
 			}
-			items = append(items, mcp.JobItem{
+			items = append(items, JobCLIItem{
 				ID:          "hh:" + j.ID,
 				Title:       j.Title,
 				Company:     j.Employer,
@@ -143,27 +284,17 @@ func main() {
 		return
 	}
 
-	if isMCPMode {
-		slog.Info("starting MCP stdio server")
-		mcpServer := mcp.NewServer(st)
-		if err := mcpServer.ServeStdio(ctx, os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("MCP stdio server encountered error", "error", err)
-			os.Exit(1)
-		}
-		return
-	}
-
 	if *channelsFlag || *leaveChannelFlag != 0 {
-		sessionPath := tg.FindSession(configDir)
+		sessionPath := FindSession(configDir)
 		if sessionPath == "" {
 			slog.Error("no telegram session found in config directory", "dir", configDir)
 			os.Exit(1)
 		}
 		storedID, _ := st.GetSetting(ctx, "tg_api_id")
 		storedHash, _ := st.GetSetting(ctx, "tg_api_hash")
-		appID, appHash := tg.Credentials(storedID, storedHash)
+		appID, appHash := Credentials(storedID, storedHash)
 
-		client := tg.Client{
+		client := TGClient{
 			AppID:       appID,
 			AppHash:     appHash,
 			SessionPath: sessionPath,
@@ -175,7 +306,7 @@ func main() {
 				slog.Error("failed to fetch dialogs to locate target channel", "error", err)
 				os.Exit(1)
 			}
-			var target *tg.DialogInfo
+			var target *DialogInfo
 			for _, d := range dialogs {
 				if d.ID == *leaveChannelFlag {
 					target = &d
@@ -206,7 +337,7 @@ func main() {
 		return
 	}
 
-	sched := cron.New(st, cron.Config{
+	sched := NewScheduler(st, CronConfig{
 		ConfigDir: configDir,
 	})
 
@@ -226,13 +357,13 @@ func main() {
 			}
 			until = u
 		}
-		engTG := tg.NewEngine(st, configDir)
+		engTG := NewTGEngine(st, configDir)
 		savedTG, err := engTG.ReprocessBetween(ctx, since, until)
 		if err != nil {
 			slog.Error("tg reprocess failed", "error", err)
 			os.Exit(1)
 		}
-		engHH := hh.NewEngine(st)
+		engHH := NewHHEngine(st)
 		savedHH, err := engHH.ReprocessBetween(ctx, since, until)
 		if err != nil {
 			slog.Error("hh reprocess failed", "error", err)
@@ -262,7 +393,7 @@ func main() {
 			}
 			until = &t
 		}
-		count, err := digest.BuildAndDeliverBetween(ctx, st, since, until, "")
+		count, err := BuildAndDeliverBetween(ctx, st, since, until, "")
 		if err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)
@@ -273,7 +404,7 @@ func main() {
 
 	if *tgFlag || *filterFlag {
 		slog.Info("running one-off Telegram pipeline")
-		if err := sched.Dispatcher().Run(ctx, cron.TaskTelegram); err != nil {
+		if err := sched.Dispatcher().Run(ctx, TaskTelegram); err != nil {
 			slog.Error("telegram pipeline failed", "error", err)
 			os.Exit(1)
 		}
@@ -283,7 +414,7 @@ func main() {
 
 	if *hhFlag {
 		slog.Info("running one-off HeadHunter pipeline")
-		if err := sched.Dispatcher().Run(ctx, cron.TaskHeadHunter); err != nil {
+		if err := sched.Dispatcher().Run(ctx, TaskHeadHunter); err != nil {
 			slog.Error("headhunter pipeline failed", "error", err)
 			os.Exit(1)
 		}
@@ -292,7 +423,7 @@ func main() {
 	}
 
 	if *rankFlag {
-		slog.Info("rank flag is deprecated; ranking is now performed during tg/hh ingestion")
+		slog.Info("rank flag is deprecated; evaluation is performed during tg/hh ingestion")
 		return
 	}
 
@@ -300,7 +431,7 @@ func main() {
 	go sched.Start(ctx)
 	defer sched.Stop()
 
-	webServer := server.New(st, server.Config{
+	webServer := NewServer(st, ServerConfig{
 		ConfigDir:  configDir,
 		Dispatcher: sched.Dispatcher(),
 	})
@@ -340,7 +471,7 @@ func printStatus(dataDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	st, err := db.OpenReadOnly(ctx, dbPath)
+	st, err := OpenReadOnly(ctx, dbPath)
 	if err != nil {
 		fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
 		return
@@ -353,7 +484,7 @@ func printStatus(dataDir string) {
 		return
 	}
 	jobsCount, _ := st.CountJobs(ctx)
-	unrankedCount, _ := st.CountUnrankedJobs(ctx)
+	unrankedCount, _ := st.CountUnevaluatedJobs(ctx)
 	pending, _ := st.GetPendingRawAds(ctx, 5000)
 	fmt.Printf("Jobstack daemon status: ok (version: %s, configured settings: %d, pending ads: %d, normalized jobs: %d, unranked jobs: %d)\n",
 		version, len(settings), len(pending), jobsCount, unrankedCount)
