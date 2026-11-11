@@ -30,7 +30,7 @@ tasks:
     deps: [build]
     cmds:
       - scp bin/jobstack {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/bin/jobstack.tmp
-      - ssh {{.DEPLOY_HOST}} "install -m 755 {{.DEPLOY_DIR}}/bin/jobstack.tmp {{.DEPLOY_DIR}}/bin/jobstack && ln -sf jobstack {{.DEPLOY_DIR}}/bin/jobstack-linux && rm -f {{.DEPLOY_DIR}}/bin/jobstack.tmp"
+      - ssh {{.DEPLOY_HOST}} "install -m 755 {{.DEPLOY_DIR}}/bin/jobstack.tmp {{.DEPLOY_DIR}}/bin/jobstack && rm -f {{.DEPLOY_DIR}}/bin/jobstack.tmp"
       - ssh {{.DEPLOY_HOST}} "docker restart jobstack"
       - echo "Jobstack deployed and restarted on {{.DEPLOY_HOST}}!"
 
@@ -44,5 +44,5 @@ tasks:
   db:backup:
     desc: Create an SQLite snapshot on server and upload to MEGA (/jobstack-db)
     cmds:
-      - ssh {{.DEPLOY_HOST}} 'SNAPSHOT=/tmp/jobstack_snapshot_$(date +%Y%m%d_%H%M%S).db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
+      - ssh {{.DEPLOY_HOST}} 'DATE=$(date +%Y%m%d_%H%M%S) && SNAPSHOT=/tmp/jobstack-${DATE}.db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && docker run --rm --net=host --user 1000:1000 -v /tmp:/tmp -v /usr/bin:/usr/bin:ro -v /usr/lib:/usr/lib:ro -v /lib:/lib:ro -v /home/user:/home/user alpine /usr/bin/mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
       - echo "Database snapshot uploaded to MEGA /jobstack-db successfully!"
