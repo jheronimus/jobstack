@@ -246,9 +246,9 @@ type Dispatcher struct {
 	st  *Store
 	cfg CronConfig
 
-	mu     sync.Mutex
+	mu      sync.Mutex
 	running map[string]bool
-	pipeMu sync.Mutex // serializes AI ingestion pipelines to prevent LLM contention
+	pipeMu  sync.Mutex // serializes AI ingestion pipelines to prevent LLM contention
 }
 
 // NewDispatcher initializes a unified task dispatcher.

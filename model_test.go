@@ -57,4 +57,3 @@ func TestURLs(t *testing.T) {
 		t.Errorf("unexpected secondary TG URL: %s", job.SecondaryTGURL())
 	}
 }
-

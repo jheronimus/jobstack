@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	defaultHHBaseURL   = "https://hh.ru"
-	defaultUserAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-	defaultHHQueries   = "product manager, маркетолог, руководитель проектов"
+	defaultHHBaseURL = "https://hh.ru"
+	defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+	defaultHHQueries = "product manager, маркетолог, руководитель проектов"
 )
 
 var (
@@ -117,7 +117,7 @@ func (c *HHClient) parseCookies() {
 	}
 
 	var parts []string
-	for _, p := range strings.Split(c.Cookies, ";") {
+	for p := range strings.SplitSeq(c.Cookies, ";") {
 		p = strings.TrimSpace(p)
 		if idx := strings.Index(p, "="); idx > 0 {
 			k := strings.TrimSpace(p[:idx])
@@ -187,7 +187,7 @@ func (c *HHClient) Search(ctx context.Context, query string, limit int) ([]HHVac
 	var vacancyIDs []string
 	seen := make(map[string]bool)
 
-	for page := 0; page < 5; page++ {
+	for page := range 5 {
 		if len(vacancyIDs) >= limit {
 			break
 		}
@@ -638,7 +638,7 @@ func CleanHTML(raw string) string {
 	s = html.UnescapeString(s)
 
 	var lines []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		trimmed := strings.TrimSpace(whitespaceRegex.ReplaceAllString(line, " "))
 		if trimmed != "" {
 			lines = append(lines, trimmed)
@@ -808,7 +808,7 @@ func ParseQueries(raw string) []string {
 	}
 
 	var res []string
-	for _, q := range strings.Split(raw, ",") {
+	for q := range strings.SplitSeq(raw, ",") {
 		q = strings.Trim(strings.TrimSpace(q), `"'[]`)
 		if q != "" {
 			res = append(res, q)
@@ -868,4 +868,3 @@ func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time)
 	}
 	return saved, nil
 }
-

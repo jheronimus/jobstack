@@ -17,7 +17,7 @@ func TestOrchestrator_ScheduleMatching(t *testing.T) {
 	yesterday := time.Date(2026, 8, 19, 8, 0, 0, 0, time.UTC)
 	earlierToday := time.Date(2026, 8, 20, 8, 5, 0, 0, time.UTC)
 	beforeSchedule := time.Date(2026, 8, 20, 6, 30, 0, 0, time.UTC) // 09:30 GMT+3
-	afterSchedule := time.Date(2026, 8, 20, 11, 30, 0, 0, time.UTC)  // 14:30 GMT+3
+	afterSchedule := time.Date(2026, 8, 20, 11, 30, 0, 0, time.UTC) // 14:30 GMT+3
 
 	// Case 1: Matching 11:00 GMT+3, last scheduled run yesterday -> Should run
 	if !IsTimeToRunDigest(atSchedule, "11:00", &yesterday) {

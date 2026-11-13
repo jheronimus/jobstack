@@ -120,4 +120,3 @@ func TestLLM_EvaluateJob_DropForeign(t *testing.T) {
 		t.Fatalf("expected ineligible foreign job, got eligible: %+v", eval)
 	}
 }
-

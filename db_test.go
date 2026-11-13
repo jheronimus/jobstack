@@ -139,4 +139,3 @@ func TestStore_DigestsAndSchedule(t *testing.T) {
 		t.Fatalf("unexpected task record: %+v", sched)
 	}
 }
-

@@ -36,11 +36,11 @@ func FormatTGURL(tgID string) string {
 	if len(parts) == 2 {
 		ch := parts[0]
 		msg := parts[1]
-		if strings.HasPrefix(ch, "-100") {
-			return fmt.Sprintf("https://t.me/c/%s/%s", strings.TrimPrefix(ch, "-100"), msg)
+		if after, ok := strings.CutPrefix(ch, "-100"); ok {
+			return fmt.Sprintf("https://t.me/c/%s/%s", after, msg)
 		}
-		if strings.HasPrefix(ch, "-") {
-			return fmt.Sprintf("https://t.me/c/%s/%s", strings.TrimPrefix(ch, "-"), msg)
+		if after, ok := strings.CutPrefix(ch, "-"); ok {
+			return fmt.Sprintf("https://t.me/c/%s/%s", after, msg)
 		}
 		if _, err := strconv.ParseInt(ch, 10, 64); err == nil {
 			return fmt.Sprintf("https://t.me/c/%s/%s", ch, msg)
@@ -72,11 +72,11 @@ func (a *RawAd) OriginURL(channelUsername string) string {
 		}
 		return FormatTGURL(a.TGID)
 	}
-	if strings.HasPrefix(a.ID, "hh:") {
-		return FormatHHURL(strings.TrimPrefix(a.ID, "hh:"))
+	if after, ok := strings.CutPrefix(a.ID, "hh:"); ok {
+		return FormatHHURL(after)
 	}
-	if strings.HasPrefix(a.ID, "tg:") {
-		return FormatTGURL(strings.TrimPrefix(a.ID, "tg:"))
+	if after, ok := strings.CutPrefix(a.ID, "tg:"); ok {
+		return FormatTGURL(after)
 	}
 	return ""
 }
@@ -110,7 +110,7 @@ func (j *Job) ExtraURLList() []string {
 		return nil
 	}
 	var res []string
-	for _, u := range strings.Split(j.ExtraURLs, ",") {
+	for u := range strings.SplitSeq(j.ExtraURLs, ",") {
 		u = strings.TrimSpace(u)
 		if u != "" {
 			res = append(res, u)
@@ -127,11 +127,11 @@ func (j *Job) PrimaryURL() string {
 	if j.TGID != "" {
 		return FormatTGURL(j.TGID)
 	}
-	if strings.HasPrefix(j.AdsID, "hh:") {
-		return FormatHHURL(strings.TrimPrefix(j.AdsID, "hh:"))
+	if after, ok := strings.CutPrefix(j.AdsID, "hh:"); ok {
+		return FormatHHURL(after)
 	}
-	if strings.HasPrefix(j.AdsID, "tg:") {
-		return FormatTGURL(strings.TrimPrefix(j.AdsID, "tg:"))
+	if after, ok := strings.CutPrefix(j.AdsID, "tg:"); ok {
+		return FormatTGURL(after)
 	}
 	return ""
 }
@@ -291,4 +291,3 @@ func MatchEmployers(e1, e2 string) bool {
 	}
 	return false
 }
-

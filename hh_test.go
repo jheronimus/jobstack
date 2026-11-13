@@ -83,4 +83,3 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 		t.Fatalf("unexpected search results: %+v", vacancies)
 	}
 }
-

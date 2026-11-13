@@ -1,6 +1,6 @@
 module jobstack
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/gotd/td v0.161.0

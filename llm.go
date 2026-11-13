@@ -295,7 +295,7 @@ func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*R
 		var schemaMap map[string]any
 		if err := json.Unmarshal([]byte(req.JSONSchema), &schemaMap); err == nil {
 			payload["response_format"] = map[string]any{
-				"type": "json_object",
+				"type":   "json_object",
 				"schema": schemaMap,
 			}
 		}

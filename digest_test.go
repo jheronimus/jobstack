@@ -56,4 +56,3 @@ func TestDigest_SplitChunks(t *testing.T) {
 		}
 	}
 }
-

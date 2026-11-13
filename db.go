@@ -1127,8 +1127,8 @@ func (s *Store) AttachDuplicateURL(ctx context.Context, adsID, newURL string) er
 	if err != nil {
 		return fmt.Errorf("fetch existing extra_urls for %q: %w", adsID, err)
 	}
-	existingList := strings.Split(current, ",")
-	for _, u := range existingList {
+	existingList := strings.SplitSeq(current, ",")
+	for u := range existingList {
 		if strings.TrimSpace(u) == newURL {
 			return nil
 		}

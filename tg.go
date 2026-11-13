@@ -1080,7 +1080,7 @@ func (c *TGClient) StartQRAuth(ctx context.Context) (*QRAuth, error) {
 		})
 	}()
 
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		time.Sleep(100 * time.Millisecond)
 		c.mu.Lock()
 		if qrSession.URL != "" {
