@@ -758,7 +758,10 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 	}
 
 	eval, err := EvaluateJob(ctx, e.st, job)
-	if err != nil || eval == nil {
+	if err != nil {
+		return 0, fmt.Errorf("evaluate job: %w", err)
+	}
+	if eval == nil {
 		_ = e.st.MarkAdProcessed(ctx, adID)
 		return 0, nil
 	}

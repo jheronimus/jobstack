@@ -1430,12 +1430,19 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 			saved := 0
 			for idx, v := range vacancies {
 				subID := fmt.Sprintf("%s#%d", post.ID, idx+1)
-				if isJob, _ := IsJobAd(ctx, e.st, v.Text); !isJob {
+				isJob, err := IsJobAd(ctx, e.st, v.Text)
+				if err != nil {
+					return 0, fmt.Errorf("triage vacancy %d: %w", idx+1, err)
+				}
+				if !isJob {
 					continue
 				}
 
 				extracted, err := ExtractJob(ctx, e.st, v.Text, "", "")
-				if err != nil || !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
+				if err != nil {
+					return 0, fmt.Errorf("extract vacancy %d: %w", idx+1, err)
+				}
+				if !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
 					continue
 				}
 
@@ -1467,7 +1474,10 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 				}
 
 				eval, err := EvaluateJob(ctx, e.st, job)
-				if err != nil || eval == nil {
+				if err != nil {
+					return 0, fmt.Errorf("evaluate vacancy %d: %w", idx+1, err)
+				}
+				if eval == nil {
 					continue
 				}
 
@@ -1493,13 +1503,19 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	isJob, err := IsJobAd(ctx, e.st, text)
-	if err != nil || !isJob {
+	if err != nil {
+		return 0, fmt.Errorf("triage post: %w", err)
+	}
+	if !isJob {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil
 	}
 
 	extracted, err := ExtractJob(ctx, e.st, text, "", "")
-	if err != nil || !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
+	if err != nil {
+		return 0, fmt.Errorf("extract job: %w", err)
+	}
+	if !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil
 	}
@@ -1529,7 +1545,10 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 	}
 
 	eval, err := EvaluateJob(ctx, e.st, job)
-	if err != nil || eval == nil {
+	if err != nil {
+		return 0, fmt.Errorf("evaluate job: %w", err)
+	}
+	if eval == nil {
 		_ = e.st.MarkAdProcessed(ctx, post.ID)
 		return 0, nil
 	}
