@@ -81,8 +81,6 @@ func main() {
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
 	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and evaluation once and exit")
-	filterFlag := flag.Bool("filter", false, "Deprecated: alias for -tg")
-	rankFlag := flag.Bool("rank", false, "Deprecated: no-op")
 
 	var jobsFlag jobsFlagValue
 	flag.Var(&jobsFlag, "jobs", "List recent eligible jobs as JSON and exit (optional limit: -jobs=50)")
@@ -402,7 +400,7 @@ func main() {
 		return
 	}
 
-	if *tgFlag || *filterFlag {
+	if *tgFlag {
 		slog.Info("running one-off Telegram pipeline")
 		if err := sched.Dispatcher().Run(ctx, TaskTelegram); err != nil {
 			slog.Error("telegram pipeline failed", "error", err)
@@ -419,11 +417,6 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("headhunter pipeline completed")
-		return
-	}
-
-	if *rankFlag {
-		slog.Info("rank flag is deprecated; evaluation is performed during tg/hh ingestion")
 		return
 	}
 
