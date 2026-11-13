@@ -148,77 +148,85 @@ func PromptWithConfig(ctx context.Context, cfg LLMConfig, req Request) (*Respons
 	}
 }
 
+// dispatchDecision routes System 1 requests to the llama.cpp SystemOne
+// decision-model API, which classifies via embeddings instead of logits.
 func dispatchDecision(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
 	instructions := req.System
-	if instructions == "" {
-		instructions = "Is this text relevant?"
+	if strings.TrimSpace(instructions) == "" {
+		instructions = "Является ли этот текст вакансией о найме или работе?"
 	}
 
-	payload := map[string]any{
-		"prompt":      fmt.Sprintf("%s\n\nText:\n%s", instructions, req.Prompt),
-		"max_tokens":  1,
-		"temperature": 0.0,
-		"top_k":       1,
-	}
-	if cfg.System1Model != "" {
-		payload["model"] = cfg.System1Model
+	prompt := req.Prompt
+	if runes := []rune(prompt); len(runes) > 800 {
+		prompt = string(runes[:800])
 	}
 
-	bodyBytes, err := json.Marshal(payload)
+	bodyBytes, err := json.Marshal(map[string]any{
+		"model": cfg.System1Model,
+		"state": prompt,
+		"questions": map[string]any{
+			"is_job": map[string]any{
+				"type":         "noul",
+				"instructions": instructions,
+			},
+		},
+	})
 	if err != nil {
-		return nil, fmt.Errorf("marshal decision request: %w", err)
+		return nil, fmt.Errorf("marshal systemone payload: %w", err)
 	}
 
-	url := strings.TrimRight(cfg.Endpoint, "/") + "/v1/completions"
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("create decision request: %w", err)
+	for _, path := range []string{"/v1/systemone", "/decide"} {
+		url := strings.TrimRight(cfg.Endpoint, "/") + path
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+		if err != nil {
+			continue
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		resp, err := decisionHTTPClient.Do(httpReq)
+		if err != nil {
+			continue
+		}
+		if resp.StatusCode == http.StatusOK {
+			var result struct {
+				Answers map[string]struct {
+					Type        string   `json:"type"`
+					Probability float64  `json:"probability"`
+					Confidence  float64  `json:"confidence"`
+					Noul        *float64 `json:"noul"`
+					Score       *float64 `json:"score"`
+					Choice      any      `json:"choice"`
+					Answer      any      `json:"answer"`
+				} `json:"answers"`
+			}
+			decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+			_ = resp.Body.Close()
+			if decodeErr == nil {
+				if ans, ok := result.Answers["is_job"]; ok {
+					prob := ans.Probability
+					if ans.Noul != nil {
+						prob = *ans.Noul
+					} else if ans.Score != nil {
+						prob = *ans.Score
+					} else if prob == 0 && ans.Confidence > 0 {
+						if b, ok := ans.Answer.(bool); ok && !b {
+							prob = 1.0 - ans.Confidence
+						} else {
+							prob = ans.Confidence
+						}
+					}
+					return &Response{
+						Probability: prob,
+						Raw:         result,
+					}, nil
+				}
+			}
+		} else {
+			_ = resp.Body.Close()
+		}
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := decisionHTTPClient.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("decision inference failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fallbackDecisionChat(ctx, cfg, req, instructions)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read decision response: %w", err)
-	}
-
-	var parsed struct {
-		Choices []struct {
-			Text string `json:"text"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("unmarshal decision response: %w", err)
-	}
-
-	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("no completion choices returned")
-	}
-
-	choiceText := strings.TrimSpace(strings.ToLower(parsed.Choices[0].Text))
-	prob := 0.0
-	if strings.HasPrefix(choiceText, "y") || strings.HasPrefix(choiceText, "1") || strings.HasPrefix(choiceText, "да") {
-		prob = 0.95
-	} else if strings.HasPrefix(choiceText, "n") || strings.HasPrefix(choiceText, "0") || strings.HasPrefix(choiceText, "нет") {
-		prob = 0.05
-	} else {
-		prob = 0.50
-	}
-
-	return &Response{
-		Text:        parsed.Choices[0].Text,
-		Probability: prob,
-		Raw:         parsed,
-	}, nil
+	// Fallback to OpenAI chat completions if decision endpoints are not supported by server
+	return fallbackDecisionChat(ctx, cfg, req, instructions)
 }
 
 func fallbackDecisionChat(ctx context.Context, cfg LLMConfig, req Request, instructions string) (*Response, error) {
