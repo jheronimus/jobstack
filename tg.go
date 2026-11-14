@@ -701,6 +701,197 @@ func (c *TGClient) LeaveChannel(ctx context.Context, channelID int64, accessHash
 	})
 }
 
+// JoinInvite joins a private Telegram channel or group via an invite link
+// (https://t.me/+HASH or https://t.me/joinchat/HASH) or a bare invite hash,
+// returning the title of the chat that was joined.
+func (c *TGClient) JoinInvite(ctx context.Context, invite string) (string, error) {
+	hash, ok := InviteHashFromLink(invite)
+	if !ok {
+		return "", fmt.Errorf("invalid invite link or hash: %q", invite)
+	}
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return "", err
+	}
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	client := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	var title string
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	err = client.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		api := client.API()
+		_, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (gotd.MessagesChatInviteJoinResultClass, error) {
+			res, err := api.MessagesImportChatInvite(rpcCtx, hash)
+			if err != nil {
+				return nil, err
+			}
+			if ok, isOk := res.(*gotd.MessagesChatInviteJoinResultOk); isOk {
+				title = ChatTitleFromUpdates(ok.Updates)
+			}
+			return res, nil
+		})
+		return err
+	})
+	return title, err
+}
+
+// IsInviteTarget reports whether the target is a private invite link
+// (https://t.me/+HASH or t.me/joinchat/HASH) as opposed to a public username.
+func IsInviteTarget(target string) bool {
+	s := strings.TrimSpace(target)
+	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimPrefix(s, prefix)
+			break
+		}
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.HasPrefix(s, "+") || strings.HasPrefix(s, "joinchat/")
+}
+
+// InviteHashFromLink extracts the invite hash from a t.me private invite link
+// (https://t.me/+HASH or t.me/joinchat/HASH).
+func InviteHashFromLink(link string) (string, bool) {
+	if !IsInviteTarget(link) {
+		return "", false
+	}
+	s := strings.TrimSpace(link)
+	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimPrefix(s, prefix)
+			break
+		}
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	if rest, found := strings.CutPrefix(s, "+"); found {
+		return rest, rest != ""
+	}
+	rest, found := strings.CutPrefix(s, "joinchat/")
+	return rest, found && rest != ""
+}
+
+// ChatTitleFromUpdates extracts the chat title from a join or import response.
+func ChatTitleFromUpdates(upd gotd.UpdatesClass) string {
+	updates, ok := upd.(*gotd.Updates)
+	if !ok {
+		return ""
+	}
+	for _, chat := range updates.Chats {
+		switch ch := chat.(type) {
+		case *gotd.Chat:
+			return ch.Title
+		case *gotd.Channel:
+			return ch.Title
+		}
+	}
+	return ""
+}
+
+// JoinUsername joins a public Telegram channel or group by @username or t.me link,
+// returning the title of the chat that was joined.
+func (c *TGClient) JoinUsername(ctx context.Context, target string) (string, error) {
+	username, ok := UsernameFromTarget(target)
+	if !ok {
+		return "", fmt.Errorf("invalid public channel username or link: %q", target)
+	}
+
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return "", err
+	}
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	client := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+
+	var title string
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	err = client.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		api := client.API()
+		resolved, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (*gotd.ContactsResolvedPeer, error) {
+			return api.ContactsResolveUsername(rpcCtx, &gotd.ContactsResolveUsernameRequest{Username: username})
+		})
+		if err != nil {
+			return err
+		}
+		peer, ok := resolved.Peer.(*gotd.PeerChannel)
+		if !ok {
+			return fmt.Errorf("%q did not resolve to a channel or group", username)
+		}
+		var accessHash int64
+		for _, chat := range resolved.Chats {
+			if ch, isChannel := chat.(*gotd.Channel); isChannel && ch.ID == peer.ChannelID {
+				accessHash = ch.AccessHash
+				break
+			}
+		}
+		_, err = invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (gotd.MessagesChatInviteJoinResultClass, error) {
+			res, err := api.ChannelsJoinChannel(rpcCtx, &gotd.InputChannel{
+				ChannelID:  peer.ChannelID,
+				AccessHash: accessHash,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if ok, isOk := res.(*gotd.MessagesChatInviteJoinResultOk); isOk {
+				title = ChatTitleFromUpdates(ok.Updates)
+			}
+			return res, nil
+		})
+		return err
+	})
+	return title, err
+}
+
+// UsernameFromTarget extracts a public channel username from an @name handle,
+// a t.me/name link, or a bare name.
+func UsernameFromTarget(target string) (string, bool) {
+	s := strings.TrimSpace(target)
+	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
+		if strings.HasPrefix(s, prefix) {
+			s = strings.TrimPrefix(s, prefix)
+			break
+		}
+	}
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.TrimPrefix(s, "@")
+	if s == "" || strings.HasPrefix(s, "+") || strings.ContainsAny(s, "/ ") {
+		return "", false
+	}
+	return s, true
+}
+
 // FetchPosts connects to Telegram via MTProto and fetches posts newer than watermarks.
 func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Watermarks) ([]Post, map[int64]int64, error) {
 	if limitPerChannel <= 0 {

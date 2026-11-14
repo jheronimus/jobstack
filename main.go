@@ -90,6 +90,7 @@ func main() {
 
 	channelsFlag := flag.Bool("channels", false, "List all subscribed Telegram channels and groups and exit")
 	leaveChannelFlag := flag.Int64("leave-channel", 0, "Leave a Telegram channel or group by ID and exit")
+	joinFlag := flag.String("join", "", "Join a Telegram channel or group by invite link (t.me/+...) or @username and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 
 	// Pre-scan os.Args for "-jobs <n>" pattern
@@ -282,7 +283,7 @@ func main() {
 		return
 	}
 
-	if *channelsFlag || *leaveChannelFlag != 0 {
+	if *channelsFlag || *leaveChannelFlag != 0 || *joinFlag != "" {
 		sessionPath := FindSession(configDir)
 		if sessionPath == "" {
 			slog.Error("no telegram session found in config directory", "dir", configDir)
@@ -296,6 +297,22 @@ func main() {
 			AppID:       appID,
 			AppHash:     appHash,
 			SessionPath: sessionPath,
+		}
+
+		if *joinFlag != "" {
+			var title string
+			var err error
+			if IsInviteTarget(*joinFlag) {
+				title, err = client.JoinInvite(ctx, *joinFlag)
+			} else {
+				title, err = client.JoinUsername(ctx, *joinFlag)
+			}
+			if err != nil {
+				slog.Error("failed to join", "target", *joinFlag, "error", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Successfully joined: %s\n", title)
+			return
 		}
 
 		if *leaveChannelFlag != 0 {

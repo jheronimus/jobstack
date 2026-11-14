@@ -277,3 +277,87 @@ func TestCommitEligibleChannels(t *testing.T) {
 		t.Fatalf("unexpected eligible channels: %v", eligible)
 	}
 }
+
+func TestInviteHashFromLink(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"https://t.me/+uMBmjkJeSAgxMTJi", "uMBmjkJeSAgxMTJi", true},
+		{"https://t.me/joinchat/4CTgsQGQG-owOTBi", "4CTgsQGQG-owOTBi", true},
+		{"t.me/+abc123", "abc123", true},
+		{"https://t.me/+abc123?foo=bar", "abc123", true},
+		{"", "", false},
+		{"https://t.me/somechannel", "", false},
+		{"https://t.me/+", "", false},
+		{"https://t.me/joinchat/", "", false},
+		{"https://example.com/+abc", "", false},
+		{"@theyseeku", "", false},
+		{"somechannel", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := InviteHashFromLink(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("InviteHashFromLink(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestChatTitleFromUpdates(t *testing.T) {
+	updates := &gotd.Updates{
+		Chats: []gotd.ChatClass{
+			&gotd.ChatForbidden{Title: "forbidden"},
+			&gotd.Channel{Title: "Воркхаб"},
+		},
+	}
+	if got := ChatTitleFromUpdates(updates); got != "Воркхаб" {
+		t.Errorf("ChatTitleFromUpdates = %q, want %q", got, "Воркхаб")
+	}
+	if got := ChatTitleFromUpdates(&gotd.UpdatesTooLong{}); got != "" {
+		t.Errorf("ChatTitleFromUpdates(UpdatesTooLong) = %q, want empty", got)
+	}
+	if got := ChatTitleFromUpdates(&gotd.Updates{Chats: []gotd.ChatClass{}}); got != "" {
+		t.Errorf("ChatTitleFromUpdates(no chats) = %q, want empty", got)
+	}
+}
+
+func TestUsernameFromTarget(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"@theyseeku", "theyseeku", true},
+		{"theyseeku", "theyseeku", true},
+		{"https://t.me/theyseeku", "theyseeku", true},
+		{"t.me/theypaywell?foo=bar", "theypaywell", true},
+		{"@theypaywell ", "theypaywell", true},
+		{"", "", false},
+		{"https://t.me/+uMBmjkJeSAgxMTJi", "", false},
+		{"https://t.me/joinchat/abc", "", false},
+		{"https://t.me/", "", false},
+		{"@some name", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := UsernameFromTarget(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("UsernameFromTarget(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestIsInviteTarget(t *testing.T) {
+	invites := []string{"https://t.me/+uMBmjkJeSAgxMTJi", "t.me/joinchat/abc", "+abc", "https://t.me/+abc?x=1"}
+	for _, in := range invites {
+		if !IsInviteTarget(in) {
+			t.Errorf("IsInviteTarget(%q) = false, want true", in)
+		}
+	}
+	usernames := []string{"@theyseeku", "theypaywell", "https://t.me/horseatwork", "", "t.me/"}
+	for _, in := range usernames {
+		if IsInviteTarget(in) {
+			t.Errorf("IsInviteTarget(%q) = true, want false", in)
+		}
+	}
+}
