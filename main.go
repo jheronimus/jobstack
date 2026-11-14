@@ -50,6 +50,35 @@ func (f *jobsFlagValue) IsBoolFlag() bool {
 	return true
 }
 
+// ResolveDigestChannels converts a comma-separated list of Telegram channel IDs
+// and @usernames into channel IDs, resolving usernames against channel_state.
+func ResolveDigestChannels(ctx context.Context, st *Store, spec string) ([]int64, error) {
+	if strings.TrimSpace(spec) == "" {
+		return nil, nil
+	}
+	var ids []int64
+	for _, token := range strings.Split(spec, ",") {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		if id, err := strconv.ParseInt(token, 10, 64); err == nil {
+			ids = append(ids, id)
+			continue
+		}
+		username := strings.TrimPrefix(token, "@")
+		id, err := st.GetChannelIDByUsername(ctx, username)
+		if err != nil {
+			return nil, fmt.Errorf("lookup channel %q: %w", token, err)
+		}
+		if id == 0 {
+			return nil, fmt.Errorf("channel %q is not present in channel_state", token)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 // JobCLIItem represents a job ad serialized for CLI and AI agent consumers.
 type JobCLIItem struct {
 	ID          string `json:"id"`
@@ -77,6 +106,7 @@ func main() {
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
 	digestSinceFlag := flag.String("digest-since", "", "Lower cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-14T11:00:00+03:00)")
 	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
+	digestChannelsFlag := flag.String("digest-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off digest to")
 	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
@@ -408,7 +438,12 @@ func main() {
 			}
 			until = &t
 		}
-		count, err := BuildAndDeliverBetween(ctx, st, since, until, "")
+		channelIDs, err := ResolveDigestChannels(ctx, st, *digestChannelsFlag)
+		if err != nil {
+			slog.Error("failed to resolve digest channels", "error", err)
+			os.Exit(1)
+		}
+		count, err := BuildAndDeliverBetween(ctx, st, since, until, channelIDs, "")
 		if err != nil {
 			slog.Error("digest pipeline failed", "error", err)
 			os.Exit(1)

@@ -139,3 +139,74 @@ func TestStore_DigestsAndSchedule(t *testing.T) {
 		t.Fatalf("unexpected task record: %+v", sched)
 	}
 }
+
+func TestGetJobsBetweenChannels(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	pubAt := time.Now().UTC()
+	ads := []RawAd{
+		{ID: "tg:111:1", Fingerprint: "fp111", Source: "telegram", TGID: "tg:111:1", Payload: "channel 111 ad", PublishedAt: pubAt},
+		{ID: "tg:222:1", Fingerprint: "fp222", Source: "telegram", TGID: "tg:222:1", Payload: "channel 222 ad", PublishedAt: pubAt},
+	}
+	if _, err := st.SaveRawAds(ctx, ads); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+	for _, id := range []string{"tg:111:1", "tg:222:1"} {
+		job := Job{AdsID: id, Title: "Marketing " + id, Body: "body", IsEligible: true}
+		if err := st.SaveJob(ctx, job); err != nil {
+			t.Fatalf("SaveJob(%s) failed: %v", id, err)
+		}
+	}
+
+	got, err := st.GetJobsBetweenChannels(ctx, nil, nil, []int64{111}, 10)
+	if err != nil {
+		t.Fatalf("GetJobsBetweenChannels failed: %v", err)
+	}
+	if len(got) != 1 || got[0].AdsID != "tg:111:1" {
+		t.Fatalf("expected only channel 111 job, got %v", got)
+	}
+
+	got, err = st.GetJobsBetweenChannels(ctx, nil, nil, []int64{111, 222}, 10)
+	if err != nil {
+		t.Fatalf("GetJobsBetweenChannels failed: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected both channel jobs, got %d", len(got))
+	}
+
+	got, err = st.GetJobsBetweenChannels(ctx, nil, nil, []int64{999}, 10)
+	if err != nil {
+		t.Fatalf("GetJobsBetweenChannels failed: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("expected no jobs for unknown channel, got %d", len(got))
+	}
+}
+
+func TestGetChannelIDByUsername(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.SaveChannelMetadata(ctx, 1569206432, "theyseeku", "Finder.work"); err != nil {
+		t.Fatalf("SaveChannelMetadata failed: %v", err)
+	}
+
+	id, err := st.GetChannelIDByUsername(ctx, "theyseeku")
+	if err != nil || id != 1569206432 {
+		t.Fatalf("GetChannelIDByUsername = (%d, %v), want (1569206432, nil)", id, err)
+	}
+
+	id, err = st.GetChannelIDByUsername(ctx, "unknown_channel")
+	if err != nil || id != 0 {
+		t.Fatalf("GetChannelIDByUsername(unknown) = (%d, %v), want (0, nil)", id, err)
+	}
+}

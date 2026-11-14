@@ -644,6 +644,18 @@ func (s *Store) GetChannelUsername(ctx context.Context, channelID int64) (string
 	return username, err
 }
 
+// GetChannelIDByUsername resolves a channel username to its stored channel ID,
+// returning 0 when the username is unknown.
+func (s *Store) GetChannelIDByUsername(ctx context.Context, username string) (int64, error) {
+	const query = "SELECT channel_id FROM channel_state WHERE username = ?;"
+	var id int64
+	err := s.db.QueryRowContext(ctx, query, username).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 func (s *Store) GetLatestMessageID(ctx context.Context, channelID int64) (int64, error) {
 	const query = "SELECT last_message_id FROM channel_state WHERE channel_id = ?;"
 	var msgID int64
@@ -1009,6 +1021,16 @@ func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) (
 }
 
 func (s *Store) GetJobsBetween(ctx context.Context, since, until *time.Time, limit int) ([]Job, error) {
+	return s.getJobsBetween(ctx, since, until, nil, limit)
+}
+
+// GetJobsBetweenChannels behaves like GetJobsBetween but restricts results to
+// jobs posted in the given Telegram channels (matched by tg_id prefix).
+func (s *Store) GetJobsBetweenChannels(ctx context.Context, since, until *time.Time, channelIDs []int64, limit int) ([]Job, error) {
+	return s.getJobsBetween(ctx, since, until, channelIDs, limit)
+}
+
+func (s *Store) getJobsBetween(ctx context.Context, since, until *time.Time, channelIDs []int64, limit int) ([]Job, error) {
 	query := jobSelectBase
 	var (
 		conditions []string
@@ -1021,6 +1043,14 @@ func (s *Store) GetJobsBetween(ctx context.Context, since, until *time.Time, lim
 	if until != nil {
 		conditions = append(conditions, "a.published_at <= ?")
 		args = append(args, until.UTC().Format(time.RFC3339))
+	}
+	if len(channelIDs) > 0 {
+		channelConds := make([]string, 0, len(channelIDs))
+		for _, id := range channelIDs {
+			channelConds = append(channelConds, "a.tg_id LIKE ?")
+			args = append(args, fmt.Sprintf("tg:%d:%%", id))
+		}
+		conditions = append(conditions, "("+strings.Join(channelConds, " OR ")+")")
 	}
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")

@@ -162,11 +162,13 @@ func SplitTextChunks(text string) []string {
 
 // BuildAndDeliver gathers eligible jobs, formats the digest, saves it, and delivers via Telegram bot.
 func BuildAndDeliver(ctx context.Context, st *Store, until *time.Time, botBaseURL string) (int, error) {
-	return BuildAndDeliverBetween(ctx, st, nil, until, botBaseURL)
+	return BuildAndDeliverBetween(ctx, st, nil, until, nil, botBaseURL)
 }
 
 // BuildAndDeliverBetween formats and sends the digest for eligible jobs between since and until.
-func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, until *time.Time, botBaseURL string) (int, error) {
+// When channelIDs is non-empty, only jobs from those Telegram channels are included
+// and the empty-result fallback to recent jobs is disabled.
+func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, until *time.Time, channelIDs []int64, botBaseURL string) (int, error) {
 	if since == nil {
 		if schedItem, err := st.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
 			since = schedItem.LastRunAt
@@ -176,15 +178,24 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 		}
 	}
 
-	candidateJobs, err := st.GetJobsBetween(ctx, since, until, 500)
-	if err != nil {
-		return 0, fmt.Errorf("retrieve jobs for digest: %w", err)
-	}
-
-	if len(candidateJobs) == 0 && until == nil {
-		candidateJobs, err = st.GetJobsSince(ctx, nil, 100)
+	var candidateJobs []Job
+	var err error
+	if len(channelIDs) > 0 {
+		candidateJobs, err = st.GetJobsBetweenChannels(ctx, since, until, channelIDs, 500)
 		if err != nil {
-			return 0, fmt.Errorf("retrieve recent jobs for digest: %w", err)
+			return 0, fmt.Errorf("retrieve jobs for digest: %w", err)
+		}
+	} else {
+		candidateJobs, err = st.GetJobsBetween(ctx, since, until, 500)
+		if err != nil {
+			return 0, fmt.Errorf("retrieve jobs for digest: %w", err)
+		}
+
+		if len(candidateJobs) == 0 && until == nil {
+			candidateJobs, err = st.GetJobsSince(ctx, nil, 100)
+			if err != nil {
+				return 0, fmt.Errorf("retrieve recent jobs for digest: %w", err)
+			}
 		}
 	}
 
