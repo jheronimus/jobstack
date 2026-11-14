@@ -609,8 +609,7 @@ func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 				salMin = schema.BaseSalary.Value.Value
 			}
 
-			cleanDesc := html.UnescapeString(htmlTagRegex.ReplaceAllString(schema.Description, " "))
-			cleanDesc = strings.TrimSpace(whitespaceRegex.ReplaceAllString(cleanDesc, " "))
+			cleanDesc := CleanHTML(schema.Description)
 
 			return &HHVacancy{
 				ID:             vacancyID,

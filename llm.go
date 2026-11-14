@@ -433,7 +433,7 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 
 	if titleHint != "" || companyHint != "" {
 		prompt = fmt.Sprintf("Вакансия: %s\nКомпания: %s\n\nТекст описания:\n%s", titleHint, companyHint, text)
-		systemPrompt = "Для указанной вакансии определи формат работы work_mode (remote/hybrid/office), страну country, город town и составь краткий маркированный список обязанностей и требований (summary, до 5 пунктов, начинающихся с '• '). Установи is_job в true.\n" +
+		systemPrompt = "Для указанной вакансии определи формат работы work_mode (remote/hybrid/office), страну country, город town и составь краткий маркированный список обязанностей и требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• '). Установи is_job в true.\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
 			"Ответ строго в формате JSON."
 	} else {
@@ -444,7 +444,7 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 			"Ответ строго в формате JSON."
 	}
 
-	jsonSchema := `{"type":"object","properties":{"is_job":{"type":"boolean"},"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"country":{"type":"string"},"town":{"type":"string"},"summary":{"type":"string"}},"required":["is_job","title","company","work_mode","summary"]}`
+	jsonSchema := `{"type":"object","properties":{"is_job":{"type":"boolean"},"title":{"type":"string"},"company":{"type":"string"},"work_mode":{"type":"string"},"country":{"type":"string"},"town":{"type":"string"},"summary":{"type":"string","minLength":20}},"required":["is_job","title","company","work_mode","summary"]}`
 
 	resp, err := Prompt(genCtx, st, Request{
 		Type:        TypeJSON,

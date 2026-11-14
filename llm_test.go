@@ -120,3 +120,55 @@ func TestLLM_EvaluateJob_DropForeign(t *testing.T) {
 		t.Fatalf("expected ineligible foreign job, got eligible: %+v", eval)
 	}
 }
+
+func TestLLM_ExtractJob(t *testing.T) {
+	extractJSON := `{
+		"is_job": true,
+		"title": "Product Owner",
+		"company": "T-Bank",
+		"work_mode": "remote",
+		"country": "Россия",
+		"town": "Москва",
+		"summary": "• Управление бэклогом продукта\n• Проведение CustDev\n• Анализ метрик"
+	}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": extractJSON}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+
+	// Test without hints
+	res, err := ExtractJob(ctx, st, "Ищем Product Owner в Т-Банк на удаленку...", "", "")
+	if err != nil {
+		t.Fatalf("ExtractJob without hints failed: %v", err)
+	}
+	if !res.IsJob || res.Title != "Product Owner" || res.WorkMode != "remote" {
+		t.Fatalf("unexpected extract result: %+v", res)
+	}
+	if res.Summary == "" {
+		t.Fatalf("expected non-empty summary")
+	}
+
+	// Test with hints (preserves hinted title and company)
+	hinted, err := ExtractJob(ctx, st, "Описание вакансии...", "Senior PO", "Tinkoff")
+	if err != nil {
+		t.Fatalf("ExtractJob with hints failed: %v", err)
+	}
+	if hinted.Title != "Senior PO" || hinted.Company != "Tinkoff" {
+		t.Fatalf("expected preserved hints, got: %s / %s", hinted.Title, hinted.Company)
+	}
+}
