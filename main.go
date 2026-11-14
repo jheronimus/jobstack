@@ -50,9 +50,9 @@ func (f *jobsFlagValue) IsBoolFlag() bool {
 	return true
 }
 
-// ResolveDigestChannels converts a comma-separated list of Telegram channel IDs
+// ResolveChannelIDs converts a comma-separated list of Telegram channel IDs
 // and @usernames into channel IDs, resolving usernames against channel_state.
-func ResolveDigestChannels(ctx context.Context, st *Store, spec string) ([]int64, error) {
+func ResolveChannelIDs(ctx context.Context, st *Store, spec string) ([]int64, error) {
 	if strings.TrimSpace(spec) == "" {
 		return nil, nil
 	}
@@ -110,6 +110,7 @@ func main() {
 	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
+	tgChannelsFlag := flag.String("tg-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off ingestion to")
 	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and evaluation once and exit")
 
 	var jobsFlag jobsFlagValue
@@ -438,7 +439,7 @@ func main() {
 			}
 			until = &t
 		}
-		channelIDs, err := ResolveDigestChannels(ctx, st, *digestChannelsFlag)
+		channelIDs, err := ResolveChannelIDs(ctx, st, *digestChannelsFlag)
 		if err != nil {
 			slog.Error("failed to resolve digest channels", "error", err)
 			os.Exit(1)
@@ -454,7 +455,19 @@ func main() {
 
 	if *tgFlag {
 		slog.Info("running one-off Telegram pipeline")
-		if err := sched.Dispatcher().Run(ctx, TaskTelegram); err != nil {
+		if tgChannelIDs, err := ResolveChannelIDs(ctx, st, *tgChannelsFlag); err != nil {
+			slog.Error("failed to resolve telegram channels", "error", err)
+			os.Exit(1)
+		} else if len(tgChannelIDs) > 0 {
+			slog.Info("ingesting only selected channels", "count", len(tgChannelIDs))
+			engTG := NewTGEngine(st, configDir)
+			taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
+			defer cancel()
+			if _, err := engTG.Run(taskCtx, 50, tgChannelIDs); err != nil {
+				slog.Error("telegram pipeline failed", "error", err)
+				os.Exit(1)
+			}
+		} else if err := sched.Dispatcher().Run(ctx, TaskTelegram); err != nil {
 			slog.Error("telegram pipeline failed", "error", err)
 			os.Exit(1)
 		}

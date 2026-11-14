@@ -105,7 +105,7 @@ func TestPrintStatus(t *testing.T) {
 	printStatus(tmpDir)
 }
 
-func TestResolveDigestChannels(t *testing.T) {
+func TestResolveChannelIDs(t *testing.T) {
 	ctx := context.Background()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
@@ -116,20 +116,20 @@ func TestResolveDigestChannels(t *testing.T) {
 		t.Fatalf("SaveChannelMetadata failed: %v", err)
 	}
 
-	if ids, err := ResolveDigestChannels(ctx, st, ""); err != nil || ids != nil {
-		t.Fatalf("ResolveDigestChannels(\"\") = (%v, %v), want (nil, nil)", ids, err)
+	if ids, err := ResolveChannelIDs(ctx, st, ""); err != nil || ids != nil {
+		t.Fatalf("ResolveChannelIDs(\"\") = (%v, %v), want (nil, nil)", ids, err)
 	}
 
-	ids, err := ResolveDigestChannels(ctx, st, "123, @theyseeku, 456")
+	ids, err := ResolveChannelIDs(ctx, st, "123, @theyseeku, 456")
 	if err != nil {
-		t.Fatalf("ResolveDigestChannels failed: %v", err)
+		t.Fatalf("ResolveChannelIDs failed: %v", err)
 	}
 	want := []int64{123, 1569206432, 456}
 	if len(ids) != len(want) || ids[0] != want[0] || ids[1] != want[1] || ids[2] != want[2] {
-		t.Fatalf("ResolveDigestChannels = %v, want %v", ids, want)
+		t.Fatalf("ResolveChannelIDs = %v, want %v", ids, want)
 	}
 
-	if _, err := ResolveDigestChannels(ctx, st, "@no_such_channel"); err == nil {
-		t.Fatal("ResolveDigestChannels(unknown) should fail")
+	if _, err := ResolveChannelIDs(ctx, st, "@no_such_channel"); err == nil {
+		t.Fatal("ResolveChannelIDs(unknown) should fail")
 	}
 }

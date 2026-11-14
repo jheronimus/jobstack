@@ -252,7 +252,7 @@ func TestEngine_EmptySession(t *testing.T) {
 	defer func() { _ = st.Close() }()
 
 	eng := NewTGEngine(st, t.TempDir())
-	n, err := eng.Run(ctx, 10)
+	n, err := eng.Run(ctx, 10, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

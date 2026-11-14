@@ -337,7 +337,7 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 	defer cancel()
 
 	now := time.Now().UTC()
-	count, err := eng.Run(taskCtx, 20)
+	count, err := eng.Run(taskCtx, 20, nil)
 	if err != nil {
 		slog.Warn("telegram pipeline error", "error", err)
 		status := "error"

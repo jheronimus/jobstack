@@ -893,7 +893,8 @@ func UsernameFromTarget(target string) (string, bool) {
 }
 
 // FetchPosts connects to Telegram via MTProto and fetches posts newer than watermarks.
-func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Watermarks) ([]Post, map[int64]int64, error) {
+// When channelIDs is non-empty, only those channels are fetched.
+func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Watermarks, channelIDs []int64) ([]Post, map[int64]int64, error) {
 	if limitPerChannel <= 0 {
 		limitPerChannel = 50
 	}
@@ -967,9 +968,17 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 			chats = d.Chats
 		}
 
+		channelSet := make(map[int64]bool, len(channelIDs))
+		for _, id := range channelIDs {
+			channelSet[id] = true
+		}
+
 		for _, chat := range chats {
 			if ch, ok := chat.(*gotd.Channel); ok {
 				if !ch.Broadcast || ch.Megagroup || ch.Left {
+					continue
+				}
+				if len(channelSet) > 0 && !channelSet[ch.ID] {
 					continue
 				}
 				if !seenChannels[ch.ID] {
@@ -1479,7 +1488,8 @@ func NewTGEngine(st *Store, configDir string) *TGEngine {
 }
 
 // Run executes the complete ingestion, extraction, and evaluation cycle for Telegram channels.
-func (e *TGEngine) Run(ctx context.Context, limitPerChannel int) (int, error) {
+// When channelIDs is non-empty, only those channels are ingested.
+func (e *TGEngine) Run(ctx context.Context, limitPerChannel int, channelIDs []int64) (int, error) {
 	if limitPerChannel <= 0 {
 		limitPerChannel = 50
 	}
@@ -1500,7 +1510,7 @@ func (e *TGEngine) Run(ctx context.Context, limitPerChannel int) (int, error) {
 		SessionPath: sessionPath,
 	}
 
-	posts, cursors, err := client.FetchPosts(ctx, limitPerChannel, e.st)
+	posts, cursors, err := client.FetchPosts(ctx, limitPerChannel, e.st, channelIDs)
 	if err != nil {
 		return 0, fmt.Errorf("fetch telegram posts: %w", err)
 	}
