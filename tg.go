@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -728,6 +729,7 @@ func (c *TGClient) JoinInvite(ctx context.Context, invite string) (string, error
 	})
 
 	var title string
+	var peer gotd.InputPeerClass
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -741,10 +743,15 @@ func (c *TGClient) JoinInvite(ctx context.Context, invite string) (string, error
 			}
 			if ok, isOk := res.(*gotd.MessagesChatInviteJoinResultOk); isOk {
 				title = ChatTitleFromUpdates(ok.Updates)
+				peer = InputPeerFromUpdates(ok.Updates)
 			}
 			return res, nil
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		muteJoinedPeer(ctx, api, peer, title)
+		return nil
 	})
 	return title, err
 }
@@ -867,7 +874,11 @@ func (c *TGClient) JoinUsername(ctx context.Context, target string) (string, err
 			}
 			return res, nil
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		muteJoinedPeer(ctx, api, &gotd.InputPeerChannel{ChannelID: peer.ChannelID, AccessHash: accessHash}, title)
+		return nil
 	})
 	return title, err
 }
@@ -890,6 +901,51 @@ func UsernameFromTarget(target string) (string, bool) {
 		return "", false
 	}
 	return s, true
+}
+
+// InputPeerFromUpdates returns the input peer of the first chat in a join
+// response, or nil when the updates carry no chat.
+func InputPeerFromUpdates(upd gotd.UpdatesClass) gotd.InputPeerClass {
+	updates, ok := upd.(*gotd.Updates)
+	if !ok {
+		return nil
+	}
+	for _, chat := range updates.Chats {
+		switch ch := chat.(type) {
+		case *gotd.Channel:
+			return &gotd.InputPeerChannel{ChannelID: ch.ID, AccessHash: ch.AccessHash}
+		case *gotd.Chat:
+			return &gotd.InputPeerChat{ChatID: ch.ID}
+		}
+	}
+	return nil
+}
+
+// MuteUntilForever returns a mute timestamp that Telegram clients render as "forever".
+func MuteUntilForever() int {
+	return int(math.MaxInt32)
+}
+
+// muteJoinedPeer disables notifications for a freshly joined chat so that other
+// clients on this account stay quiet; failures are logged but do not fail the join.
+func muteJoinedPeer(ctx context.Context, api *gotd.Client, peer gotd.InputPeerClass, title string) {
+	if peer == nil {
+		slog.Warn("joined chat could not be muted: no peer in response", "title", title)
+		return
+	}
+	_, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (bool, error) {
+		return api.AccountUpdateNotifySettings(rpcCtx, &gotd.AccountUpdateNotifySettingsRequest{
+			Peer: &gotd.InputNotifyPeer{Peer: peer},
+			Settings: gotd.InputPeerNotifySettings{
+				MuteUntil: MuteUntilForever(),
+			},
+		})
+	})
+	if err != nil {
+		slog.Warn("joined chat could not be muted", "title", title, "error", err)
+		return
+	}
+	slog.Info("joined chat muted", "title", title)
 }
 
 // FetchPosts connects to Telegram via MTProto and fetches posts newer than watermarks.

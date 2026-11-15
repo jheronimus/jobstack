@@ -361,3 +361,33 @@ func TestIsInviteTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestInputPeerFromUpdates(t *testing.T) {
+	updates := &gotd.Updates{
+		Chats: []gotd.ChatClass{
+			&gotd.Channel{ID: 1569206432, AccessHash: -4973457448502308302, Title: "ВоркХаб"},
+		},
+	}
+	peer := InputPeerFromUpdates(updates)
+	ch, ok := peer.(*gotd.InputPeerChannel)
+	if !ok || ch.ChannelID != 1569206432 || ch.AccessHash != -4973457448502308302 {
+		t.Fatalf("unexpected peer: %#v", peer)
+	}
+
+	if peer := InputPeerFromUpdates(&gotd.Updates{Chats: []gotd.ChatClass{&gotd.Chat{ID: 42}}}); peer == nil {
+		t.Fatal("expected InputPeerChat for basic chat, got nil")
+	}
+
+	if peer := InputPeerFromUpdates(&gotd.UpdatesTooLong{}); peer != nil {
+		t.Fatalf("expected nil for non-Updates, got %#v", peer)
+	}
+	if peer := InputPeerFromUpdates(&gotd.Updates{}); peer != nil {
+		t.Fatalf("expected nil for empty chats, got %#v", peer)
+	}
+}
+
+func TestMuteUntilForever(t *testing.T) {
+	if got := MuteUntilForever(); got != 2147483647 {
+		t.Fatalf("MuteUntilForever = %d, want 2147483647", got)
+	}
+}
