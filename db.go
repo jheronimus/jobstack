@@ -1047,8 +1047,9 @@ func (s *Store) getJobsBetween(ctx context.Context, since, until *time.Time, cha
 	if len(channelIDs) > 0 {
 		channelConds := make([]string, 0, len(channelIDs))
 		for _, id := range channelIDs {
-			channelConds = append(channelConds, "a.tg_id LIKE ?")
-			args = append(args, fmt.Sprintf("tg:%d:%%", id))
+			// tg_id is "<channelID>:<msgID>"; keep the "tg:" prefix variant for older rows.
+			channelConds = append(channelConds, "a.tg_id LIKE ? OR a.tg_id LIKE ?")
+			args = append(args, fmt.Sprintf("%d:%%", id), fmt.Sprintf("tg:%d:%%", id))
 		}
 		conditions = append(conditions, "("+strings.Join(channelConds, " OR ")+")")
 	}

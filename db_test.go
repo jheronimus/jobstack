@@ -150,8 +150,8 @@ func TestGetJobsBetweenChannels(t *testing.T) {
 
 	pubAt := time.Now().UTC()
 	ads := []RawAd{
-		{ID: "tg:111:1", Fingerprint: "fp111", Source: "telegram", TGID: "tg:111:1", Payload: "channel 111 ad", PublishedAt: pubAt},
-		{ID: "tg:222:1", Fingerprint: "fp222", Source: "telegram", TGID: "tg:222:1", Payload: "channel 222 ad", PublishedAt: pubAt},
+		{ID: "tg:111:1", Fingerprint: "fp111", Source: "telegram", TGID: "111:1", Payload: "channel 111 ad", PublishedAt: pubAt},
+		{ID: "tg:222:1", Fingerprint: "fp222", Source: "telegram", TGID: "222:1", Payload: "channel 222 ad", PublishedAt: pubAt},
 	}
 	if _, err := st.SaveRawAds(ctx, ads); err != nil {
 		t.Fatalf("SaveRawAds failed: %v", err)
