@@ -926,13 +926,36 @@ func MuteUntilForever() int {
 	return int(math.MaxInt32)
 }
 
-// muteJoinedPeer disables notifications for a freshly joined chat so that other
-// clients on this account stay quiet; failures are logged but do not fail the join.
-func muteJoinedPeer(ctx context.Context, api *gotd.Client, peer gotd.InputPeerClass, title string) {
-	if peer == nil {
-		slog.Warn("joined chat could not be muted: no peer in response", "title", title)
-		return
+// MuteChannel disables notifications for a channel or group by ID and access hash.
+func (c *TGClient) MuteChannel(ctx context.Context, channelID int64, accessHash int64) error {
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return err
 	}
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	client := telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	})
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	return client.Run(runCtx, func(runCtx context.Context) error {
+		defer cancel()
+		api := client.API()
+		return mutePeerRPC(ctx, api, &gotd.InputPeerChannel{ChannelID: channelID, AccessHash: accessHash})
+	})
+}
+
+// mutePeerRPC sets the "muted forever" notification setting for the peer.
+func mutePeerRPC(ctx context.Context, api *gotd.Client, peer gotd.InputPeerClass) error {
 	_, err := invokeRPC(ctx, DefaultRPCTimeout, func(rpcCtx context.Context) (bool, error) {
 		return api.AccountUpdateNotifySettings(rpcCtx, &gotd.AccountUpdateNotifySettingsRequest{
 			Peer: &gotd.InputNotifyPeer{Peer: peer},
@@ -941,7 +964,17 @@ func muteJoinedPeer(ctx context.Context, api *gotd.Client, peer gotd.InputPeerCl
 			},
 		})
 	})
-	if err != nil {
+	return err
+}
+
+// muteJoinedPeer disables notifications for a freshly joined chat so that other
+// clients on this account stay quiet; failures are logged but do not fail the join.
+func muteJoinedPeer(ctx context.Context, api *gotd.Client, peer gotd.InputPeerClass, title string) {
+	if peer == nil {
+		slog.Warn("joined chat could not be muted: no peer in response", "title", title)
+		return
+	}
+	if err := mutePeerRPC(ctx, api, peer); err != nil {
 		slog.Warn("joined chat could not be muted", "title", title, "error", err)
 		return
 	}

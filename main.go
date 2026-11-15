@@ -121,6 +121,7 @@ func main() {
 
 	channelsFlag := flag.Bool("channels", false, "List all subscribed Telegram channels and groups and exit")
 	leaveChannelFlag := flag.Int64("leave-channel", 0, "Leave a Telegram channel or group by ID and exit")
+	muteChannelFlag := flag.Int64("mute-channel", 0, "Mute a Telegram channel or group by ID and exit")
 	joinFlag := flag.String("join", "", "Join a Telegram channel or group by invite link (t.me/+...) or @username and exit")
 	versionFlag := flag.Bool("version", false, "Print daemon version and exit")
 
@@ -314,7 +315,7 @@ func main() {
 		return
 	}
 
-	if *channelsFlag || *leaveChannelFlag != 0 || *joinFlag != "" {
+	if *channelsFlag || *leaveChannelFlag != 0 || *joinFlag != "" || *muteChannelFlag != 0 {
 		sessionPath := FindSession(configDir)
 		if sessionPath == "" {
 			slog.Error("no telegram session found in config directory", "dir", configDir)
@@ -343,6 +344,31 @@ func main() {
 				os.Exit(1)
 			}
 			fmt.Printf("Successfully joined: %s\n", title)
+			return
+		}
+
+		if *muteChannelFlag != 0 {
+			dialogs, err := client.FetchDialogs(ctx)
+			if err != nil {
+				slog.Error("failed to fetch dialogs to locate target channel", "error", err)
+				os.Exit(1)
+			}
+			var target *DialogInfo
+			for _, d := range dialogs {
+				if d.ID == *muteChannelFlag {
+					target = &d
+					break
+				}
+			}
+			if target == nil {
+				slog.Error("channel ID not found among active dialogs", "id", *muteChannelFlag)
+				os.Exit(1)
+			}
+			if err := client.MuteChannel(ctx, target.ID, target.AccessHash); err != nil {
+				slog.Error("failed to mute channel", "id", target.ID, "title", target.Title, "error", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Successfully muted: %s (ID: %d)\n", target.Title, target.ID)
 			return
 		}
 
