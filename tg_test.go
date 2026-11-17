@@ -425,3 +425,39 @@ func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
 		t.Fatalf("expected post to remain pending, got %+v", pending)
 	}
 }
+
+func TestTGEngine_ReprocessPending(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	rawAd := RawAd{
+		ID:          "tg:111:1",
+		Source:      "telegram",
+		Payload:     `{"id":"tg:111:1","channel_id":111,"channel":"spam_chan","text":"Продам гараж без ссылок"}`,
+		PublishedAt: time.Now().UTC(),
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	eng := NewTGEngine(st, t.TempDir())
+	n, err := eng.ReprocessPending(ctx)
+	if err != nil {
+		t.Fatalf("ReprocessPending failed: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0 saved jobs from spam, got %d", n)
+	}
+
+	pending, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetPendingRawAds failed: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("expected 0 pending ads, got %d", len(pending))
+	}
+}

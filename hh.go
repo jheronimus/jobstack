@@ -867,3 +867,33 @@ func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time)
 	}
 	return saved, nil
 }
+
+// ReprocessPending processes all pending raw HeadHunter ads without resetting already processed ones.
+func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
+	ads, err := e.st.GetPendingRawAds(ctx, 1000)
+	if err != nil {
+		return 0, fmt.Errorf("get pending raw ads: %w", err)
+	}
+	saved := 0
+	for idx, ad := range ads {
+		if ctx.Err() != nil {
+			break
+		}
+		if ad.Source != "headhunter" {
+			continue
+		}
+		var v HHVacancy
+		if err := json.Unmarshal([]byte(ad.Payload), &v); err != nil {
+			slog.Warn("unmarshal raw hh ad payload failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		slog.Info("processing pending hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
+		n, err := e.processVacancy(ctx, v, ad.Category)
+		if err != nil {
+			slog.Warn("process pending hh vacancy failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		saved += n
+	}
+	return saved, nil
+}

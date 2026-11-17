@@ -1903,3 +1903,33 @@ func (e *TGEngine) ReprocessBetween(ctx context.Context, since, until time.Time)
 	}
 	return saved, nil
 }
+
+// ReprocessPending processes all pending raw Telegram ads without resetting already processed ones.
+func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
+	ads, err := e.st.GetPendingRawAds(ctx, 1000)
+	if err != nil {
+		return 0, fmt.Errorf("get pending raw ads: %w", err)
+	}
+	saved := 0
+	for idx, ad := range ads {
+		if ctx.Err() != nil {
+			break
+		}
+		if ad.Source != "telegram" {
+			continue
+		}
+		var post Post
+		if err := json.Unmarshal([]byte(ad.Payload), &post); err != nil {
+			slog.Warn("unmarshal raw ad payload failed", "ad_id", ad.ID, "error", err)
+			continue
+		}
+		slog.Info("processing pending post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
+		n, err := e.processPost(ctx, post)
+		if err != nil {
+			slog.Warn("process pending post failed", "post_id", post.ID, "error", err)
+			continue
+		}
+		saved += n
+	}
+	return saved, nil
+}

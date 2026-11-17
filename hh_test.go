@@ -83,3 +83,21 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 		t.Fatalf("unexpected search results: %+v", vacancies)
 	}
 }
+
+func TestHHEngine_ReprocessPending(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	eng := NewHHEngine(st)
+	n, err := eng.ReprocessPending(ctx)
+	if err != nil {
+		t.Fatalf("ReprocessPending failed: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0, got %d", n)
+	}
+}

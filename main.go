@@ -109,6 +109,7 @@ func main() {
 	digestChannelsFlag := flag.String("digest-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off digest to")
 	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
+	reprocessPendingFlag := flag.Bool("reprocess-pending", false, "Reprocess all raw ads that currently have processed_at IS NULL")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
 	tgChannelsFlag := flag.String("tg-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off ingestion to")
 	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and evaluation once and exit")
@@ -442,6 +443,24 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("reprocessing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
+		return
+	}
+
+	if *reprocessPendingFlag {
+		slog.Info("running pending ads processing")
+		engTG := NewTGEngine(st, configDir)
+		savedTG, err := engTG.ReprocessPending(ctx)
+		if err != nil {
+			slog.Error("tg reprocess pending failed", "error", err)
+			os.Exit(1)
+		}
+		engHH := NewHHEngine(st)
+		savedHH, err := engHH.ReprocessPending(ctx)
+		if err != nil {
+			slog.Error("hh reprocess pending failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("pending processing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
 		return
 	}
 
