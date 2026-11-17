@@ -31,6 +31,7 @@ tasks:
     cmds:
       - scp bin/jobstack {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/bin/jobstack.tmp
       - ssh {{.DEPLOY_HOST}} "install -m 755 {{.DEPLOY_DIR}}/bin/jobstack.tmp {{.DEPLOY_DIR}}/bin/jobstack && rm -f {{.DEPLOY_DIR}}/bin/jobstack.tmp"
+      - scp deploy/entrypoint.sh {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/deploy/entrypoint.sh
       - ssh {{.DEPLOY_HOST}} "docker restart jobstack"
       - echo "Jobstack deployed and restarted on {{.DEPLOY_HOST}}!"
 

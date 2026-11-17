@@ -482,7 +482,7 @@ func SplitDigest(ctx context.Context, st *Store, rawText string) ([]DigestVacanc
 	splitCtx, cancelSplit := context.WithTimeout(ctx, 360*time.Second)
 	defer cancelSplit()
 
-	const systemPrompt = "Раздели текст дайджеста на отдельные вакансии. Для каждой вакансии верни title, полный текст вакансии text и ссылку url если есть. Ответ строго в формате JSON: {\"vacancies\": [...]}."
+	const systemPrompt = "Раздели текст дайджеста на отдельные вакансии. Для каждой вакансии верни title, текст вакансии text (без шапки дайджеста и без ссылок) и ссылку url если есть. Ответ строго в формате JSON: {\"vacancies\": [...]}."
 	const jsonSchema = `{"type":"object","properties":{"vacancies":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"url":{"type":"string"}},"required":["title","text"]}}},"required":["vacancies"]}`
 
 	resp, err := Prompt(splitCtx, st, Request{

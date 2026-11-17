@@ -16,8 +16,8 @@ if command -v llama-server >/dev/null 2>&1; then
 		--host 127.0.0.1 \
 		--port 8081 \
 		--threads 2 \
-		--ctx-size 4096 \
-		--n-predict 2048 \
+		--ctx-size 32768 \
+		--n-predict 4096 \
 		--parallel 1 \
 		--cache-ram 0 \
 		--repeat-penalty 1.1 \
