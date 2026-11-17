@@ -172,3 +172,42 @@ func TestLLM_ExtractJob(t *testing.T) {
 		t.Fatalf("expected preserved hints, got: %s / %s", hinted.Title, hinted.Company)
 	}
 }
+
+func TestLLM_SplitDigest(t *testing.T) {
+	splitJSON := `{
+		"vacancies": [
+			{"title": "Product Analyst", "text": "Product Analyst at X5", "url": "https://h.careers/1"},
+			{"title": "Marketing Lead", "text": "Marketing Lead at Ozon", "url": "https://h.careers/2"}
+		]
+	}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": splitJSON}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+
+	vacancies, err := SplitDigest(ctx, st, "Подборка:\n1. Product Analyst...\n2. Marketing Lead...")
+	if err != nil {
+		t.Fatalf("SplitDigest failed: %v", err)
+	}
+	if len(vacancies) != 2 {
+		t.Fatalf("expected 2 vacancies, got %d", len(vacancies))
+	}
+	if vacancies[0].Title != "Product Analyst" || vacancies[1].Title != "Marketing Lead" {
+		t.Fatalf("unexpected vacancy titles: %+v", vacancies)
+	}
+}

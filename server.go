@@ -413,6 +413,16 @@ type TaskStatusItem struct {
 	IsRunning       bool
 }
 
+// PendingAdView represents an unprocessed ad waiting in the ingestion queue.
+type PendingAdView struct {
+	ID          string
+	SourceLabel string
+	URL         string
+	PublishedAt string
+	AgeAgo      string
+	Snippet     string
+}
+
 // ReportViewData holds view models for the tabbed WebUI and settings forms.
 type ReportViewData struct {
 	ActiveTab   string
@@ -440,6 +450,7 @@ type ReportViewData struct {
 	HHStatusMessage         string
 	HHRaiseEnabled          bool
 	PendingAdsCount         int
+	PendingAds              []PendingAdView
 	TotalJobsCount          int
 	UnrankedJobsCount       int
 	ScheduleTime            string
@@ -500,6 +511,76 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	pendingAds, _ := s.st.GetPendingRawAds(ctx, 10000)
 	pendingCount := len(pendingAds)
+
+	var pendingView []PendingAdView
+	for _, ad := range pendingAds {
+		label := ad.ID
+		url := ""
+		snippet := ""
+
+		if ad.Source == "telegram" {
+			var post struct {
+				Channel string `json:"channel"`
+				URL     string `json:"url"`
+				Text    string `json:"text"`
+			}
+			if err := json.Unmarshal([]byte(ad.Payload), &post); err == nil {
+				if post.Channel != "" {
+					label = "@" + post.Channel
+				}
+				url = post.URL
+				snippet = post.Text
+			}
+		} else if ad.Source == "headhunter" {
+			var hh struct {
+				Name string `json:"name"`
+				URL  string `json:"alternate_url"`
+			}
+			if err := json.Unmarshal([]byte(ad.Payload), &hh); err == nil {
+				if hh.Name != "" {
+					label = "HH: " + hh.Name
+				} else if ad.HHID != "" {
+					label = "HH: " + ad.HHID
+				}
+				url = hh.URL
+				snippet = hh.Name
+			}
+		}
+		if snippet == "" {
+			snippet = ad.Payload
+		}
+		snippet = strings.Join(strings.Fields(snippet), " ")
+		runes := []rune(snippet)
+		if len(runes) > 140 {
+			snippet = string(runes[:140]) + "…"
+		}
+
+		pubTime := ad.PublishedAt.In(AppLocation)
+		diff := now.Sub(pubTime)
+		var ageAgo string
+		if hours := int(diff.Hours()); hours >= 24 {
+			ageAgo = fmt.Sprintf("%d дн. назад", hours/24)
+		} else if hours > 0 {
+			ageAgo = fmt.Sprintf("%d ч. назад", hours)
+		} else if mins := int(diff.Minutes()); mins > 0 {
+			ageAgo = fmt.Sprintf("%d мин. назад", mins)
+		} else {
+			ageAgo = "только что"
+		}
+
+		pendingView = append(pendingView, PendingAdView{
+			ID:          ad.ID,
+			SourceLabel: label,
+			URL:         url,
+			PublishedAt: pubTime.Format("15:04 02.01.2006"),
+			AgeAgo:      ageAgo,
+			Snippet:     snippet,
+		})
+	}
+	if len(pendingView) > 50 {
+		pendingView = pendingView[:50]
+	}
+
 	totalJobs, _ := s.st.CountJobs(ctx)
 	unrankedJobs, _ := s.st.CountUnevaluatedJobs(ctx)
 
@@ -683,6 +764,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHStatusMessage:         hhStatusMessage,
 		HHRaiseEnabled:          hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		PendingAdsCount:         pendingCount,
+		PendingAds:              pendingView,
 		TotalJobsCount:          totalJobs,
 		UnrankedJobsCount:       unrankedJobs,
 		ScheduleTime:            schedule,

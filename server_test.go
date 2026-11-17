@@ -568,3 +568,31 @@ func TestRenderDashboard_DigestPendingDelivery(t *testing.T) {
 		t.Errorf("expected 'ожидает отправки (2 вакансий)' in dashboard, got body:\n%s", body)
 	}
 }
+
+func TestServer_Dashboard_PendingAds(t *testing.T) {
+	st := setupServerTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := NewServer(st, ServerConfig{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d", rec.Code)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Очередь обработки (в долгу)") {
+		t.Errorf("expected 'Очередь обработки (в долгу)' in dashboard body")
+	}
+	if !strings.Contains(body, "2 в очереди") {
+		t.Errorf("expected '2 в очереди' in dashboard badge")
+	}
+	if !strings.Contains(body, "Marketing Lead") {
+		t.Errorf("expected pending ad snippet in table")
+	}
+}

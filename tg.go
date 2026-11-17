@@ -1716,80 +1716,85 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 
 	if IsMultiVacancyDigest(text) {
 		vacancies, err := SplitDigest(ctx, e.st, text)
-		if err == nil && len(vacancies) > 0 {
-			saved := 0
-			for idx, v := range vacancies {
-				subID := fmt.Sprintf("%s#%d", post.ID, idx+1)
-				isJob, err := IsJobAd(ctx, e.st, v.Text)
-				if err != nil {
-					return 0, fmt.Errorf("triage vacancy %d: %w", idx+1, err)
-				}
-				if !isJob {
-					continue
-				}
+		if err != nil {
+			return 0, fmt.Errorf("split multi-vacancy digest: %w", err)
+		}
+		if len(vacancies) == 0 {
+			_ = e.st.MarkAdProcessed(ctx, post.ID)
+			return 0, nil
+		}
+		saved := 0
+		for idx, v := range vacancies {
+			subID := fmt.Sprintf("%s#%d", post.ID, idx+1)
+			isJob, err := IsJobAd(ctx, e.st, v.Text)
+			if err != nil {
+				return 0, fmt.Errorf("triage vacancy %d: %w", idx+1, err)
+			}
+			if !isJob {
+				continue
+			}
 
-				extracted, err := ExtractJob(ctx, e.st, v.Text, "", "")
-				if err != nil {
-					return 0, fmt.Errorf("extract vacancy %d: %w", idx+1, err)
-				}
-				if !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
-					continue
-				}
+			extracted, err := ExtractJob(ctx, e.st, v.Text, "", "")
+			if err != nil {
+				return 0, fmt.Errorf("extract vacancy %d: %w", idx+1, err)
+			}
+			if !extracted.IsJob || strings.TrimSpace(extracted.Title) == "" {
+				continue
+			}
 
-				dup, _ := e.st.FindDuplicateJob(ctx, extracted.Title, extracted.Company, 14)
-				if dup != nil {
-					targetURL := v.URL
-					if targetURL == "" {
-						targetURL = post.URL
-					}
-					_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, targetURL)
-					continue
+			dup, _ := e.st.FindDuplicateJob(ctx, extracted.Title, extracted.Company, 14)
+			if dup != nil {
+				targetURL := v.URL
+				if targetURL == "" {
+					targetURL = post.URL
 				}
+				_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, targetURL)
+				continue
+			}
 
-				body := extracted.Summary
-				if body == "" {
-					body = v.Text
-				}
+			body := extracted.Summary
+			if body == "" {
+				body = v.Text
+			}
 
-				job := Job{
-					AdsID:     subID,
-					Title:     extracted.Title,
-					Employer:  extracted.Company,
-					WorkMode:  extracted.WorkMode,
-					Salary:    "",
-					Body:      body,
-					TGID:      tgID,
-					Source:    "telegram",
-					ExtraURLs: v.URL,
-				}
+			job := Job{
+				AdsID:     subID,
+				Title:     extracted.Title,
+				Employer:  extracted.Company,
+				WorkMode:  extracted.WorkMode,
+				Salary:    "",
+				Body:      body,
+				TGID:      tgID,
+				Source:    "telegram",
+				ExtraURLs: v.URL,
+			}
 
-				eval, err := EvaluateJob(ctx, e.st, job)
-				if err != nil {
-					return 0, fmt.Errorf("evaluate vacancy %d: %w", idx+1, err)
-				}
-				if eval == nil {
-					continue
-				}
+			eval, err := EvaluateJob(ctx, e.st, job)
+			if err != nil {
+				return 0, fmt.Errorf("evaluate vacancy %d: %w", idx+1, err)
+			}
+			if eval == nil {
+				continue
+			}
 
-				job.Country = eval.Country
-				job.Town = eval.Town
-				job.WorkMode = eval.WorkMode
-				job.IsTargetRole = eval.IsTargetRole
-				job.IsEngineering = eval.IsEngineering
-				job.IsEntryLevel = eval.IsEntryLevel
-				job.IsEligible = eval.IsEligible
-				job.FitReason = eval.FitReason
-				job.EvaluatedAt = &eval.EvaluatedAt
+			job.Country = eval.Country
+			job.Town = eval.Town
+			job.WorkMode = eval.WorkMode
+			job.IsTargetRole = eval.IsTargetRole
+			job.IsEngineering = eval.IsEngineering
+			job.IsEntryLevel = eval.IsEntryLevel
+			job.IsEligible = eval.IsEligible
+			job.FitReason = eval.FitReason
+			job.EvaluatedAt = &eval.EvaluatedAt
 
-				if err := e.st.SaveJob(ctx, job); err == nil {
-					if job.IsEligible {
-						saved++
-					}
+			if err := e.st.SaveJob(ctx, job); err == nil {
+				if job.IsEligible {
+					saved++
 				}
 			}
-			_ = e.st.MarkAdProcessed(ctx, post.ID)
-			return saved, nil
 		}
+		_ = e.st.MarkAdProcessed(ctx, post.ID)
+		return saved, nil
 	}
 
 	isJob, err := IsJobAd(ctx, e.st, text)

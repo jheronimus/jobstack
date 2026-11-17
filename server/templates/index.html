@@ -19,7 +19,9 @@
     <div id="action-banner"></div>
 
     <nav class="tabs" aria-label="Primary">
-      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">Статус</a>
+      <a href="?tab=dashboard" class="tab-btn {{ if eq .ActiveTab "dashboard" }}active{{ end }}">
+        Статус{{ if gt .PendingAdsCount 0 }} <span class="status-badge warn" style="font-size: 0.7rem; padding: 0 0.4rem;">{{ .PendingAdsCount }}</span>{{ end }}
+      </a>
       <a href="?tab=digest" class="tab-btn {{ if eq .ActiveTab "digest" }}active{{ end }}">Дайджест</a>
       <a href="?tab=telegram" class="tab-btn {{ if eq .ActiveTab "telegram" }}active{{ end }}">Telegram</a>
       <a href="?tab=headhunter" class="tab-btn {{ if eq .ActiveTab "headhunter" }}active{{ end }}">HeadHunter</a>
@@ -150,6 +152,48 @@
           </tbody>
         </table>
       </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 2rem; margin-bottom: 0.75rem;">
+        <h2 class="section-title" style="margin: 0;">Очередь обработки (в долгу)</h2>
+        <span class="status-badge {{ if gt .PendingAdsCount 0 }}warn{{ else }}ok{{ end }}">
+          {{ if gt .PendingAdsCount 0 }}{{ .PendingAdsCount }} в очереди{{ else }}Очередь пуста{{ end }}
+        </span>
+      </div>
+      {{ if .PendingAds }}
+      <div class="table-responsive">
+        <table class="run-log-table">
+          <thead>
+            <tr>
+              <th>Источник</th>
+              <th>Опубликовано</th>
+              <th>Содержимое</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{ range .PendingAds }}
+            <tr>
+              <td>
+                {{ if .URL }}
+                  <a href="{{ .URL }}" target="_blank" rel="noopener noreferrer"><strong>{{ .SourceLabel }}</strong></a>
+                {{ else }}
+                  <strong>{{ .SourceLabel }}</strong>
+                {{ end }}
+              </td>
+              <td>
+                <span class="status-badge warn">{{ .AgeAgo }}</span>
+                <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">{{ .PublishedAt }}</div>
+              </td>
+              <td style="color: var(--text-secondary); font-size: 0.85rem; max-width: 450px; word-break: break-word;">
+                {{ .Snippet }}
+              </td>
+            </tr>
+            {{ end }}
+          </tbody>
+        </table>
+      </div>
+      {{ else }}
+        <p class="form-hint">Все поступившие объявления обработаны, задолженности нет.</p>
+      {{ end }}
     </div>
 
     <!-- TAB 2: DIGEST -->

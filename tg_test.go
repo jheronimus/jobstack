@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -389,5 +390,38 @@ func TestInputPeerFromUpdates(t *testing.T) {
 func TestMuteUntilForever(t *testing.T) {
 	if got := MuteUntilForever(); got != 2147483647 {
 		t.Fatalf("MuteUntilForever = %d, want 2147483647", got)
+	}
+}
+
+func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", "http://127.0.0.1:54321")
+
+	eng := NewTGEngine(st, t.TempDir())
+	post := Post{
+		ID:        "tg:999:1",
+		ChannelID: 999,
+		Channel:   "test_digest_chan",
+		Date:      time.Now().UTC(),
+		Text:      "Подборка вакансий:\n1. Product Manager: https://hh.ru/1\n2. Marketing Lead: https://hh.ru/2\n3. Growth Lead: https://hh.ru/3",
+	}
+
+	_, err = eng.processPost(ctx, post)
+	if err == nil || !strings.Contains(err.Error(), "split multi-vacancy digest") {
+		t.Fatalf("expected 'split multi-vacancy digest' error, got %v", err)
+	}
+
+	pending, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil {
+		t.Fatalf("GetPendingRawAds failed: %v", err)
+	}
+	if len(pending) != 1 || pending[0].ID != post.ID {
+		t.Fatalf("expected post to remain pending, got %+v", pending)
 	}
 }
