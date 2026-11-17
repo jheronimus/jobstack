@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	defaultHTTPClient  = &http.Client{Timeout: 400 * time.Second}
+	defaultHTTPClient  = &http.Client{Timeout: 600 * time.Second}
 	decisionHTTPClient = &http.Client{Timeout: 30 * time.Second}
 	healthHTTPClient   = &http.Client{Timeout: 5 * time.Second}
 )
@@ -479,7 +479,7 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 
 // SplitDigest splits multi-vacancy text into individual vacancies.
 func SplitDigest(ctx context.Context, st *Store, rawText string) ([]DigestVacancy, error) {
-	splitCtx, cancelSplit := context.WithTimeout(ctx, 360*time.Second)
+	splitCtx, cancelSplit := context.WithTimeout(ctx, 600*time.Second)
 	defer cancelSplit()
 
 	const systemPrompt = "Раздели текст дайджеста на отдельные вакансии. Для каждой вакансии верни title, текст вакансии text (без шапки дайджеста и без ссылок) и ссылку url если есть. Ответ строго в формате JSON: {\"vacancies\": [...]}."
