@@ -15,12 +15,12 @@ if [ ! -f "$LAYA_FILE" ]; then
 fi
 (cd "$TARGET_DIR" && ln -sf "$(basename "$LAYA_FILE")" laya.gguf)
 
-# 2. System 2: Qwen3.5 0.8B GGUF
-QWEN_FILE="$TARGET_DIR/qwen3.5-0.8b-instruct-q4_k_m.gguf"
+# 2. System 2: Qwen3.5 2B GGUF
+QWEN_FILE="$TARGET_DIR/Qwen3.5-2B-Q4_K_M.gguf"
 if [ ! -f "$QWEN_FILE" ]; then
-	echo "Downloading Qwen3.5 0.8B GGUF..."
+	echo "Downloading Qwen3.5 2B GGUF..."
 	curl -fsSL -o "$QWEN_FILE" \
-		"https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf"
+		"https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf"
 fi
 
 (cd "$TARGET_DIR" && ln -sf "$(basename "$QWEN_FILE")" qwen.gguf)
