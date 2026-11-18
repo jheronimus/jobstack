@@ -1,22 +1,19 @@
 # jobstack
 
-A personal job-search daemon for non-tech roles in tech/digital
-(marketing, product, content). It ingests raw ads from Telegram and
-HH.ru, filters them, uses an LLM to evaluate relevance and accessibility,
-and delivers a clean daily digest via Telegram bot.
+A personal job-search daemon for non-tech roles in tech/digital (marketing, product, content). It ingests raw ads from Telegram and HH.ru, filters them, uses an LLM to evaluate relevance and accessibility, and delivers a clean daily digest via Telegram bot.
 
-Strictly **single-user**: all user preferences, rubric, and channels
-live in a unified local SQLite store.
+Strictly **single-user**: all user preferences, rubric, and channels live in a unified local SQLite store.
 
 ## Core Engineering Values
 
-- **Clean idiomatic Go**: Go 1.24+, clear scopes, flat package structure.
+- **Clean idiomatic Go**: Go 1.27+, clear scopes, flat package structure.
 - **Minimal dependencies**: Prefer Go standard library (`net/http`, `text/template`, `crypto/sha256`) and pure Go drivers (`modernc.org/sqlite` without CGO).
 - **Tests first & implementation-independent**:
   - Each source file has exactly one companion test file (`foo.go` -> `foo_test.go`).
   - Tests verify observable behaviors and public contracts, not private internals.
   - In-memory SQLite instances (`:memory:`) for fast (<2s) deterministic runs.
 - **HeadHunter Applicant Automation**: Ingestion parses public search HTML. Applicant resume raise (`hh_raise`) uses human session cookies without browser emulation.
+- No fragile rules for parsing text, that's what we use the LLM engine for.
 
 ## Architecture
 
