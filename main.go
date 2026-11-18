@@ -110,6 +110,7 @@ func main() {
 	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
 	reprocessPendingFlag := flag.Bool("reprocess-pending", false, "Reprocess all raw ads that currently have processed_at IS NULL")
+	reEvaluateSinceFlag := flag.String("re-evaluate-since", "", "Re-evaluate existing jobs evaluated after timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
 	tgChannelsFlag := flag.String("tg-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off ingestion to")
 	hhFlag := flag.Bool("hh", false, "Run HeadHunter search, cleaning, and evaluation once and exit")
@@ -461,6 +462,46 @@ func main() {
 			os.Exit(1)
 		}
 		slog.Info("pending processing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
+		return
+	}
+
+	if *reEvaluateSinceFlag != "" {
+		slog.Info("running jobs re-evaluation")
+		since, err := time.Parse(time.RFC3339, *reEvaluateSinceFlag)
+		if err != nil {
+			slog.Error("invalid re-evaluate-since timestamp, must be RFC3339", "error", err)
+			os.Exit(1)
+		}
+		jobs, err := st.GetJobsEvaluatedSince(ctx, since)
+		if err != nil {
+			slog.Error("get jobs evaluated since failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("re-evaluating jobs", "count", len(jobs))
+		updated := 0
+		for idx, job := range jobs {
+			eval, err := EvaluateJob(ctx, st, job)
+			if err != nil {
+				slog.Warn("evaluate job failed", "ads_id", job.AdsID, "error", err)
+				continue
+			}
+			job.Country = eval.Country
+			job.Town = eval.Town
+			job.WorkMode = eval.WorkMode
+			job.IsTargetRole = eval.IsTargetRole
+			job.IsEngineering = eval.IsEngineering
+			job.IsEntryLevel = eval.IsEntryLevel
+			job.IsEligible = eval.IsEligible
+			job.FitReason = eval.FitReason
+			job.EvaluatedAt = &eval.EvaluatedAt
+			if err := st.SaveJob(ctx, job); err != nil {
+				slog.Warn("save re-evaluated job failed", "ads_id", job.AdsID, "error", err)
+				continue
+			}
+			updated++
+			slog.Info("job re-evaluated", "index", idx+1, "total", len(jobs), "ads_id", job.AdsID, "title", job.Title, "eligible", job.IsEligible, "fit_reason", job.FitReason)
+		}
+		slog.Info("jobs re-evaluation completed", "updated", updated)
 		return
 	}
 

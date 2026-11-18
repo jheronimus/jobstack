@@ -93,6 +93,11 @@ func TestStore_RawAdsAndJobs(t *testing.T) {
 		t.Fatalf("unexpected job data: %+v", j)
 	}
 
+	evaluatedJobs, err := st.GetJobsEvaluatedSince(ctx, pubAt.Add(-time.Hour))
+	if err != nil || len(evaluatedJobs) != 1 {
+		t.Fatalf("GetJobsEvaluatedSince failed: len=%d, err=%v", len(evaluatedJobs), err)
+	}
+
 	eligible, err := st.GetEligibleJobs(ctx, 10)
 	if err != nil || len(eligible) != 1 {
 		t.Fatalf("GetEligibleJobs failed: len=%d, err=%v", len(eligible), err)

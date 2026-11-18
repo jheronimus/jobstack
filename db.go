@@ -882,6 +882,28 @@ func (s *Store) GetUnevaluatedJobs(ctx context.Context, limit int) ([]Job, error
 	return jobs, rows.Err()
 }
 
+func (s *Store) GetJobsEvaluatedSince(ctx context.Context, since time.Time) ([]Job, error) {
+	query := jobSelectBase + `
+	WHERE j.evaluated_at >= ?
+	ORDER BY j.evaluated_at ASC;
+	`
+	rows, err := s.db.QueryContext(ctx, query, since.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, fmt.Errorf("query jobs evaluated since: %w", err)
+	}
+	defer rows.Close()
+
+	var jobs []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan job evaluated since: %w", err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, rows.Err()
+}
+
 func (s *Store) SaveJobEvaluations(ctx context.Context, evals []JobEval) error {
 	if len(evals) == 0 {
 		return nil
