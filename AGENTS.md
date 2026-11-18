@@ -32,7 +32,9 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 ## Directives & Gates
 
 ### DB Backup Directive
-When a change to jobstack involves changes to the project's DB, back it up using `task db:backup` (`mega-put` to MEGA `/jobstack-db`). After the backup is done and verified, do not write migration code, change the DB in-place.
+Run `task db:backup` (`mega-put` to MEGA `/jobstack-db`) BEFORE:
+- Any schema or DDL modifications. After backup is verified, do not write migration code, change the DB in-place.
+- Any manual SQL mutations (`UPDATE`, `DELETE`) or batch resets/reprocessing runs across historical ads and jobs.
 
 ### Validation gate
 Before proposing commits or reporting tasks as done, always run:
