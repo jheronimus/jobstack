@@ -522,13 +522,13 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 		"Оцени вакансию для кандидата.\n"+
 			"Целевой профиль (is_target_role = true):\n%s\n\n"+
 			"Правила заполнения:\n"+
-			"1. is_target_role: true, если роль и задачи соответствуют целевому профилю (Product, Marketing, Content, Growth, Digital/Tech).\n"+
-			"2. is_engineering: true, если позиция является инженерной разработкой ПО, тестированием (QA), DevOps или системным администрированием. Внимание: продуктовая аналитика, Product Data, SQL и Python для анализа НЕ считаются разработкой ПО.\n"+
-			"3. is_entry_level: true, если вакансия для стажеров, интернов или ассистентов без опыта.\n"+
-			"4. country: страна вакансии или компании (например: Россия, США, Кипр). По умолчанию 'Россия', если не указано иное.\n"+
-			"5. town: город вакансии (например: Москва, Санкт-Петербург, Казань).\n"+
-			"6. work_mode: remote (удаленка), hybrid (гибрид) или on-site (офис).\n"+
-			"7. fit_reason: одно краткое предложение на русском языке с объяснением соответствия или причины отказа.\n"+
+			"1. fit_reason: одно краткое предложение на русском языке с объяснением соответствия или причины отказа.\n"+
+			"2. is_target_role: true, если роль и задачи соответствуют целевому профилю (Product, Marketing, Content, Growth, Digital/Tech), иначе false.\n"+
+			"3. is_engineering: true, если позиция является инженерной разработкой ПО, тестированием (QA), DevOps или системным администрированием. Внимание: продуктовая аналитика, Product Data, SQL и Python для анализа НЕ считаются разработкой ПО.\n"+
+			"4. is_entry_level: true, если вакансия для стажеров, интернов или ассистентов без опыта.\n"+
+			"5. country: страна вакансии или компании (например: Россия, США, Кипр). По умолчанию 'Россия', если не указано иное.\n"+
+			"6. town: город вакансии (например: Москва, Санкт-Петербург, Казань).\n"+
+			"7. work_mode: remote (удаленка), hybrid (гибрид) или on-site (офис).\n"+
 			"Ответ строго в формате JSON по заданной схеме.",
 		lookFor,
 	)
@@ -550,7 +550,7 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 	}
 
 	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
-	jsonSchema := `{"type":"object","properties":{"is_target_role":{"type":"boolean"},"is_engineering":{"type":"boolean"},"is_entry_level":{"type":"boolean"},"country":{"type":"string"},"town":{"type":"string"},"work_mode":{"type":"string"},"fit_reason":{"type":"string"}},"required":["is_target_role","is_engineering","is_entry_level","country","town","work_mode","fit_reason"]}`
+	jsonSchema := `{"type":"object","properties":{"fit_reason":{"type":"string"},"is_target_role":{"type":"boolean"},"is_engineering":{"type":"boolean"},"is_entry_level":{"type":"boolean"},"country":{"type":"string"},"town":{"type":"string"},"work_mode":{"type":"string"}},"required":["fit_reason","is_target_role","is_engineering","is_entry_level","country","town","work_mode"]}`
 
 	resp, err := Prompt(ctx, st, Request{
 		Type:        TypeJSON,
