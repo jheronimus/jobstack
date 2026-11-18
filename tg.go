@@ -1757,6 +1757,11 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 				body = v.Text
 			}
 
+			subTGID := tgID
+			if subTGID != "" {
+				subTGID = fmt.Sprintf("%s#%d", tgID, idx+1)
+			}
+
 			job := Job{
 				AdsID:     subID,
 				Title:     extracted.Title,
@@ -1764,7 +1769,7 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 				WorkMode:  extracted.WorkMode,
 				Salary:    "",
 				Body:      body,
-				TGID:      tgID,
+				TGID:      subTGID,
 				Source:    "telegram",
 				ExtraURLs: v.URL,
 			}
@@ -1787,10 +1792,41 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 			job.FitReason = eval.FitReason
 			job.EvaluatedAt = &eval.EvaluatedAt
 
-			if err := e.st.SaveJob(ctx, job); err == nil {
-				if job.IsEligible {
-					saved++
-				}
+			now := time.Now().UTC()
+			subPost := Post{
+				ID:        subID,
+				ChannelID: post.ChannelID,
+				Channel:   post.Channel,
+				Category:  post.Category,
+				MessageID: post.MessageID,
+				Text:      v.Text,
+				Date:      post.Date,
+				URL:       v.URL,
+			}
+			if subPost.URL == "" {
+				subPost.URL = post.URL
+			}
+			subBytes, _ := json.Marshal(subPost)
+			subAd := RawAd{
+				ID:          subID,
+				Fingerprint: subID,
+				Source:      "telegram",
+				TGID:        subTGID,
+				Category:    post.Category,
+				Payload:     string(subBytes),
+				PublishedAt: post.Date,
+				ProcessedAt: &now,
+			}
+			if _, err := e.st.SaveRawAds(ctx, []RawAd{subAd}); err != nil {
+				return 0, fmt.Errorf("save raw sub-ad %d: %w", idx+1, err)
+			}
+
+			if err := e.st.SaveJob(ctx, job); err != nil {
+				slog.Error("failed to save digest job", "sub_id", subID, "error", err)
+				return 0, fmt.Errorf("save digest job %s: %w", subID, err)
+			}
+			if job.IsEligible {
+				saved++
 			}
 		}
 		_ = e.st.MarkAdProcessed(ctx, post.ID)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -459,5 +460,93 @@ func TestTGEngine_ReprocessPending(t *testing.T) {
 	}
 	if len(pending) != 0 {
 		t.Fatalf("expected 0 pending ads, got %d", len(pending))
+	}
+}
+
+func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/systemone" || r.URL.Path == "/decide" {
+			_, _ = w.Write([]byte(`{"model":"laya","answers":{"is_job":{"type":"noul","noul":0.85}}}`))
+			return
+		}
+
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		messages, _ := req["messages"].([]any)
+		lastContent := ""
+		if len(messages) > 0 {
+			if m, ok := messages[len(messages)-1].(map[string]any); ok {
+				lastContent, _ = m["content"].(string)
+			}
+		}
+
+		var content string
+		if strings.Contains(lastContent, "Раздели этот дайджест") {
+			content = `{"vacancies":[{"title":"Product Lead","text":"Ищем Product Lead в Яндекс, Москва. Удаленка.","url":"https://hh.ru/123"}]}`
+		} else if strings.Contains(lastContent, "Оцени эту вакансию") {
+			content = `{"is_target_role":true,"is_engineering":false,"is_entry_level":false,"country":"Россия","town":"Москва","work_mode":"remote","fit_reason":"Целевая роль"}`
+		} else {
+			content = `{"is_job":true,"title":"Product Lead","company":"Яндекс","work_mode":"remote","country":"Россия","town":"Москва","summary":"Руководство продуктом"}`
+		}
+
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": content}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+	_ = st.SetSetting(ctx, "llmd_endpoint", srv.URL)
+
+	eng := NewTGEngine(st, t.TempDir())
+	post := Post{
+		ID:        "tg:999:1",
+		ChannelID: 999,
+		Channel:   "digest_chan",
+		MessageID: 1,
+		Date:      time.Now().UTC(),
+		Text:      "Дайджест вакансий недели:\n1. Product Lead: https://hh.ru/123\n2. Data Analyst: https://hh.ru/456\n3. Marketer: https://hh.ru/789",
+	}
+
+	saved, err := eng.processPost(ctx, post)
+	if err != nil {
+		t.Fatalf("processPost failed: %v", err)
+	}
+	if saved != 1 {
+		t.Fatalf("expected 1 saved job, got %d", saved)
+	}
+
+	// Verify subID in jobs table without foreign key violation
+	job, err := st.GetJobByAdsID(ctx, "tg:999:1#1")
+	if err != nil || job == nil {
+		t.Fatalf("GetJobByAdsID(tg:999:1#1) failed: %v", err)
+	}
+	if job.Title != "Product Lead" || !job.IsEligible {
+		t.Fatalf("unexpected job data: %+v", job)
+	}
+
+	// Verify sub-ad in ads table
+	var subAdCount int
+	err = st.DB().QueryRowContext(ctx, "SELECT count(*) FROM ads WHERE id = 'tg:999:1#1' AND processed_at IS NOT NULL").Scan(&subAdCount)
+	if err != nil || subAdCount != 1 {
+		t.Fatalf("expected sub-ad in ads table, got count=%d, err=%v", subAdCount, err)
+	}
+
+	// Verify parent ad is marked processed
+	var parentProcessed int
+	err = st.DB().QueryRowContext(ctx, "SELECT count(*) FROM ads WHERE id = 'tg:999:1' AND processed_at IS NOT NULL").Scan(&parentProcessed)
+	if err != nil || parentProcessed != 1 {
+		t.Fatalf("expected parent ad to be processed, got count=%d, err=%v", parentProcessed, err)
 	}
 }
