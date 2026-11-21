@@ -30,8 +30,9 @@ var (
 	resumeIDRe        = regexp.MustCompile(`data-qa-id="([^"]+)"`)
 	actionableBtnRe   = regexp.MustCompile(`data-qa="resume-update-button"|Поднять в поиске`)
 	vacancyLinkRegex  = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
-	jsonLDScriptRegex = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	brTagRegex        = regexp.MustCompile(`(?i)<br\s*/?>`)
+	jsonLDScriptRegex    = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
+	htmlScriptStyleRegex = regexp.MustCompile(`(?is)<(?:script|style|svg|noscript)[^>]*>.*?</(?:script|style|svg|noscript)>`)
+	brTagRegex           = regexp.MustCompile(`(?i)<br\s*/?>`)
 	pCloseRegex       = regexp.MustCompile(`(?i)</p>`)
 	liTagRegex        = regexp.MustCompile(`(?i)<li[^>]*>`)
 	htmlTagRegex      = regexp.MustCompile(`<[^>]*>`)
@@ -645,7 +646,8 @@ func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 
 // CleanHTML strips HTML tags, unescapes entities, and normalizes line breaks.
 func CleanHTML(raw string) string {
-	s := brTagRegex.ReplaceAllString(raw, "\n")
+	s := htmlScriptStyleRegex.ReplaceAllString(raw, " ")
+	s = brTagRegex.ReplaceAllString(s, "\n")
 	s = pCloseRegex.ReplaceAllString(s, "\n\n")
 	s = liTagRegex.ReplaceAllString(s, "\n• ")
 	s = htmlTagRegex.ReplaceAllString(s, " ")
@@ -768,24 +770,9 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 		Source:   "headhunter",
 	}
 
-	eval, err := EvaluateJob(ctx, e.st, job)
-	if err != nil {
+	if err := EvaluateJob(ctx, e.st, &job); err != nil {
 		return 0, fmt.Errorf("evaluate job: %w", err)
 	}
-	if eval == nil {
-		_ = e.st.MarkAdProcessed(ctx, adID)
-		return 0, nil
-	}
-
-	job.Country = eval.Country
-	job.Town = eval.Town
-	job.WorkMode = eval.WorkMode
-	job.IsTargetRole = eval.IsTargetRole
-	job.IsEngineering = eval.IsEngineering
-	job.IsEntryLevel = eval.IsEntryLevel
-	job.IsEligible = eval.IsEligible
-	job.FitReason = eval.FitReason
-	job.EvaluatedAt = &eval.EvaluatedAt
 
 	if err := e.st.SaveJob(ctx, job); err != nil {
 		return 0, fmt.Errorf("save job: %w", err)

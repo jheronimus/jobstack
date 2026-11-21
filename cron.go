@@ -158,15 +158,24 @@ func (s *Scheduler) isDue(now time.Time, targetHHMM string, lastScheduledRunAt *
 	return IsTimeToRunDigest(now, targetHHMM, lastScheduledRunAt)
 }
 
-// IsTimeToRunDigest tests whether the current GMT+3 time is at or past targetHHMM and hasn't already run today.
-func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *time.Time) bool {
-	parts := strings.Split(targetHHMM, ":")
+// ParseScheduleHHMM parses an "HH:MM" schedule string into hour and minute.
+func ParseScheduleHHMM(hhmm string) (int, int, error) {
+	parts := strings.Split(strings.TrimSpace(hhmm), ":")
 	if len(parts) != 2 {
-		return false
+		return 0, 0, fmt.Errorf("invalid schedule format %q, expected HH:MM", hhmm)
 	}
 	targetHour, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
 	targetMin, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if err1 != nil || err2 != nil {
+	if err1 != nil || err2 != nil || targetHour < 0 || targetHour > 23 || targetMin < 0 || targetMin > 59 {
+		return 0, 0, fmt.Errorf("invalid time in schedule %q", hhmm)
+	}
+	return targetHour, targetMin, nil
+}
+
+// IsTimeToRunDigest tests whether the current GMT+3 time is at or past targetHHMM and hasn't already run today.
+func IsTimeToRunDigest(now time.Time, targetHHMM string, lastScheduledRunAt *time.Time) bool {
+	targetHour, targetMin, err := ParseScheduleHHMM(targetHHMM)
+	if err != nil {
 		return false
 	}
 

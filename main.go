@@ -79,28 +79,6 @@ func ResolveChannelIDs(ctx context.Context, st *Store, spec string) ([]int64, er
 	return ids, nil
 }
 
-// JobCLIItem represents a job ad serialized for CLI and AI agent consumers.
-type JobCLIItem struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Company     string `json:"company"`
-	Location    string `json:"location,omitempty"`
-	WorkMode    string `json:"work_mode,omitempty"`
-	Salary      string `json:"salary,omitempty"`
-	URL         string `json:"url"`
-	SourceTGURL string `json:"source_tg_url,omitempty"`
-	FitReason   string `json:"fit_reason,omitempty"`
-	Description string `json:"description"`
-}
-
-// DigestCLIItem represents a digest entry serialized for CLI and AI agent consumers.
-type DigestCLIItem struct {
-	ID        int64     `json:"id"`
-	Text      string    `json:"text"`
-	Status    string    `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 func main() {
 	statusFlag := flag.Bool("status", false, "Print database stats and exit")
 	digestFlag := flag.Bool("digest", false, "Trigger one-off digest pipeline execution and exit")
@@ -211,24 +189,9 @@ func main() {
 			slog.Error("failed to fetch eligible jobs", "error", err)
 			os.Exit(1)
 		}
-		items := make([]JobCLIItem, 0, len(jobs))
-		for _, j := range jobs {
-			items = append(items, JobCLIItem{
-				ID:          j.AdsID,
-				Title:       j.Title,
-				Company:     j.Employer,
-				Location:    j.Location,
-				WorkMode:    j.WorkMode,
-				Salary:      j.Salary,
-				URL:         j.PrimaryURL(),
-				SourceTGURL: j.SecondaryTGURL(),
-				FitReason:   j.FitReason,
-				Description: j.Body,
-			})
-		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(items)
+		_ = enc.Encode(jobs)
 		return
 	}
 
@@ -243,21 +206,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "job with id %q not found\n", id)
 			os.Exit(1)
 		}
-		item := JobCLIItem{
-			ID:          job.AdsID,
-			Title:       job.Title,
-			Company:     job.Employer,
-			Location:    job.Location,
-			WorkMode:    job.WorkMode,
-			Salary:      job.Salary,
-			URL:         job.PrimaryURL(),
-			SourceTGURL: job.SecondaryTGURL(),
-			FitReason:   job.FitReason,
-			Description: job.Body,
-		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(item)
+		_ = enc.Encode(job)
 		return
 	}
 
@@ -271,49 +222,36 @@ func main() {
 			fmt.Println("null")
 			return
 		}
-		item := DigestCLIItem{
-			ID:        d.ID,
-			Text:      d.DigestText,
-			Status:    d.Status,
-			CreatedAt: d.CreatedAt,
-		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(item)
+		_ = enc.Encode(d)
 		return
 	}
 
 	if *searchHHFlag != "" {
 		cookies, _ := st.GetSetting(ctx, "hh_cookies")
 		client := NewHHClient(cookies)
-		jobs, err := client.Search(ctx, *searchHHFlag, 20)
+		vacancies, err := client.Search(ctx, *searchHHFlag, 20)
 		if err != nil {
 			slog.Error("search failed", "error", err)
 			os.Exit(1)
 		}
-		var items []JobCLIItem
-		for _, j := range jobs {
-			salStr := ""
-			if j.SalaryMin > 0 && j.SalaryMax > 0 {
-				salStr = fmt.Sprintf("%d – %d %s", j.SalaryMin, j.SalaryMax, j.SalaryCurrency)
-			} else if j.SalaryMin > 0 {
-				salStr = fmt.Sprintf("от %d %s", j.SalaryMin, j.SalaryCurrency)
-			} else if j.SalaryMax > 0 {
-				salStr = fmt.Sprintf("до %d %s", j.SalaryMax, j.SalaryCurrency)
-			}
-			items = append(items, JobCLIItem{
-				ID:          "hh:" + j.ID,
-				Title:       j.Title,
-				Company:     j.Employer,
-				Location:    j.Location,
-				Salary:      salStr,
-				URL:         j.URL,
-				Description: j.Description,
+		var jobs []Job
+		for _, v := range vacancies {
+			jobs = append(jobs, Job{
+				AdsID:    "hh:" + v.ID,
+				Title:    v.Title,
+				Employer: v.Employer,
+				Location: v.Location,
+				Salary:   formatSalary(v.SalaryMin, v.SalaryMax, v.SalaryCurrency),
+				Body:     CleanHTML(v.Description),
+				HHID:     v.ID,
+				Source:   "headhunter",
 			})
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(items)
+		_ = enc.Encode(jobs)
 		return
 	}
 
@@ -481,20 +419,10 @@ func main() {
 		slog.Info("re-evaluating jobs", "count", len(jobs))
 		updated := 0
 		for idx, job := range jobs {
-			eval, err := EvaluateJob(ctx, st, job)
-			if err != nil {
+			if err := EvaluateJob(ctx, st, &job); err != nil {
 				slog.Warn("evaluate job failed", "ads_id", job.AdsID, "error", err)
 				continue
 			}
-			job.Country = eval.Country
-			job.Town = eval.Town
-			job.WorkMode = eval.WorkMode
-			job.IsTargetRole = eval.IsTargetRole
-			job.IsEngineering = eval.IsEngineering
-			job.IsEntryLevel = eval.IsEntryLevel
-			job.IsEligible = eval.IsEligible
-			job.FitReason = eval.FitReason
-			job.EvaluatedAt = &eval.EvaluatedAt
 			if err := st.SaveJob(ctx, job); err != nil {
 				slog.Warn("save re-evaluated job failed", "ads_id", job.AdsID, "error", err)
 				continue

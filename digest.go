@@ -3,12 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
-	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -251,8 +248,9 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 	digestCtx, cancelDigest := context.WithTimeout(ctx, 60*time.Second)
 	defer cancelDigest()
 
+	client := NewTGClientWithBaseURL(botBaseURL, botToken, chatID)
 	for i, chunk := range chunks {
-		if err := sendTelegramBotMessage(digestCtx, botBaseURL, botToken, chatID, chunk); err != nil {
+		if err := client.Send(digestCtx, chunk); err != nil {
 			return len(eligibleJobs), fmt.Errorf("send digest chunk %d: %w", i+1, err)
 		}
 	}
@@ -260,43 +258,6 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 	_ = st.UpdateDigestStatus(ctx, digestID, "delivered")
 	slog.Info("daily digest delivered", "digest_id", digestID, "jobs_count", len(eligibleJobs), "chunks", len(chunks))
 	return len(eligibleJobs), nil
-}
-
-// sendTelegramBotMessage sends an HTML formatted message via Telegram Bot API.
-func sendTelegramBotMessage(ctx context.Context, baseURL, botToken string, chatID int64, text string) error {
-	if baseURL == "" {
-		baseURL = "https://api.telegram.org"
-	}
-	url := fmt.Sprintf("%s/bot%s/sendMessage", strings.TrimRight(baseURL, "/"), botToken)
-
-	payload := map[string]any{
-		"chat_id":    chatID,
-		"text":       text,
-		"parse_mode": "HTML",
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal telegram message: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("create telegram request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("telegram send request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("telegram returned status %d: %s", resp.StatusCode, string(respBody))
-	}
-	return nil
 }
 
 // IsJobDelivered checks whether the given job has already been included in a recent digest.

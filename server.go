@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -741,13 +740,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 }
 
 func calculateHoursUntil(now time.Time, scheduleHHMM string) int {
-	parts := strings.Split(scheduleHHMM, ":")
-	if len(parts) != 2 {
-		return 4
-	}
-	targetHour, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
-	targetMin, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if err1 != nil || err2 != nil {
+	targetHour, targetMin, err := ParseScheduleHHMM(scheduleHHMM)
+	if err != nil {
 		return 4
 	}
 

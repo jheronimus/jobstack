@@ -817,30 +817,7 @@ func (s *Store) GetEligibleJobs(ctx context.Context, limit int) ([]Job, error) {
 }
 
 func (s *Store) GetJobsSince(ctx context.Context, since *time.Time, limit int) ([]Job, error) {
-	query := jobSelectBase
-	var args []any
-	if since != nil {
-		query += " WHERE a.published_at >= ?"
-		args = append(args, since.UTC().Format(time.RFC3339))
-	}
-	query += " ORDER BY (j.evaluated_at IS NOT NULL) DESC, a.published_at ASC LIMIT ?;"
-	args = append(args, limit)
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query jobs since: %w", err)
-	}
-	defer rows.Close()
-
-	var jobs []Job
-	for rows.Next() {
-		j, err := scanJob(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan job since: %w", err)
-		}
-		jobs = append(jobs, j)
-	}
-	return jobs, rows.Err()
+	return s.getJobsBetween(ctx, since, nil, nil, limit)
 }
 
 func (s *Store) GetJobsBetween(ctx context.Context, since, until *time.Time, limit int) ([]Job, error) {

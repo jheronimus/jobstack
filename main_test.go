@@ -36,54 +36,53 @@ func TestJobsFlagValue(t *testing.T) {
 	}
 }
 
-func TestCLIItemSerialization(t *testing.T) {
-	item := JobCLIItem{
-		ID:          "hh:12345",
+func TestJobSerialization(t *testing.T) {
+	job := Job{
+		AdsID:       "hh:12345",
 		Title:       "Product Manager",
-		Company:     "Acme",
+		Employer:    "Acme",
 		Location:    "Moscow",
 		WorkMode:    "remote",
 		Salary:      "300 000 ₽",
-		URL:         "https://hh.ru/vacancy/12345",
-		SourceTGURL: "https://t.me/jobs/1",
 		FitReason:   "Matches criteria",
-		Description: "Job description",
+		Body:        "Job description",
+		HHID:        "12345",
 	}
 
-	data, err := json.Marshal(item)
+	data, err := json.Marshal(job)
 	if err != nil {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	var parsed JobCLIItem
+	var parsed Job
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("unmarshal error: %v", err)
 	}
-	if parsed.ID != item.ID || parsed.Title != item.Title || parsed.Salary != item.Salary {
-		t.Errorf("mismatch in deserialized item: %+v", parsed)
+	if parsed.AdsID != job.AdsID || parsed.Title != job.Title || parsed.Salary != job.Salary {
+		t.Errorf("mismatch in deserialized job: %+v", parsed)
 	}
 }
 
-func TestDigestCLISerialization(t *testing.T) {
+func TestDigestSerialization(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	item := DigestCLIItem{
-		ID:        42,
-		Text:      "<b>Digest</b>",
-		Status:    "delivered",
-		CreatedAt: now,
+	d := Digest{
+		ID:         42,
+		DigestText: "<b>Digest</b>",
+		Status:     "delivered",
+		CreatedAt:  now,
 	}
 
-	data, err := json.Marshal(item)
+	data, err := json.Marshal(d)
 	if err != nil {
 		t.Fatalf("marshal error: %v", err)
 	}
 
-	var parsed DigestCLIItem
+	var parsed Digest
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("unmarshal error: %v", err)
 	}
-	if parsed.ID != item.ID || parsed.Text != item.Text || parsed.Status != item.Status {
-		t.Errorf("mismatch in deserialized item: %+v", parsed)
+	if parsed.ID != d.ID || parsed.DigestText != d.DigestText || parsed.Status != d.Status {
+		t.Errorf("mismatch in deserialized digest: %+v", parsed)
 	}
 }
 

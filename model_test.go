@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -68,10 +69,28 @@ func TestURLs(t *testing.T) {
 		HHID:  "12345",
 		TGID:  "-100123456:789",
 	}
+	if job.HHURL() != "https://hh.ru/vacancy/12345" {
+		t.Errorf("unexpected HH URL: %s", job.HHURL())
+	}
+	if job.TGURL() != "https://t.me/c/123456/789" {
+		t.Errorf("unexpected TG URL: %s", job.TGURL())
+	}
 	if job.PrimaryURL() != "https://hh.ru/vacancy/12345" {
 		t.Errorf("unexpected primary URL: %s", job.PrimaryURL())
 	}
 	if job.SecondaryTGURL() != "https://t.me/c/123456/789" {
 		t.Errorf("unexpected secondary TG URL: %s", job.SecondaryTGURL())
+	}
+
+	data, err := job.MarshalJSON()
+	if err != nil {
+		t.Fatalf("marshal error: %v", err)
+	}
+	jsonStr := string(data)
+	if !strings.Contains(jsonStr, `"hh_url":"https://hh.ru/vacancy/12345"`) {
+		t.Errorf("expected hh_url in json, got: %s", jsonStr)
+	}
+	if !strings.Contains(jsonStr, `"tg_url":"https://t.me/c/123456/789"`) {
+		t.Errorf("expected tg_url in json, got: %s", jsonStr)
 	}
 }

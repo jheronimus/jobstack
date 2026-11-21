@@ -196,3 +196,21 @@ func TestScheduler_DeliversPendingDigestOnRecovery(t *testing.T) {
 		t.Errorf("expected status 'delivered', got %q", lastDigest.Status)
 	}
 }
+
+func TestParseScheduleHHMM(t *testing.T) {
+	h, m, err := ParseScheduleHHMM("11:30")
+	if err != nil || h != 11 || m != 30 {
+		t.Fatalf("ParseScheduleHHMM('11:30') = (%d, %d, %v), want (11, 30, nil)", h, m, err)
+	}
+
+	h, m, err = ParseScheduleHHMM(" 09:05 ")
+	if err != nil || h != 9 || m != 5 {
+		t.Fatalf("ParseScheduleHHMM(' 09:05 ') = (%d, %d, %v), want (9, 5, nil)", h, m, err)
+	}
+
+	for _, bad := range []string{"", "invalid", "25:00", "12:60", "12", "12:34:56"} {
+		if _, _, err := ParseScheduleHHMM(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}

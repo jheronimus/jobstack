@@ -63,15 +63,14 @@ func TestLLM_EvaluateJob(t *testing.T) {
 		Body:     "Lead the team",
 	}
 
-	eval, err := EvaluateJob(ctx, st, job)
-	if err != nil {
+	if err := EvaluateJob(ctx, st, &job); err != nil {
 		t.Fatalf("EvaluateJob failed: %v", err)
 	}
-	if !eval.IsEligible {
-		t.Fatalf("expected eligible job, got %+v", eval)
+	if !job.IsEligible {
+		t.Fatalf("expected eligible job, got %+v", job)
 	}
-	if eval.Country != "Россия" || eval.Town != "Москва" {
-		t.Fatalf("unexpected country/town: %s/%s", eval.Country, eval.Town)
+	if job.Country != "Россия" || job.Town != "Москва" {
+		t.Fatalf("unexpected country/town: %s/%s", job.Country, job.Town)
 	}
 }
 
@@ -112,12 +111,11 @@ func TestLLM_EvaluateJob_DropForeign(t *testing.T) {
 		Body:     "Lead marketing globally",
 	}
 
-	eval, err := EvaluateJob(ctx, st, job)
-	if err != nil {
+	if err := EvaluateJob(ctx, st, &job); err != nil {
 		t.Fatalf("EvaluateJob failed: %v", err)
 	}
-	if eval.IsEligible {
-		t.Fatalf("expected ineligible foreign job, got eligible: %+v", eval)
+	if job.IsEligible {
+		t.Fatalf("expected ineligible foreign job, got eligible: %+v", job)
 	}
 }
 

@@ -92,7 +92,6 @@ var (
 		`/[a-z0-9_-]+/jobs?/` +
 		`)`)
 
-	htmlScriptStyleRegex = regexp.MustCompile(`(?is)<(?:script|style|svg|noscript)[^>]*>.*?</(?:script|style|svg|noscript)>`)
 	metaDescRegex        = regexp.MustCompile(`(?i)<meta\s+[^>]*(?:name|property)=["'](?:og:description|description)["'][^>]*content=["']([^"']*)["']`)
 	metaDescAltRegex     = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']*)["'][^>]*(?:name|property)=["'](?:og:description|description)["']`)
 )
@@ -308,7 +307,7 @@ func ScrapeWebText(ctx context.Context, targetURL string) (string, error) {
 	}
 	body := string(bodyBytes)
 
-	text := extractReadableHTML(body)
+	text := CleanHTML(body)
 
 	if len([]rune(text)) < 50 {
 		if meta := extractMetaDescription(body); meta != "" {
@@ -422,6 +421,27 @@ func FindSession(configDir string) string {
 	return ""
 }
 
+
+func (c *TGClient) newTelegramClient(ctx context.Context) (*telegram.Client, error) {
+	storage, err := c.buildSessionStorage(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load session storage: %w", err)
+	}
+
+	appID := c.AppID
+	if appID == 0 {
+		appID = DefaultAppID
+	}
+	appHash := c.AppHash
+	if appHash == "" {
+		appHash = DefaultAppHash
+	}
+
+	return telegram.NewClient(appID, appHash, telegram.Options{
+		SessionStorage: storage,
+	}), nil
+}
+
 // Credentials returns the Telegram app ID and hash.
 func Credentials(storedID, storedHash string) (int, string) {
 	appID, _ := strconv.Atoi(os.Getenv("TG_API_ID"))
@@ -447,23 +467,10 @@ func (c *TGClient) Auth(ctx context.Context) error {
 		return errors.New("telegram session file does not exist or is empty")
 	}
 
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return fmt.Errorf("load session storage: %w", err)
 	}
-
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -497,23 +504,10 @@ func (c *TGClient) FetchDialogs(ctx context.Context) ([]DialogInfo, error) {
 		return nil, errors.New("cannot fetch telegram dialogs: session path not configured")
 	}
 
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 
 	var result []DialogInfo
 	runCtx, cancel := context.WithCancel(ctx)
@@ -630,22 +624,10 @@ func (c *TGClient) FetchDialogs(ctx context.Context) ([]DialogInfo, error) {
 
 // LeaveChannel leaves a channel or supergroup by channel ID and access hash.
 func (c *TGClient) LeaveChannel(ctx context.Context, channelID int64, accessHash int64) error {
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return err
 	}
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -671,22 +653,10 @@ func (c *TGClient) JoinInvite(ctx context.Context, invite string) (string, error
 		return "", fmt.Errorf("invalid invite link or hash: %q", invite)
 	}
 
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return "", err
 	}
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 
 	var title string
 	var peer gotd.InputPeerClass
@@ -780,22 +750,10 @@ func (c *TGClient) JoinUsername(ctx context.Context, target string) (string, err
 		return "", fmt.Errorf("invalid public channel username or link: %q", target)
 	}
 
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return "", err
 	}
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 
 	var title string
 	runCtx, cancel := context.WithCancel(ctx)
@@ -888,22 +846,10 @@ func MuteUntilForever() int {
 
 // MuteChannel disables notifications for a channel or group by ID and access hash.
 func (c *TGClient) MuteChannel(ctx context.Context, channelID int64, accessHash int64) error {
-	storage, err := c.buildSessionStorage(ctx)
+	client, err := c.newTelegramClient(ctx)
 	if err != nil {
 		return err
 	}
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
-	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -952,12 +898,11 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 		return nil, nil, errors.New("cannot fetch telegram posts: session path not configured")
 	}
 
-	var watermarks map[int64]int64
+	var (
+		watermarks map[int64]int64
+		err        error
+	)
 
-	storage, err := c.buildSessionStorage(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	if wm != nil {
 		watermarks, err = wm.LastMessageIDs(ctx)
 		if err != nil {
@@ -965,18 +910,10 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 		}
 	}
 
-	appID := c.AppID
-	if appID == 0 {
-		appID = DefaultAppID
+	client, err := c.newTelegramClient(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
-	appHash := c.AppHash
-	if appHash == "" {
-		appHash = DefaultAppHash
-	}
-
-	client := telegram.NewClient(appID, appHash, telegram.Options{
-		SessionStorage: storage,
-	})
 
 	var posts []Post
 	cursors := make(map[int64]int64)
@@ -1739,23 +1676,9 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 				ExtraURLs: v.URL,
 			}
 
-			eval, err := EvaluateJob(ctx, e.st, job)
-			if err != nil {
+			if err := EvaluateJob(ctx, e.st, &job); err != nil {
 				return 0, fmt.Errorf("evaluate vacancy %d: %w", idx+1, err)
 			}
-			if eval == nil {
-				continue
-			}
-
-			job.Country = eval.Country
-			job.Town = eval.Town
-			job.WorkMode = eval.WorkMode
-			job.IsTargetRole = eval.IsTargetRole
-			job.IsEngineering = eval.IsEngineering
-			job.IsEntryLevel = eval.IsEntryLevel
-			job.IsEligible = eval.IsEligible
-			job.FitReason = eval.FitReason
-			job.EvaluatedAt = &eval.EvaluatedAt
 
 			now := time.Now().UTC()
 			subPost := Post{
@@ -1837,24 +1760,9 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 		ExtraURLs: extURL,
 	}
 
-	eval, err := EvaluateJob(ctx, e.st, job)
-	if err != nil {
+	if err := EvaluateJob(ctx, e.st, &job); err != nil {
 		return 0, fmt.Errorf("evaluate job: %w", err)
 	}
-	if eval == nil {
-		_ = e.st.MarkAdProcessed(ctx, post.ID)
-		return 0, nil
-	}
-
-	job.Country = eval.Country
-	job.Town = eval.Town
-	job.WorkMode = eval.WorkMode
-	job.IsTargetRole = eval.IsTargetRole
-	job.IsEngineering = eval.IsEngineering
-	job.IsEntryLevel = eval.IsEntryLevel
-	job.IsEligible = eval.IsEligible
-	job.FitReason = eval.FitReason
-	job.EvaluatedAt = &eval.EvaluatedAt
 
 	if err := e.st.SaveJob(ctx, job); err != nil {
 		return 0, fmt.Errorf("save job: %w", err)

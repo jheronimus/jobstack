@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -96,21 +97,34 @@ func (j *Job) ExtraURLList() []string {
 	return res
 }
 
-// PrimaryURL returns the main web link for the job.
-func (j *Job) PrimaryURL() string {
+// HHURL returns the HeadHunter vacancy web link if available.
+func (j *Job) HHURL() string {
 	if j.HHID != "" {
 		return FormatHHURL(j.HHID)
 	}
-	if j.TGID != "" {
-		return FormatTGURL(j.TGID)
-	}
 	if after, ok := strings.CutPrefix(j.AdsID, "hh:"); ok {
 		return FormatHHURL(after)
+	}
+	return ""
+}
+
+// TGURL returns the Telegram post web link if available.
+func (j *Job) TGURL() string {
+	if j.TGID != "" {
+		return FormatTGURL(j.TGID)
 	}
 	if after, ok := strings.CutPrefix(j.AdsID, "tg:"); ok {
 		return FormatTGURL(after)
 	}
 	return ""
+}
+
+// PrimaryURL returns the main web link for the job (HH prioritized over TG).
+func (j *Job) PrimaryURL() string {
+	if u := j.HHURL(); u != "" {
+		return u
+	}
+	return j.TGURL()
 }
 
 // SecondaryTGURL returns auxiliary Telegram post link if a vacancy originated from TG with an HH link.
@@ -121,18 +135,18 @@ func (j *Job) SecondaryTGURL() string {
 	return ""
 }
 
-// JobEval represents classification and location evaluation results for a job.
-type JobEval struct {
-	AdsID         string    `json:"ads_id"`
-	IsTargetRole  bool      `json:"is_target_role"`
-	IsEngineering bool      `json:"is_engineering"`
-	IsEntryLevel  bool      `json:"is_entry_level"`
-	Country       string    `json:"country"`
-	Town          string    `json:"town"`
-	WorkMode      string    `json:"work_mode"`
-	IsEligible    bool      `json:"is_eligible"`
-	FitReason     string    `json:"fit_reason"`
-	EvaluatedAt   time.Time `json:"evaluated_at"`
+// MarshalJSON customizes Job JSON serialization to include computed hh_url and tg_url.
+func (j Job) MarshalJSON() ([]byte, error) {
+	type Alias Job
+	return json.Marshal(&struct {
+		Alias
+		HHURL string `json:"hh_url,omitempty"`
+		TGURL string `json:"tg_url,omitempty"`
+	}{
+		Alias: Alias(j),
+		HHURL: j.HHURL(),
+		TGURL: j.TGURL(),
+	})
 }
 
 // IsRussia returns true if the country string refers to the Russian Federation.

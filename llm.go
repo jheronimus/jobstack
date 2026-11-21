@@ -348,6 +348,14 @@ func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*R
 
 // --- Domain Inference Operations ---
 
+func cleanJSONResponse(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	return strings.TrimSpace(s)
+}
+
 // ExtractedJob holds normalized fields parsed by LLM from raw ad text.
 type ExtractedJob struct {
 	IsJob    bool   `json:"is_job"`
@@ -410,11 +418,8 @@ func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
 	var check struct {
 		IsJob bool `json:"is_job"`
 	}
-	clean := strings.TrimSpace(escResp.Text)
-	clean = strings.TrimPrefix(clean, "```json")
-	clean = strings.TrimPrefix(clean, "```")
-	clean = strings.TrimSuffix(clean, "```")
-	if err := json.Unmarshal([]byte(strings.TrimSpace(clean)), &check); err != nil {
+	clean := cleanJSONResponse(escResp.Text)
+	if err := json.Unmarshal([]byte(clean), &check); err != nil {
 		return false, fmt.Errorf("parse escalation response: %w", err)
 	}
 	return check.IsJob, nil
@@ -454,13 +459,9 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 		return nil, fmt.Errorf("extract job prompt: %w", err)
 	}
 
-	clean := strings.TrimSpace(resp.Text)
-	clean = strings.TrimPrefix(clean, "```json")
-	clean = strings.TrimPrefix(clean, "```")
-	clean = strings.TrimSuffix(clean, "```")
-
+	clean := cleanJSONResponse(resp.Text)
 	var extracted ExtractedJob
-	if err := json.Unmarshal([]byte(strings.TrimSpace(clean)), &extracted); err != nil {
+	if err := json.Unmarshal([]byte(clean), &extracted); err != nil {
 		return nil, fmt.Errorf("unmarshal extracted job: %w (raw: %s)", err, clean)
 	}
 
@@ -493,23 +494,20 @@ func SplitDigest(ctx context.Context, st *Store, rawText string) ([]DigestVacanc
 		return nil, fmt.Errorf("split digest prompt: %w", err)
 	}
 
-	cleanResp := strings.TrimSpace(resp.Text)
-	cleanResp = strings.TrimPrefix(cleanResp, "```json")
-	cleanResp = strings.TrimPrefix(cleanResp, "```")
-	cleanResp = strings.TrimSuffix(cleanResp, "```")
-
+	cleanResp := cleanJSONResponse(resp.Text)
 	var parsed struct {
 		Vacancies []DigestVacancy `json:"vacancies"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(cleanResp)), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(cleanResp), &parsed); err != nil {
 		return nil, fmt.Errorf("unmarshal split digest json: %w (raw: %s)", err, cleanResp)
 	}
 
 	return parsed.Vacancies, nil
 }
 
-// EvaluateJob performs System 2 evaluation of relevance, engineering role, entry level, location, and accessibility.
-func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
+// EvaluateJob performs System 2 evaluation of relevance, engineering role, entry level, location, and accessibility,
+// enriching the given Job in-place.
+func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 	lookFor, _ := st.GetSetting(ctx, "ai_look_for")
 	if strings.TrimSpace(lookFor) == "" {
 		lookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
@@ -543,7 +541,7 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 		"summary":   summary,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("marshal evaluate input: %w", err)
+		return fmt.Errorf("marshal evaluate input: %w", err)
 	}
 
 	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
@@ -557,13 +555,10 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 		Temperature: 0.1,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("evaluate job prompt: %w", err)
+		return fmt.Errorf("evaluate job prompt: %w", err)
 	}
 
-	cleanText := strings.TrimSpace(resp.Text)
-	cleanText = strings.TrimPrefix(cleanText, "```json")
-	cleanText = strings.TrimPrefix(cleanText, "```")
-	cleanText = strings.TrimSuffix(cleanText, "```")
+	cleanText := cleanJSONResponse(resp.Text)
 
 	var eval struct {
 		IsTargetRole  bool   `json:"is_target_role"`
@@ -574,8 +569,8 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 		WorkMode      string `json:"work_mode"`
 		FitReason     string `json:"fit_reason"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(cleanText)), &eval); err != nil {
-		return nil, fmt.Errorf("unmarshal evaluate json: %w (raw: %s)", err, cleanText)
+	if err := json.Unmarshal([]byte(cleanText), &eval); err != nil {
+		return fmt.Errorf("unmarshal evaluate json: %w (raw: %s)", err, cleanText)
 	}
 
 	// Consolidate location fields if provided in original Job
@@ -602,16 +597,15 @@ func EvaluateJob(ctx context.Context, st *Store, job Job) (*JobEval, error) {
 		fitReason = fmt.Sprintf("Локация не подходит: %s, %s (%s)", country, town, workMode)
 	}
 
-	return &JobEval{
-		AdsID:         job.AdsID,
-		IsTargetRole:  eval.IsTargetRole,
-		IsEngineering: eval.IsEngineering,
-		IsEntryLevel:  eval.IsEntryLevel,
-		Country:       country,
-		Town:          town,
-		WorkMode:      workMode,
-		IsEligible:    isEligible,
-		FitReason:     fitReason,
-		EvaluatedAt:   time.Now().UTC(),
-	}, nil
+	now := time.Now().UTC()
+	job.Country = country
+	job.Town = town
+	job.WorkMode = workMode
+	job.IsTargetRole = eval.IsTargetRole
+	job.IsEngineering = eval.IsEngineering
+	job.IsEntryLevel = eval.IsEntryLevel
+	job.IsEligible = isEligible
+	job.FitReason = fitReason
+	job.EvaluatedAt = &now
+	return nil
 }
