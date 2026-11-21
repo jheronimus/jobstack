@@ -740,10 +740,7 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 		return 0, fmt.Errorf("save raw ad: %w", err)
 	}
 
-	dup, _ := e.st.FindDuplicateJob(ctx, v.Title, v.Employer, 14)
-	if dup != nil {
-		_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, v.URL)
-		_ = e.st.MarkAdProcessed(ctx, adID)
+	if handled, _ := e.st.HandleDuplicate(ctx, adID, v.URL, v.Title, v.Employer, 14); handled {
 		return 0, nil
 	}
 

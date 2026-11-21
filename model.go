@@ -263,6 +263,19 @@ func CleanTextKey(s string) string {
 	return strings.Join(words, " ")
 }
 
+// MatchTitles checks if two job titles match after standard and space-collapsed normalization.
+func MatchTitles(t1, t2 string) bool {
+	c1 := CleanTextKey(t1)
+	c2 := CleanTextKey(t2)
+	if c1 == "" || c2 == "" {
+		return false
+	}
+	if c1 == c2 {
+		return true
+	}
+	return strings.ReplaceAll(c1, " ", "") == strings.ReplaceAll(c2, " ", "")
+}
+
 // CleanEmployerKey standardizes company names by dropping legal prefixes.
 func CleanEmployerKey(s string) string {
 	cleaned := CleanTextKey(s)
@@ -281,11 +294,16 @@ func MatchEmployers(e1, e2 string) bool {
 	if e1 == e2 {
 		return true
 	}
-	if len(e1) >= 4 && len(e2) >= 4 {
-		if strings.Contains(e1, e2) || strings.Contains(e2, e1) {
+	c1 := strings.ReplaceAll(e1, " ", "")
+	c2 := strings.ReplaceAll(e2, " ", "")
+	if c1 == c2 {
+		return true
+	}
+	if len(c1) >= 4 && len(c2) >= 4 {
+		if strings.Contains(c1, c2) || strings.Contains(c2, c1) {
 			return true
 		}
-		if strings.TrimSuffix(e1, "а") == strings.TrimSuffix(e2, "а") {
+		if strings.TrimSuffix(c1, "а") == strings.TrimSuffix(c2, "а") {
 			return true
 		}
 	}

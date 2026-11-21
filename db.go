@@ -1156,7 +1156,7 @@ func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, wi
 		cTitle := CleanTextKey(cand.Title)
 		cEmp := CleanEmployerKey(cand.Employer)
 
-		if cTitle == normTitle {
+		if MatchTitles(normTitle, cTitle) {
 			if normEmployer != "" && cEmp != "" {
 				if MatchEmployers(normEmployer, cEmp) {
 					return &cand, nil
@@ -1167,6 +1167,21 @@ func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, wi
 		}
 	}
 	return nil, nil
+}
+
+// HandleDuplicate checks if an existing job matches. If found, it attaches the new URL,
+// marks the incoming ad as processed, and reports true.
+func (s *Store) HandleDuplicate(ctx context.Context, adID, targetURL, title, employer string, windowDays int) (bool, error) {
+	dup, err := s.FindDuplicateJob(ctx, title, employer, windowDays)
+	if err != nil {
+		return false, err
+	}
+	if dup != nil {
+		_ = s.AttachDuplicateURL(ctx, dup.AdsID, targetURL)
+		_ = s.MarkAdProcessed(ctx, adID)
+		return true, nil
+	}
+	return false, nil
 }
 
 func (s *Store) AttachDuplicateURL(ctx context.Context, adsID, newURL string) error {
@@ -1237,7 +1252,7 @@ func (s *Store) DeduplicateJobs(ctx context.Context, windowDays int) (int, error
 		for k, c := range clusters {
 			cTitle := CleanTextKey(c.canonical.Title)
 			cEmp := CleanEmployerKey(c.canonical.Employer)
-			if tKey == cTitle {
+			if MatchTitles(tKey, cTitle) {
 				if (eKey != "" && cEmp != "" && MatchEmployers(eKey, cEmp)) || (eKey == "" || cEmp == "") {
 					matchFound = true
 					duplicatesToDelete = append(duplicatesToDelete, j.AdsID)

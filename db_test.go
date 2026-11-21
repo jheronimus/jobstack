@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -213,5 +214,72 @@ func TestGetChannelIDByUsername(t *testing.T) {
 	id, err = st.GetChannelIDByUsername(ctx, "unknown_channel")
 	if err != nil || id != 0 {
 		t.Fatalf("GetChannelIDByUsername(unknown) = (%d, %v), want (0, nil)", id, err)
+	}
+}
+
+func TestHandleDuplicate(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	ad1 := RawAd{
+		ID:          "tg:100:1",
+		Source:      "telegram",
+		TGID:        "100:1",
+		Payload:     `{"url":"https://t.me/c/100/1"}`,
+		PublishedAt: now,
+		ProcessedAt: &now,
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{ad1}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	job1 := Job{
+		AdsID:    "tg:100:1",
+		Title:    "Арт-директор",
+		Employer: "Т-Банк",
+		Body:     "Lead creative team",
+	}
+	if err := st.SaveJob(ctx, job1); err != nil {
+		t.Fatalf("SaveJob failed: %v", err)
+	}
+
+	// Ad 2 with slightly different hyphenation/spacing
+	ad2 := RawAd{
+		ID:          "tg:200:2",
+		Source:      "telegram",
+		TGID:        "200:2",
+		Payload:     `{"url":"https://t.me/c/200/2"}`,
+		PublishedAt: now,
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{ad2}); err != nil {
+		t.Fatalf("SaveRawAds ad2 failed: %v", err)
+	}
+
+	handled, err := st.HandleDuplicate(ctx, ad2.ID, "https://t.me/c/200/2", "АртДиректор", "ТБанк", 14)
+	if err != nil {
+		t.Fatalf("HandleDuplicate failed: %v", err)
+	}
+	if !handled {
+		t.Fatalf("expected duplicate to be handled")
+	}
+
+	// Verify ad2 was marked processed
+	savedAd2, err := st.GetRawAd(ctx, ad2.ID)
+	if err != nil || savedAd2 == nil || savedAd2.ProcessedAt == nil {
+		t.Fatalf("expected ad2 to be marked processed, got %+v", savedAd2)
+	}
+
+	// Verify extra URLs on job1
+	savedJob1, err := st.GetJobByAdsID(ctx, "tg:100:1")
+	if err != nil || savedJob1 == nil {
+		t.Fatalf("GetJobByAdsID failed: %v", err)
+	}
+	if !strings.Contains(savedJob1.ExtraURLs, "https://t.me/c/200/2") {
+		t.Errorf("expected extra_urls to contain ad2 URL, got %q", savedJob1.ExtraURLs)
 	}
 }

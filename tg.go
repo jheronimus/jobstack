@@ -1742,13 +1742,11 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 				continue
 			}
 
-			dup, _ := e.st.FindDuplicateJob(ctx, extracted.Title, extracted.Company, 14)
-			if dup != nil {
-				targetURL := v.URL
-				if targetURL == "" {
-					targetURL = post.URL
-				}
-				_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, targetURL)
+			targetURL := v.URL
+			if targetURL == "" {
+				targetURL = post.URL
+			}
+			if handled, _ := e.st.HandleDuplicate(ctx, subID, targetURL, extracted.Title, extracted.Company, 14); handled {
 				continue
 			}
 
@@ -1851,10 +1849,7 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 		return 0, nil
 	}
 
-	dup, _ := e.st.FindDuplicateJob(ctx, extracted.Title, extracted.Company, 14)
-	if dup != nil {
-		_ = e.st.AttachDuplicateURL(ctx, dup.AdsID, post.URL)
-		_ = e.st.MarkAdProcessed(ctx, post.ID)
+	if handled, _ := e.st.HandleDuplicate(ctx, post.ID, post.URL, extracted.Title, extracted.Company, 14); handled {
 		return 0, nil
 	}
 

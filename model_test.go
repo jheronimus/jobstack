@@ -39,8 +39,26 @@ func TestMatchEmployers(t *testing.T) {
 	if !MatchEmployers("Яндекс", "ООО Яндекс") && !MatchEmployers(CleanEmployerKey("ООО Яндекс"), CleanEmployerKey("Яндекс")) {
 		t.Errorf("expected clean employer match")
 	}
+	if !MatchEmployers(CleanEmployerKey("Т-Банк"), CleanEmployerKey("ТБанк")) {
+		t.Errorf("expected hyphenless employer match for Т-Банк vs ТБанк")
+	}
 	if MatchEmployers("Google", "Microsoft") {
 		t.Errorf("expected mismatch")
+	}
+}
+
+func TestMatchTitles(t *testing.T) {
+	if !MatchTitles("Арт-директор", "АртДиректор") {
+		t.Errorf("expected match for Арт-директор vs АртДиректор")
+	}
+	if !MatchTitles("Веб-дизайнер", "Вебдизайнер") {
+		t.Errorf("expected match for Веб-дизайнер vs Вебдизайнер")
+	}
+	if !MatchTitles("Product Manager", "product manager") {
+		t.Errorf("expected match for case differences")
+	}
+	if MatchTitles("Product Manager", "Project Manager") {
+		t.Errorf("expected mismatch for Product vs Project Manager")
 	}
 }
 
