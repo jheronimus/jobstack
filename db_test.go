@@ -288,3 +288,52 @@ func TestHandleDuplicate(t *testing.T) {
 		t.Errorf("expected extra_urls to contain ad2 URL, got %q", savedJob1.ExtraURLs)
 	}
 }
+
+func TestStore_ChannelState(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := st.InitSchema(ctx); err != nil {
+		t.Fatalf("InitSchema failed: %v", err)
+	}
+
+	// Insert channel metadata
+	if err := st.SaveChannelMetadata(ctx, 1001, "chan1", "Channel 1"); err != nil {
+		t.Fatalf("SaveChannelMetadata failed: %v", err)
+	}
+	if err := st.SaveChannelMetadata(ctx, 1002, "chan2", "Channel 2"); err != nil {
+		t.Fatalf("SaveChannelMetadata failed: %v", err)
+	}
+	if err := st.SaveChannelMetadata(ctx, 1003, "chan3", "Channel 3"); err != nil {
+		t.Fatalf("SaveChannelMetadata failed: %v", err)
+	}
+
+	count, err := st.CountDistinctTelegramChannels(ctx)
+	if err != nil || count != 3 {
+		t.Fatalf("expected 3 channels, got count=%d, err=%v", count, err)
+	}
+
+	// Prune keeping 1001 and 1003
+	if err := st.PruneChannelStateExcept(ctx, []int64{1001, 1003}); err != nil {
+		t.Fatalf("PruneChannelStateExcept failed: %v", err)
+	}
+
+	count, err = st.CountDistinctTelegramChannels(ctx)
+	if err != nil || count != 2 {
+		t.Fatalf("expected 2 channels after prune, got count=%d, err=%v", count, err)
+	}
+
+	// Delete single
+	if err := st.DeleteChannelState(ctx, 1001); err != nil {
+		t.Fatalf("DeleteChannelState failed: %v", err)
+	}
+
+	count, err = st.CountDistinctTelegramChannels(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("expected 1 channel after delete, got count=%d, err=%v", count, err)
+	}
+}

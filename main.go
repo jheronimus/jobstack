@@ -395,6 +395,7 @@ func main() {
 				slog.Error("failed to leave channel", "id", target.ID, "title", target.Title, "error", err)
 				os.Exit(1)
 			}
+			_ = st.DeleteChannelState(ctx, target.ID)
 			fmt.Printf("Successfully left: %s (ID: %d)\n", target.Title, target.ID)
 			return
 		}

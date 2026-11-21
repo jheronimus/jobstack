@@ -1089,6 +1089,18 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 			}
 		}
 
+		if len(channelIDs) == 0 && len(targets) > 0 {
+			if pruner, ok := wm.(interface {
+				PruneChannelStateExcept(ctx context.Context, keepIDs []int64) error
+			}); ok && wm != nil {
+				keepIDs := make([]int64, len(targets))
+				for i, t := range targets {
+					keepIDs[i] = t.ID
+				}
+				_ = pruner.PruneChannelStateExcept(ctx, keepIDs)
+			}
+		}
+
 		failedChannels := 0
 		for _, target := range targets {
 			select {

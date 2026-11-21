@@ -520,11 +520,7 @@ func (s *Store) CountAdsBySourceSince(ctx context.Context, source string, since 
 }
 
 func (s *Store) CountDistinctTelegramChannels(ctx context.Context) (int, error) {
-	const query = `
-	SELECT COUNT(DISTINCT SUBSTR(tg_id, 1, INSTR(tg_id, ':') - 1))
-	FROM ads
-	WHERE source = 'telegram' AND tg_id LIKE '%:%';
-	`
+	const query = "SELECT COUNT(*) FROM channel_state;"
 	var count int
 	err := s.db.QueryRowContext(ctx, query).Scan(&count)
 	return count, err
@@ -674,6 +670,29 @@ func (s *Store) GetLatestMessageID(ctx context.Context, channelID int64) (int64,
 		return 0, nil
 	}
 	return msgID, err
+}
+
+// PruneChannelStateExcept deletes records from channel_state whose channel_id is not in keepIDs.
+func (s *Store) PruneChannelStateExcept(ctx context.Context, keepIDs []int64) error {
+	if len(keepIDs) == 0 {
+		return nil
+	}
+	placeholders := make([]string, len(keepIDs))
+	args := make([]any, len(keepIDs))
+	for i, id := range keepIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf("DELETE FROM channel_state WHERE channel_id NOT IN (%s);", strings.Join(placeholders, ","))
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// DeleteChannelState removes a channel from channel_state.
+func (s *Store) DeleteChannelState(ctx context.Context, channelID int64) error {
+	const query = "DELETE FROM channel_state WHERE channel_id = ?;"
+	_, err := s.db.ExecContext(ctx, query, channelID)
+	return err
 }
 
 // --- Jobs Persistence & Queries ---

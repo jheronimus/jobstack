@@ -667,15 +667,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	tgChannelsCount := dbTGChannels
 	tgFoldersCount := dbTGFolders
 	tgChannelsRaw, _ := s.st.GetSetting(ctx, "telegram_channels")
-	if tgChannelsCount == 0 && tgChannelsRaw != "" {
-		var chList []any
-		if err := json.Unmarshal([]byte(tgChannelsRaw), &chList); err == nil && len(chList) > 0 {
-			tgChannelsCount = len(chList)
-		}
-	}
-	if tgChannelsCount == 0 {
-		tgChannelsCount = 14
-	}
 
 	sessionPath := FindSession(s.cfg.ConfigDir)
 
