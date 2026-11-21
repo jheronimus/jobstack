@@ -414,6 +414,16 @@ func (s *Store) AttachTGIDToHHAd(ctx context.Context, hhID, tgID string) error {
 	return err
 }
 
+// CountPendingRawAds returns the number of unprocessed raw ads.
+func (s *Store) CountPendingRawAds(ctx context.Context) (int, error) {
+	const query = `SELECT count(*) FROM ads WHERE processed_at IS NULL;`
+	var count int
+	if err := s.db.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count pending raw ads: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Store) GetPendingRawAds(ctx context.Context, limit int) ([]RawAd, error) {
 	const query = `
 	SELECT id, fingerprint, source, hh_id, tg_id, category, payload, published_at, processed_at

@@ -629,7 +629,7 @@ func printStatus(dataDir string) {
 	}
 	jobsCount, _ := st.CountJobs(ctx)
 	unrankedCount, _ := st.CountUnevaluatedJobs(ctx)
-	pending, _ := st.GetPendingRawAds(ctx, 5000)
+	pendingCount, _ := st.CountPendingRawAds(ctx)
 	fmt.Printf("Jobstack daemon status: ok (version: %s, configured settings: %d, pending ads: %d, normalized jobs: %d, unranked jobs: %d)\n",
-		version, len(settings), len(pending), jobsCount, unrankedCount)
+		version, len(settings), pendingCount, jobsCount, unrankedCount)
 }

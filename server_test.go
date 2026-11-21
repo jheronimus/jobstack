@@ -596,3 +596,37 @@ func TestServer_Dashboard_PendingAds(t *testing.T) {
 		t.Errorf("expected pending ad snippet in table")
 	}
 }
+
+func TestServer_StatusCaching(t *testing.T) {
+	st := setupServerTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := NewServer(st, ServerConfig{
+		ConfigDir: t.TempDir(),
+	})
+
+	ctx := context.Background()
+	snap1 := srv.getServiceStatus(ctx)
+	if snap1.CheckedAt.IsZero() {
+		t.Fatalf("expected non-zero CheckedAt in status snapshot")
+	}
+
+	snap2 := srv.getServiceStatus(ctx)
+	if !snap1.CheckedAt.Equal(snap2.CheckedAt) {
+		t.Errorf("expected cached status to return same CheckedAt, got %v vs %v", snap1.CheckedAt, snap2.CheckedAt)
+	}
+
+	// Invalidate via settings save
+	form := strings.NewReader("hh_cookies=newtoken")
+	req := httptest.NewRequest(http.MethodPost, "/settings/save", form)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	srv.statusMu.RLock()
+	isZero := srv.cachedStatus.CheckedAt.IsZero()
+	srv.statusMu.RUnlock()
+	if !isZero {
+		t.Errorf("expected cache to be invalidated after settings save")
+	}
+}

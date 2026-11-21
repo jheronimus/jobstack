@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +38,25 @@ type ServerConfig struct {
 	Dispatcher TaskDispatcher
 }
 
+// StatusSnapshot represents cached health checks for external services.
+type StatusSnapshot struct {
+	CheckedAt       time.Time
+	HHCookies       string
+	TGSessionActive bool
+	HHSessionActive bool
+	HHBadgeClass    string
+	HHBadgeText     string
+	HHStatusMessage string
+	AIHealthy       bool
+	AIBadgeClass    string
+	AIBadgeText     string
+	AIStatusMessage string
+	TGProxyHealthy  bool
+	TGProxyBadge    string
+	TGProxyText     string
+	TGProxyMessage  string
+}
+
 // Server implements the WebUI and API HTTP endpoints.
 type Server struct {
 	st     *Store
@@ -44,6 +65,10 @@ type Server struct {
 	tmpl   *template.Template
 	static http.Handler
 	disp   TaskDispatcher
+
+	statusMu       sync.RWMutex
+	cachedStatus   StatusSnapshot
+	statusUpdating atomic.Bool
 }
 
 // NewServer creates and initializes a new WebUI Server.
@@ -114,8 +139,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pending, err := s.st.GetPendingRawAds(ctx, 1000)
-	pendingCount := len(pending)
+	pendingCount, err := s.st.CountPendingRawAds(ctx)
 	if err != nil {
 		pendingCount = -1
 	}
@@ -399,6 +423,10 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		_ = s.st.SetSetting(ctx, "hh_raise_enabled", "false")
 	}
 
+	s.statusMu.Lock()
+	s.cachedStatus = StatusSnapshot{}
+	s.statusMu.Unlock()
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<div class="status-banner success-banner">Сохранено настроек: %d. Изменения успешно применены.</div>`, updatedCount)
 }
@@ -509,8 +537,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	now := time.Now().In(AppLocation)
 	russianDate := formatRussianDate(now)
 
-	pendingAds, _ := s.st.GetPendingRawAds(ctx, 10000)
-	pendingCount := len(pendingAds)
+	pendingCount, _ := s.st.CountPendingRawAds(ctx)
+	pendingAds, _ := s.st.GetPendingRawAds(ctx, 50)
 
 	var pendingView []PendingAdView
 	for _, ad := range pendingAds {
@@ -650,59 +678,16 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	}
 
 	sessionPath := FindSession(s.cfg.ConfigDir)
-	tgSessionActive := false
-	if sessionPath != "" {
-		client := &TGClient{SessionPath: sessionPath}
-		tgSessionActive = client.Auth(ctx) == nil
-	}
 
 	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
 	hhQueries, _ := s.st.GetSetting(ctx, "hh_queries")
 	hhRaiseEnabled, _ := s.st.GetSetting(ctx, "hh_raise_enabled")
-
 	hhCookiesSet := strings.TrimSpace(hhCookies) != ""
-	hhSessionActive := false
-	hhBadgeClass := "warn"
-	hhBadgeText := "Без куки"
-	hhStatusMessage := "Куки HeadHunter не настроены"
-
-	if hhCookiesSet {
-		hhCheckCtx, cancelHHCheck := context.WithTimeout(ctx, 3*time.Second)
-		if err := NewHHClient(hhCookies).Auth(hhCheckCtx); err == nil {
-			hhSessionActive = true
-			hhBadgeClass = "ok"
-			hhBadgeText = "ОК"
-			hhStatusMessage = "Сессия активна"
-		} else {
-			hhBadgeClass = "error"
-			hhBadgeText = "Требует вход"
-			hhStatusMessage = err.Error()
-		}
-		cancelHHCheck()
-	}
 
 	llmCfg := GetLLMConfig(ctx, s.st)
-	aiCtx, cancelAI := context.WithTimeout(ctx, 10*time.Second)
-	aiHealth := CheckLLMHealth(aiCtx, llmCfg.Endpoint, llmCfg.System1Model, llmCfg.System2Model)
-	cancelAI()
-
-	aiBadgeClass := "error"
-	aiBadgeText := "Недоступен"
-	if aiHealth.IsHealthy {
-		aiBadgeClass = "ok"
-		aiBadgeText = "ОК"
-	}
-
 	modelName := fmt.Sprintf("%s + %s", llmCfg.System1Model, llmCfg.System2Model)
 
-	tgProxyClient := NewTGClient("", 0)
-	tgProxyHealth, _ := tgProxyClient.CheckHealth(ctx)
-	tgProxyBadgeClass := "error"
-	tgProxyBadgeText := "Недоступен"
-	if tgProxyHealth.IsHealthy {
-		tgProxyBadgeClass = "ok"
-		tgProxyBadgeText = "ОК"
-	}
+	statusSnap := s.getServiceStatus(ctx)
 
 	tgAppID, _ := s.st.GetSetting(ctx, "tg_api_id")
 	tgAppHash, _ := s.st.GetSetting(ctx, "tg_api_hash")
@@ -743,25 +728,25 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	return ReportViewData{
 		ActiveTab:               activeTab,
 		CurrentDate:             russianDate,
-		AIActive:                aiHealth.IsHealthy,
-		AIHealthy:               aiHealth.IsHealthy,
-		AIStatusBadgeClass:      aiBadgeClass,
-		AIStatusBadgeText:       aiBadgeText,
-		AIStatusMessage:         aiHealth.Message,
+		AIActive:                statusSnap.AIHealthy,
+		AIHealthy:               statusSnap.AIHealthy,
+		AIStatusBadgeClass:      statusSnap.AIBadgeClass,
+		AIStatusBadgeText:       statusSnap.AIBadgeText,
+		AIStatusMessage:         statusSnap.AIStatusMessage,
 		AIModel:                 modelName,
-		TelegramProxyActive:     tgProxyHealth.IsHealthy,
-		TelegramProxyBadgeClass: tgProxyBadgeClass,
-		TelegramProxyBadgeText:  tgProxyBadgeText,
-		TelegramProxyMessage:    tgProxyHealth.Message,
-		TelegramSessionActive:   tgSessionActive,
+		TelegramProxyActive:     statusSnap.TGProxyHealthy,
+		TelegramProxyBadgeClass: statusSnap.TGProxyBadge,
+		TelegramProxyBadgeText:  statusSnap.TGProxyText,
+		TelegramProxyMessage:    statusSnap.TGProxyMessage,
+		TelegramSessionActive:   statusSnap.TGSessionActive,
 		TelegramSessionPath:     sessionPath,
 		TelegramChannelsCount:   tgChannelsCount,
 		TelegramFoldersCount:    tgFoldersCount,
 		HHCookiesSet:            hhCookiesSet,
-		HHSessionActive:         hhSessionActive,
-		HHStatusBadgeClass:      hhBadgeClass,
-		HHStatusBadgeText:       hhBadgeText,
-		HHStatusMessage:         hhStatusMessage,
+		HHSessionActive:         statusSnap.HHSessionActive,
+		HHStatusBadgeClass:      statusSnap.HHBadgeClass,
+		HHStatusBadgeText:       statusSnap.HHBadgeText,
+		HHStatusMessage:         statusSnap.HHStatusMessage,
 		HHRaiseEnabled:          hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		PendingAdsCount:         pendingCount,
 		PendingAds:              pendingView,
@@ -1005,4 +990,132 @@ func buildTaskStatus(
 		LastRunAgo:      ago,
 		LastResult:      result,
 	}
+}
+
+func (s *Server) getServiceStatus(ctx context.Context) StatusSnapshot {
+	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	hhCookies = strings.TrimSpace(hhCookies)
+
+	s.statusMu.RLock()
+	cached := s.cachedStatus
+	hasValidCache := !cached.CheckedAt.IsZero() && cached.HHCookies == hhCookies
+	isFresh := hasValidCache && time.Since(cached.CheckedAt) < 60*time.Second
+	s.statusMu.RUnlock()
+
+	if isFresh {
+		return cached
+	}
+
+	if hasValidCache && s.statusUpdating.CompareAndSwap(false, true) {
+		go func() {
+			defer s.statusUpdating.Store(false)
+			s.fetchServiceStatus(context.Background())
+		}()
+		return cached
+	}
+
+	return s.fetchServiceStatus(ctx)
+}
+
+func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
+	hhCookies, _ := s.st.GetSetting(ctx, "hh_cookies")
+	hhCookies = strings.TrimSpace(hhCookies)
+	sessionPath := FindSession(s.cfg.ConfigDir)
+	llmCfg := GetLLMConfig(ctx, s.st)
+
+	snap := StatusSnapshot{
+		CheckedAt:       time.Now(),
+		HHCookies:       hhCookies,
+		HHBadgeClass:    "warn",
+		HHBadgeText:     "Без куки",
+		HHStatusMessage: "Куки HeadHunter не настроены",
+		AIBadgeClass:    "error",
+		AIBadgeText:     "Недоступен",
+		AIStatusMessage: "LLM недоступен",
+		TGProxyBadge:    "error",
+		TGProxyText:     "Недоступен",
+		TGProxyMessage:  "Telegram API недоступен",
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	if hhCookies != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			hhCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if err := NewHHClient(hhCookies).Auth(hhCtx); err == nil {
+				mu.Lock()
+				snap.HHSessionActive = true
+				snap.HHBadgeClass = "ok"
+				snap.HHBadgeText = "ОК"
+				snap.HHStatusMessage = "Сессия активна"
+				mu.Unlock()
+			} else {
+				mu.Lock()
+				snap.HHSessionActive = false
+				snap.HHBadgeClass = "error"
+				snap.HHBadgeText = "Требует вход"
+				snap.HHStatusMessage = err.Error()
+				mu.Unlock()
+			}
+		}()
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		aiCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		aiHealth := CheckLLMHealth(aiCtx, llmCfg.Endpoint, llmCfg.System1Model, llmCfg.System2Model)
+		mu.Lock()
+		snap.AIHealthy = aiHealth.IsHealthy
+		snap.AIStatusMessage = aiHealth.Message
+		if aiHealth.IsHealthy {
+			snap.AIBadgeClass = "ok"
+			snap.AIBadgeText = "ОК"
+		}
+		mu.Unlock()
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tgCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		tgProxyClient := NewTGClient("", 0)
+		tgProxyHealth, _ := tgProxyClient.CheckHealth(tgCtx)
+		mu.Lock()
+		snap.TGProxyHealthy = tgProxyHealth.IsHealthy
+		snap.TGProxyMessage = tgProxyHealth.Message
+		if tgProxyHealth.IsHealthy {
+			snap.TGProxyBadge = "ok"
+			snap.TGProxyText = "ОК"
+		}
+		mu.Unlock()
+	}()
+
+	if sessionPath != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tgAuthCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			client := &TGClient{SessionPath: sessionPath}
+			active := client.Auth(tgAuthCtx) == nil
+			mu.Lock()
+			snap.TGSessionActive = active
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+
+	s.statusMu.Lock()
+	s.cachedStatus = snap
+	s.statusMu.Unlock()
+
+	return snap
 }

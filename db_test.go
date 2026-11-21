@@ -70,6 +70,11 @@ func TestStore_RawAdsAndJobs(t *testing.T) {
 		t.Fatalf("GetPendingRawAds failed: len=%d, err=%v", len(pending), err)
 	}
 
+	count, err := st.CountPendingRawAds(ctx)
+	if err != nil || count != 2 {
+		t.Fatalf("CountPendingRawAds failed: count=%d, err=%v", count, err)
+	}
+
 	// Save Job
 	job1 := Job{
 		AdsID:       "hh:1001",
