@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHH_CleanHTML(t *testing.T) {
@@ -111,5 +112,44 @@ func TestHHEngine_ReprocessPending(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("expected 0, got %d", n)
+	}
+}
+
+func TestHHEngine_ProcessPendingDebt(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	rawAd := RawAd{
+		ID:          "hh:98765",
+		Source:      "headhunter",
+		HHID:        "98765",
+		Payload:     `{"id":"98765","title":"Product Manager","employer":"Acme","url":"https://hh.ru/vacancy/98765","description":"<p>Job text</p>"}`,
+		PublishedAt: time.Now().UTC(),
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	eng := NewHHEngine(st)
+	n, err := eng.ProcessPending(ctx)
+	if err != nil {
+		t.Fatalf("ProcessPending failed: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0, got %d", n)
+	}
+
+	since := time.Now().UTC().Add(-1 * time.Hour)
+	until := time.Now().UTC().Add(1 * time.Hour)
+	n2, err := eng.ReprocessBetween(ctx, since, until)
+	if err != nil {
+		t.Fatalf("ReprocessBetween failed: %v", err)
+	}
+	if n2 != 0 {
+		t.Fatalf("expected 0, got %d", n2)
 	}
 }

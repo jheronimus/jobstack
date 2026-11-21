@@ -1508,7 +1508,6 @@ func (e *TGEngine) Run(ctx context.Context, limitPerChannel int, channelIDs []in
 		return 0, fmt.Errorf("fetch telegram posts: %w", err)
 	}
 
-	savedCount := 0
 	fetchedPerChannel := make(map[int64]int)
 	processedPerChannel := make(map[int64]int)
 	for _, post := range posts {
@@ -1520,13 +1519,11 @@ func (e *TGEngine) Run(ctx context.Context, limitPerChannel int, channelIDs []in
 			break
 		}
 
-		n, err := e.processPost(ctx, post)
-		if err != nil {
-			slog.Warn("process telegram post failed", "post_id", post.ID, "error", err)
+		if err := e.ingestPost(ctx, post); err != nil {
+			slog.Warn("ingest telegram post failed", "post_id", post.ID, "error", err)
 			continue
 		}
 		processedPerChannel[post.ChannelID]++
-		savedCount += n
 	}
 
 	committed := 0
@@ -1550,9 +1547,9 @@ func (e *TGEngine) Run(ctx context.Context, limitPerChannel int, channelIDs []in
 	}
 
 	if ctx.Err() != nil {
-		return savedCount, ctx.Err()
+		return 0, ctx.Err()
 	}
-	return savedCount, nil
+	return e.ProcessPending(ctx)
 }
 
 // CommitEligibleChannels returns channels whose every fetched post was processed.
@@ -1567,7 +1564,7 @@ func CommitEligibleChannels(fetched, processed map[int64]int) []int64 {
 	return eligible
 }
 
-func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
+func (e *TGEngine) ingestPost(ctx context.Context, post Post) error {
 	tgID := fmt.Sprintf("%d:%d", post.ChannelID, post.MessageID)
 	if post.Channel != "" {
 		tgID = fmt.Sprintf("%s:%d", strings.TrimPrefix(post.Channel, "@"), post.MessageID)
@@ -1575,13 +1572,16 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 
 	existingAd, _ := e.st.GetRawAd(ctx, post.ID)
 	if existingAd != nil && existingAd.ProcessedAt != nil {
-		return 0, nil
+		return nil
 	}
 	if existingAd != nil && existingAd.ProcessedAt == nil {
 		_ = e.st.PurgeAd(ctx, post.ID)
 	}
 
-	payloadBytes, _ := json.Marshal(post)
+	payloadBytes, err := json.Marshal(post)
+	if err != nil {
+		return err
+	}
 	rawAd := RawAd{
 		ID:          post.ID,
 		Source:      "telegram",
@@ -1590,9 +1590,20 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 		Payload:     string(payloadBytes),
 		PublishedAt: post.Date,
 	}
-	if _, err := e.st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
-		return 0, fmt.Errorf("save raw ad: %w", err)
+	_, err = e.st.SaveRawAds(ctx, []RawAd{rawAd})
+	return err
+}
+
+func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
+	if err := e.ingestPost(ctx, post); err != nil {
+		return 0, fmt.Errorf("ingest post: %w", err)
 	}
+	tgID := fmt.Sprintf("%d:%d", post.ChannelID, post.MessageID)
+	if post.Channel != "" {
+		tgID = fmt.Sprintf("%s:%d", strings.TrimPrefix(post.Channel, "@"), post.MessageID)
+	}
+
+
 
 	if drop, reason := ShouldDrop(post.Text); drop {
 		slog.Debug("telegram ad dropped by filter", "id", post.ID, "reason", reason)
@@ -1775,43 +1786,8 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 	return 0, nil
 }
 
-// ReprocessBetween re-evaluates all raw ads published between since and until.
-func (e *TGEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
-	ads, err := e.st.GetRawAdsBetween(ctx, since, until, "telegram")
-	if err != nil {
-		return 0, fmt.Errorf("get raw ads between: %w", err)
-	}
-	if len(ads) == 0 {
-		return 0, nil
-	}
-
-	if err := e.st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
-		return 0, fmt.Errorf("reset ads between: %w", err)
-	}
-
-	saved := 0
-	for idx, ad := range ads {
-		if ctx.Err() != nil {
-			break
-		}
-		var post Post
-		if err := json.Unmarshal([]byte(ad.Payload), &post); err != nil {
-			slog.Warn("unmarshal raw ad payload failed", "ad_id", ad.ID, "error", err)
-			continue
-		}
-		slog.Info("reprocessing post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
-		n, err := e.processPost(ctx, post)
-		if err != nil {
-			slog.Warn("reprocess telegram post failed", "post_id", post.ID, "error", err)
-			continue
-		}
-		saved += n
-	}
-	return saved, nil
-}
-
-// ReprocessPending processes all pending raw Telegram ads without resetting already processed ones.
-func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
+// ProcessPending drains and processes all pending Telegram raw ads.
+func (e *TGEngine) ProcessPending(ctx context.Context) (int, error) {
 	ads, err := e.st.GetPendingRawAds(ctx, 1000)
 	if err != nil {
 		return 0, fmt.Errorf("get pending raw ads: %w", err)
@@ -1829,13 +1805,26 @@ func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
 			slog.Warn("unmarshal raw ad payload failed", "ad_id", ad.ID, "error", err)
 			continue
 		}
-		slog.Info("processing pending post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
+		slog.Info("processing telegram post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
 		n, err := e.processPost(ctx, post)
 		if err != nil {
-			slog.Warn("process pending post failed", "post_id", post.ID, "error", err)
+			slog.Warn("process telegram post failed", "post_id", post.ID, "error", err)
 			continue
 		}
 		saved += n
 	}
 	return saved, nil
+}
+
+// ReprocessBetween re-evaluates all raw ads published between since and until.
+func (e *TGEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
+	if err := e.st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
+		return 0, fmt.Errorf("reset ads between: %w", err)
+	}
+	return e.ProcessPending(ctx)
+}
+
+// ReprocessPending processes all pending raw Telegram ads without resetting already processed ones.
+func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
+	return e.ProcessPending(ctx)
 }

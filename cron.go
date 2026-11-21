@@ -336,66 +336,46 @@ func (d *Dispatcher) execute(ctx context.Context, taskName string) error {
 	}
 }
 
-func (d *Dispatcher) runTelegram(ctx context.Context) error {
+func (d *Dispatcher) runIngestionPipeline(ctx context.Context, taskName string, runFn func(ctx context.Context) (int, error)) error {
 	d.pipeMu.Lock()
 	defer d.pipeMu.Unlock()
 
-	slog.Info("starting telegram pipeline run")
-	eng := NewTGEngine(d.st, d.cfg.ConfigDir)
+	slog.Info("starting pipeline run", "task", taskName)
 	taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
 	defer cancel()
 
 	now := time.Now().UTC()
-	count, err := eng.Run(taskCtx, 20, nil)
+	count, err := runFn(taskCtx)
 	if err != nil {
-		slog.Warn("telegram pipeline error", "error", err)
+		slog.Warn("pipeline error", "task", taskName, "error", err)
 		status := "error"
 		msg := err.Error()
 		if count > 0 {
 			status = "warning"
 			msg = fmt.Sprintf("+%d вакансий (%s)", count, err.Error())
 		}
-		_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, status, msg, count)
+		_ = d.st.RecordTaskRun(context.Background(), taskName, now, status, msg, count)
 		return err
 	}
 	status := "success"
 	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskTelegram, now, status, fmt.Sprintf("+%d вакансий", count), count)
-	slog.Info("telegram pipeline completed", "new_jobs", count)
+	_ = d.st.RecordTaskRun(context.Background(), taskName, now, status, fmt.Sprintf("+%d вакансий", count), count)
+	slog.Info("pipeline completed", "task", taskName, "new_jobs", count)
 	return nil
 }
 
+func (d *Dispatcher) runTelegram(ctx context.Context) error {
+	return d.runIngestionPipeline(ctx, TaskTelegram, func(taskCtx context.Context) (int, error) {
+		return NewTGEngine(d.st, d.cfg.ConfigDir).Run(taskCtx, 20, nil)
+	})
+}
+
 func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
-	d.pipeMu.Lock()
-	defer d.pipeMu.Unlock()
-
-	slog.Info("starting headhunter pipeline run")
-	eng := NewHHEngine(d.st)
-	taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
-	defer cancel()
-
-	now := time.Now().UTC()
-	count, err := eng.Run(taskCtx, 20)
-	if err != nil {
-		slog.Warn("headhunter pipeline error", "error", err)
-		status := "error"
-		msg := err.Error()
-		if count > 0 {
-			status = "warning"
-			msg = fmt.Sprintf("+%d вакансий (%s)", count, err.Error())
-		}
-		_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, status, msg, count)
-		return err
-	}
-	status := "success"
-	if count == 0 {
-		status = "warning"
-	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskHeadHunter, now, status, fmt.Sprintf("+%d вакансий", count), count)
-	slog.Info("headhunter pipeline completed", "new_jobs", count)
-	return nil
+	return d.runIngestionPipeline(ctx, TaskHeadHunter, func(taskCtx context.Context) (int, error) {
+		return NewHHEngine(d.st).Run(taskCtx, 20)
+	})
 }
 
 func (d *Dispatcher) runDigest(ctx context.Context) error {

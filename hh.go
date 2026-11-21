@@ -688,11 +688,10 @@ func (e *HHEngine) Run(ctx context.Context, limitPerQuery int) (int, error) {
 	}
 
 	client := NewHHClient("")
-	savedCount := 0
 
 	for _, query := range queryList {
 		if ctx.Err() != nil {
-			return savedCount, ctx.Err()
+			break
 		}
 
 		vacancies, err := client.Search(ctx, query, limitPerQuery)
@@ -703,33 +702,32 @@ func (e *HHEngine) Run(ctx context.Context, limitPerQuery int) (int, error) {
 
 		for _, v := range vacancies {
 			if ctx.Err() != nil {
-				return savedCount, ctx.Err()
+				break
 			}
-
-			n, err := e.processVacancy(ctx, v, query)
-			if err != nil {
-				slog.Warn("process headhunter vacancy failed", "id", v.ID, "error", err)
-				continue
+			if err := e.ingestVacancy(ctx, v, query); err != nil {
+				slog.Warn("ingest headhunter vacancy failed", "id", v.ID, "error", err)
 			}
-			savedCount += n
 		}
 	}
 
-	return savedCount, nil
+	return e.ProcessPending(ctx)
 }
 
-func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string) (int, error) {
+func (e *HHEngine) ingestVacancy(ctx context.Context, v HHVacancy, query string) error {
 	adID := "hh:" + v.ID
 
 	existingAd, _ := e.st.GetRawAd(ctx, adID)
 	if existingAd != nil && existingAd.ProcessedAt != nil {
-		return 0, nil
+		return nil
 	}
 	if existingAd != nil && existingAd.ProcessedAt == nil {
 		_ = e.st.PurgeAd(ctx, adID)
 	}
 
-	payloadBytes, _ := json.Marshal(v)
+	payloadBytes, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
 	rawAd := RawAd{
 		ID:          adID,
 		Source:      "headhunter",
@@ -738,8 +736,14 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 		Payload:     string(payloadBytes),
 		PublishedAt: v.PublishedAt,
 	}
-	if _, err := e.st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
-		return 0, fmt.Errorf("save raw ad: %w", err)
+	_, err = e.st.SaveRawAds(ctx, []RawAd{rawAd})
+	return err
+}
+
+func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string) (int, error) {
+	adID := "hh:" + v.ID
+	if err := e.ingestVacancy(ctx, v, query); err != nil {
+		return 0, fmt.Errorf("ingest vacancy: %w", err)
 	}
 
 	if handled, _ := e.st.HandleDuplicate(ctx, adID, v.URL, v.Title, v.Employer, 14); handled {
@@ -832,43 +836,8 @@ func formatSalary(min, max int, currency string) string {
 	return fmt.Sprintf("до %d %s", max, curr)
 }
 
-// ReprocessBetween re-evaluates all raw HeadHunter ads published between since and until.
-func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
-	ads, err := e.st.GetRawAdsBetween(ctx, since, until, "headhunter")
-	if err != nil {
-		return 0, fmt.Errorf("get raw ads between: %w", err)
-	}
-	if len(ads) == 0 {
-		return 0, nil
-	}
-
-	if err := e.st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
-		return 0, fmt.Errorf("reset ads between: %w", err)
-	}
-
-	saved := 0
-	for idx, ad := range ads {
-		if ctx.Err() != nil {
-			break
-		}
-		var v HHVacancy
-		if err := json.Unmarshal([]byte(ad.Payload), &v); err != nil {
-			slog.Warn("unmarshal raw hh ad payload failed", "ad_id", ad.ID, "error", err)
-			continue
-		}
-		slog.Info("reprocessing hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
-		n, err := e.processVacancy(ctx, v, ad.Category)
-		if err != nil {
-			slog.Warn("reprocess hh vacancy failed", "ad_id", ad.ID, "error", err)
-			continue
-		}
-		saved += n
-	}
-	return saved, nil
-}
-
-// ReprocessPending processes all pending raw HeadHunter ads without resetting already processed ones.
-func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
+// ProcessPending drains and processes all pending HeadHunter raw ads.
+func (e *HHEngine) ProcessPending(ctx context.Context) (int, error) {
 	ads, err := e.st.GetPendingRawAds(ctx, 1000)
 	if err != nil {
 		return 0, fmt.Errorf("get pending raw ads: %w", err)
@@ -886,13 +855,26 @@ func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
 			slog.Warn("unmarshal raw hh ad payload failed", "ad_id", ad.ID, "error", err)
 			continue
 		}
-		slog.Info("processing pending hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
+		slog.Info("processing hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
 		n, err := e.processVacancy(ctx, v, ad.Category)
 		if err != nil {
-			slog.Warn("process pending hh vacancy failed", "ad_id", ad.ID, "error", err)
+			slog.Warn("process hh vacancy failed", "ad_id", ad.ID, "error", err)
 			continue
 		}
 		saved += n
 	}
 	return saved, nil
+}
+
+// ReprocessBetween re-evaluates all raw HeadHunter ads published between since and until.
+func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
+	if err := e.st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
+		return 0, fmt.Errorf("reset ads between: %w", err)
+	}
+	return e.ProcessPending(ctx)
+}
+
+// ReprocessPending processes all pending raw HeadHunter ads without resetting already processed ones.
+func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
+	return e.ProcessPending(ctx)
 }

@@ -544,3 +544,33 @@ func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
 		t.Fatalf("expected parent ad to be processed, got count=%d, err=%v", parentProcessed, err)
 	}
 }
+
+func TestTGEngine_ReprocessBetween(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	rawAd := RawAd{
+		ID:          "tg:222:1",
+		Source:      "telegram",
+		Payload:     `{"id":"tg:222:1","channel_id":222,"channel":"spam_chan","text":"Скидки на курсы"}`,
+		PublishedAt: time.Now().UTC(),
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	eng := NewTGEngine(st, t.TempDir())
+	since := time.Now().UTC().Add(-1 * time.Hour)
+	until := time.Now().UTC().Add(1 * time.Hour)
+	n, err := eng.ReprocessBetween(ctx, since, until)
+	if err != nil {
+		t.Fatalf("ReprocessBetween failed: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("expected 0, got %d", n)
+	}
+}
