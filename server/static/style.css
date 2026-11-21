@@ -398,17 +398,6 @@ textarea {
 }
 
 /* Digest Section & Vacancy Cards */
-.digest-tier-heading {
-  font-size: 1.15rem;
-  font-weight: 700;
-  margin: 1.5rem 0 0.75rem 0;
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--border-color);
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 
 .vacancy-list {
   display: flex;
@@ -490,22 +479,6 @@ textarea {
   border-radius: 0 0.25rem 0.25rem 0;
 }
 
-.vacancy-bullets {
-  list-style: none;
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding-left: 0.25rem;
-}
-
-.vacancy-bullets li::before {
-  content: "• ";
-  color: var(--accent-purple);
-  font-weight: bold;
-}
-
 .vacancy-footer {
   display: flex;
   justify-content: flex-end;
@@ -575,113 +548,5 @@ details.raw-digest-toggle summary:hover {
   body { padding: 1rem 0.5rem; }
   .tab-content { padding: 1rem; }
   .status-grid { grid-template-columns: 1fr; }
-}
-
-/* Telegram Folder & Channel Browser */
-.tg-browser-container {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.folder-card {
-  background-color: var(--card-bg);
-  border: 1px solid var(--border-color);
-  border-radius: 0.5rem;
-  overflow: hidden;
-}
-
-.folder-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.85rem 1.25rem;
-  background-color: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.folder-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 1.05rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.folder-badge {
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  background-color: rgba(139, 92, 246, 0.15);
-  color: #a78bfa;
-}
-
-.channel-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.channel-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 0.75rem 1.25rem;
-  border-bottom: 1px solid var(--border-color);
-  gap: 1rem;
-  transition: background-color var(--transition-speed) ease;
-}
-
-.channel-row:last-child {
-  border-bottom: none;
-}
-
-.channel-row:hover {
-  background-color: rgba(255, 255, 255, 0.015);
-}
-
-.channel-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  min-width: 0;
-  flex: 1;
-}
-
-.channel-name-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.channel-title {
-  font-weight: 600;
-  color: var(--text-primary);
-  font-size: 0.95rem;
-}
-
-.channel-username {
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-}
-
-.channel-meta {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.channel-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  flex-shrink: 0;
-}
-
-.folder-footer {
-  padding: 0.75rem 1.25rem;
-  background-color: rgba(0, 0, 0, 0.1);
-  border-top: 1px solid var(--border-color);
 }
 

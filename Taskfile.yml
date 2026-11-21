@@ -22,6 +22,8 @@ tasks:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - 'server/templates/**'
+      - 'server/static/**'
     generates:
       - bin/jobstack
 
