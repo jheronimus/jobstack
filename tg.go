@@ -44,56 +44,14 @@ const (
 var (
 	ErrFloodWaitExceeded = errors.New("telegram flood wait exceeds fetch budget")
 
-	resumeRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:#резюме|ищу\s+работу|обо\s+мне|открыт\s+к\s+предложениям|ищу\s+проект|в\s+поисках\s+работы|мо[её]\s+резюме)(?:$|[^\p{L}\p{N}])`)
-	spamRegex   = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
-
 	urlRegex = regexp.MustCompile(`https?://[^\s<>"'{}|\\^` + "`" + `]+`)
 
 	digestKeywordRegex   = regexp.MustCompile(`(?i)(?:дайджест|подборк[аи]|ваканси[йи]\s+недели|топ-\d+\s+вакансий|свежие\s+вакансии)`)
 	numberedVacancyRegex = regexp.MustCompile(`(?m)^\s*(?:[1-9]\.|\d+\))\s+[^\n]+(?:https?://|–|-|—)`)
 	vacancyURLRegex      = regexp.MustCompile(`(?i)(?:hh\.ru/vacancy/|careerspace\.app/job/|notion\.site/|tinkoff\.ru/career/|yandex\.ru/jobs/|[a-z0-9_-]+/vacanc(?:y|ies)/)`)
 
-	hiringSignalRegex = regexp.MustCompile(`(?i)(?:` +
-		`ваканси[яией]|` +
-		`ищ[еи]м|` +
-		`кого\s+ищут|` +
-		`нанимаем|` +
-		`требу[ею]тся|` +
-		`в\s+поисках\s+(?:кандидата|человека|специалиста|сотрудника|лида|хеда|продакта|дизайнера|редактора)|` +
-		`в\s+команд[уе]\s+(?:нужен|требуется|ищем)|` +
-		`отклик(?:нуться|аться|нулись|нулся|и)?|` +
-		`отклика(?:йтесь|ться|йся)|` +
-		`резюме|` +
-		`контакт[ы]?\s+для\s+(?:связи|отклика)|` +
-		`писать\s+(?:в\s+лс|в\s+личку|на\s+почту|сюда)|` +
-		`пиши(?:те)?\s+(?:в\s+лс|в\s+личку|на)|` +
-		`we(?:'re|\s+are)\s+hiring|` +
-		`job\s+opening|` +
-		`apply\s+(?:here|now|at)|` +
-		`send\s+cv|` +
-		`(?:send|submit)\s+(?:your\s+)?resume` +
-		`)`)
-
-	atsURLRegex = regexp.MustCompile(`(?i)(?:` +
-		`hh\.ru/|` +
-		`careerspace\.app/|` +
-		`remocate\.app/|` +
-		`career\.[a-z0-9_-]+\.[a-z]+|` +
-		`notion\.site/|` +
-		`forms\.gle/|` +
-		`docs\.google\.com/forms/|` +
-		`huntflow\.ru|` +
-		`potok\.io|` +
-		`talantix\.ru|` +
-		`lever\.co|` +
-		`greenhouse\.io|` +
-		`breezy\.hr|` +
-		`/[a-z0-9_-]+/vacanc(?:y|ies)/|` +
-		`/[a-z0-9_-]+/jobs?/` +
-		`)`)
-
-	metaDescRegex        = regexp.MustCompile(`(?i)<meta\s+[^>]*(?:name|property)=["'](?:og:description|description)["'][^>]*content=["']([^"']*)["']`)
-	metaDescAltRegex     = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']*)["'][^>]*(?:name|property)=["'](?:og:description|description)["']`)
+	metaDescRegex    = regexp.MustCompile(`(?i)<meta\s+[^>]*(?:name|property)=["'](?:og:description|description)["'][^>]*content=["']([^"']*)["']`)
+	metaDescAltRegex = regexp.MustCompile(`(?i)<meta\s+[^>]*content=["']([^"']*)["'][^>]*(?:name|property)=["'](?:og:description|description)["']`)
 )
 
 // FloodWaitAction tells the fetch loop how to react to a FLOOD_WAIT error.
@@ -184,40 +142,12 @@ type DialogInfo struct {
 	IsGroup    bool   `json:"is_group"`
 }
 
-// HasHiringSignals verifies that the post contains explicit hiring signals, ATS/job board links, or multi-vacancy lists.
-func HasHiringSignals(text string) bool {
-	if hiringSignalRegex.MatchString(text) {
-		return true
-	}
-	if atsURLRegex.MatchString(text) {
-		return true
-	}
-	if IsMultiVacancyDigest(text) {
-		return true
-	}
-	return false
-}
-
-// ShouldDrop deterministically evaluates whether a raw posting is spam, resume, or junk.
+// ShouldDrop checks if a raw posting is too short or empty to contain a vacancy.
 func ShouldDrop(text string) (bool, string) {
 	trimmed := strings.TrimSpace(text)
-
-	if resumeRegex.MatchString(trimmed) {
-		return true, "resume"
+	if len([]rune(trimmed)) < 40 && len(FindAllURLs(trimmed)) == 0 {
+		return true, "too_short"
 	}
-
-	if spamRegex.MatchString(trimmed) {
-		return true, "spam"
-	}
-
-	if len([]rune(trimmed)) < 100 && len(FindAllURLs(trimmed)) == 0 {
-		return true, "short"
-	}
-
-	if !HasHiringSignals(trimmed) {
-		return true, "no_hiring_signal"
-	}
-
 	return false, ""
 }
 
@@ -1804,6 +1734,9 @@ func (e *TGEngine) ProcessPending(ctx context.Context) (int, error) {
 		if err := json.Unmarshal([]byte(ad.Payload), &post); err != nil {
 			slog.Warn("unmarshal raw ad payload failed", "ad_id", ad.ID, "error", err)
 			continue
+		}
+		if post.ID == "" {
+			post.ID = ad.ID
 		}
 		slog.Info("processing telegram post", "index", idx+1, "total", len(ads), "id", post.ID, "channel", post.Channel)
 		n, err := e.processPost(ctx, post)

@@ -42,6 +42,7 @@ var (
 // HHVacancy represents a vacancy retrieved from HeadHunter web pages.
 type HHVacancy struct {
 	ID             string    `json:"id"`
+	VacancyID      string    `json:"vacancy_id,omitempty"`
 	Title          string    `json:"title"`
 	Employer       string    `json:"employer"`
 	Description    string    `json:"description"`
@@ -854,6 +855,13 @@ func (e *HHEngine) ProcessPending(ctx context.Context) (int, error) {
 		if err := json.Unmarshal([]byte(ad.Payload), &v); err != nil {
 			slog.Warn("unmarshal raw hh ad payload failed", "ad_id", ad.ID, "error", err)
 			continue
+		}
+		if v.ID == "" {
+			if v.VacancyID != "" {
+				v.ID = v.VacancyID
+			} else {
+				v.ID = strings.TrimPrefix(ad.ID, "hh:")
+			}
 		}
 		slog.Info("processing hh vacancy", "index", idx+1, "total", len(ads), "id", v.ID, "title", v.Title)
 		n, err := e.processVacancy(ctx, v, ad.Category)

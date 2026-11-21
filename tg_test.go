@@ -15,34 +15,16 @@ import (
 )
 
 func TestFilterHelpers(t *testing.T) {
-	if drop, reason := ShouldDrop("Всем привет, ищу работу Product Manager, моё резюме доступно в лс"); !drop || reason != "resume" {
-		t.Errorf("expected drop resume, got drop=%v, reason=%s", drop, reason)
-	}
-
-	if drop, reason := ShouldDrop("Новый airdrop криптовалюты и криптобиржа с мгновенными выплатами"); !drop || reason != "spam" {
-		t.Errorf("expected drop spam, got drop=%v, reason=%s", drop, reason)
-	}
-
-	if drop, reason := ShouldDrop("Привет, короткий пост без ссылок"); !drop || reason != "short" {
-		t.Errorf("expected drop short without link, got drop=%v, reason=%s", drop, reason)
+	if drop, reason := ShouldDrop("Привет!"); !drop || reason != "too_short" {
+		t.Errorf("expected drop too_short without link, got drop=%v, reason=%s", drop, reason)
 	}
 
 	if drop, reason := ShouldDrop("PM в Ozon: https://hh.ru/123"); drop {
 		t.Errorf("expected keep short with link, got drop=%v, reason=%s", drop, reason)
 	}
 
-	if drop, reason := ShouldDrop("Ищем продакта в финтех. Обязанности: запуск фичей. Запись эфира и вебинар тут: https://example.com"); drop {
-		t.Errorf("expected keep post with event footer, got drop=%v, reason=%s", drop, reason)
-	}
-
-	promoPost := "Иногда в карьере случаются повороты. Знакомьтесь, Сергей мечтал стать разработчиком. Поддержите компанию своим голосом в рейтинге работодателей: https://vk.cc/123"
-	if drop, reason := ShouldDrop(promoPost); !drop || reason != "no_hiring_signal" {
-		t.Errorf("expected drop PR promo post, got drop=%v, reason=%s", drop, reason)
-	}
-
-	articlePost := "В крупной компании внезапно заработал сервер. В статье разбираем анатомию хакерских атак и три типа хакеров. Читайте по ссылке: https://u.habr.com/5Wu8g"
-	if drop, reason := ShouldDrop(articlePost); !drop || reason != "no_hiring_signal" {
-		t.Errorf("expected drop article post, got drop=%v, reason=%s", drop, reason)
+	if drop, reason := ShouldDrop("Ищем продакта в финтех. Обязанности: запуск фичей."); drop {
+		t.Errorf("expected keep text with enough length for LLM triage, got drop=%v, reason=%s", drop, reason)
 	}
 
 	multi := "1. Dev: https://hh.ru/1\n2. PM: https://hh.ru/2\n3. QA: https://hh.ru/3"
