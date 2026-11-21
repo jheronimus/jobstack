@@ -1,46 +1,67 @@
 # jobstack
 
-A personal job-search daemon for non-tech roles in tech/digital (marketing, product, content). It ingests raw ads from Telegram channels and HeadHunter search results, filters and normalizes them, scores relevance with a local LLM, and delivers a daily HTML digest via Telegram bot.
+A personal job-search daemon for non-tech roles in tech/digital (marketing, product, content). It ingests raw ads from Telegram channels and HeadHunter search results, filters and normalizes them, scores relevance with an LLM, and delivers a daily digest via Telegram bot.
 
-Strictly **single-user**: all user preferences, rubrics, and channels live in a unified local SQLite store.
+Strictly **single-user**: all user preferences, rubrics, channels, and run history live in a unified local SQLite store.
 
 ## Architecture
 
-- **`internal/model`**: Pure domain entities (`Job`, `RawAd`, `Digest`) and string key sanitizers.
-- **`internal/db`**: SQLite persistence, duplicate queries, and atomic state transitions.
-- **`internal/llm`**: Local LLM gateway, decision triage, structured job extraction, and relevance scoring.
-- **`internal/tg`**: Full Telegram vertical pipeline: MTProto channel ingest, link scraping, digest decomposition, deduplication, LLM ranking, and bot delivery.
-- **`internal/hh`**: Full HeadHunter vertical pipeline: vacancy search, HTML cleaning, deduplication, LLM ranking, and resume auto-raise.
-- **`internal/digest`**: Daily digest formatting and delivery (`text/template` + HTML parse mode).
-- **`internal/cron`**: Background ticker scheduler and unified task dispatcher (`tg`, `hh`, `digest`, `hh_raise`).
-- **`internal/server`**: HTMX WebUI dashboard and settings controls at `http://localhost:8000`.
-- **`internal/swiper`**: Tinder-style swipe interface (`/swiper`) recording human verdicts.
-- **`internal/mcp`**: Model Context Protocol server over JSON-RPC 2.0 stdio for AI agent workflows.
+Flat package structure with zero CGO dependencies:
+
+| File / Component | Role |
+|---|---|
+| `main.go` | Entrypoint, daemon lifecycle, and CLI utilities |
+| `db.go` | Pure-Go SQLite persistence (`modernc.org/sqlite`), canonical schema |
+| `model.go` | Domain models (`Job`, `RawAd`, `DigestItem`) |
+| `llm.go` | LLM client (OpenAI-compatible or local `llama-server`), triage & scoring |
+| `tg.go` | Telegram pipeline: MTProto channel ingest, scraping, filtering, and delivery |
+| `hh.go` | HeadHunter pipeline: vacancy search, HTML parsing, applicant CV auto-raise |
+| `digest.go` | Daily digest formatting, markdown splitting, and delivery |
+| `cron.go` | 1-minute ticker scheduler with SQLite-persisted run history & catchup |
+| `server.go` / `server/` | HTMX WebUI dashboard, swipe review (`/swiper`), and settings |
 
 ## Quick Start
 
 ### 1. Requirements
 
-- Local: Go 1.27, `task`.
-- Remote host: Docker, SSH access (alias in `~/.ssh/config`).
+- Local: Go 1.27+, [`task`](https://taskfile.dev).
+- Remote host: Docker, SSH access (configured in `~/.ssh/config` as `server`).
 
 ### 2. Configuration
 
-Set deployment variables in `deploy.cfg`:
-- `DEPLOY_REMOTE` — SSH host alias (`devbox` / `server`)
-- `TG_API_ID` / `TG_API_HASH` — Telegram App API credentials
-- `TELEGRAM_BOT_TOKEN` / `TELEGRAM_RECIPIENT` — Telegram Bot token and target chat ID
-- `AI_ENDPOINT` — Local `llama-server` endpoint (default `http://127.0.0.1:8081`)
-
-### 3. Deploy & Operate
-
-All deployment and maintenance tasks use `task`:
+Copy `.env.example` to `.env` and set initial credentials:
 
 ```sh
-task validate  # Run quality gate (tests + vet)
-task build     # Build Linux AMD64 binary
-task deploy    # Build and deploy binary to server container
-task status    # Check remote container health and service status
+cp .env.example .env
 ```
 
-Detailed ADRs and domain designs are documented in `docs/adr/`.
+Key variables:
+- `TG_API_ID` / `TG_API_HASH` — Telegram App API credentials (from https://my.telegram.org).
+- `TELEGRAM_BOT_TOKEN` / `TELEGRAM_RECIPIENT` — Telegram Bot token and target chat ID for digests.
+- `DEPLOY_HOST` — Remote host SSH alias (defaults to `server`).
+
+Runtime settings (prompts, schedules, scoring rubrics, HH cookies) are configured directly in SQLite via the WebUI dashboard.
+
+### 3. Task Commands
+
+All development, testing, and deployment tasks use `task`:
+
+```sh
+task validate   # Run test suite and vet checks
+task build      # Compile Linux AMD64 binary into bin/jobstack
+task deploy     # Build and deploy binary to server container via SSH
+task status     # Inspect remote container health and service logs
+task db:backup  # Snapshot remote SQLite DB and backup to MEGA
+```
+
+### 4. CLI Utilities
+
+Run inspection commands directly against the database:
+
+```sh
+jobstack -jobs 20              # Dump eligible jobs as JSON
+jobstack -job <id>             # Show single job details
+jobstack -last-digest          # Output last sent digest as JSON
+jobstack -search-hh "product"  # Run live HeadHunter search
+jobstack -channels             # List subscribed Telegram channels
+```

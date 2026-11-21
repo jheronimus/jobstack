@@ -25,6 +25,7 @@ vendor/
 # Secrets & operator-only bundles
 .env
 .env.*
+!.env.example
 deploy.cfg
 
 # Agent scratch artifacts
