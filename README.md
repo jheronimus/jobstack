@@ -18,7 +18,7 @@ Flat package structure with zero CGO dependencies:
 | `hh.go` | HeadHunter pipeline: vacancy search, HTML parsing, applicant CV auto-raise |
 | `digest.go` | Daily digest formatting, markdown splitting, and delivery |
 | `cron.go` | 1-minute ticker scheduler with SQLite-persisted run history & catchup |
-| `server.go` / `server/` | HTMX WebUI dashboard, swipe review (`/swiper`), and settings |
+| `server.go` / `server/` | HTMX WebUI dashboard, digest reader, and settings |
 
 ## Quick Start
 

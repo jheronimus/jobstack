@@ -63,9 +63,6 @@ type HealthStatus struct {
 // GetLLMConfig retrieves endpoint and model settings from the database store.
 func GetLLMConfig(ctx context.Context, st *Store) LLMConfig {
 	ep, _ := st.GetSetting(ctx, "endpoint")
-	if strings.TrimSpace(ep) == "" {
-		ep, _ = st.GetSetting(ctx, "llmd_endpoint")
-	}
 	s1, _ := st.GetSetting(ctx, "system1_model")
 	s2, _ := st.GetSetting(ctx, "system2_model")
 

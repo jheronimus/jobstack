@@ -47,8 +47,7 @@ var (
 	resumeRegex = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:#резюме|ищу\s+работу|обо\s+мне|открыт\s+к\s+предложениям|ищу\s+проект|в\s+поисках\s+работы|мо[её]\s+резюме)(?:$|[^\p{L}\p{N}])`)
 	spamRegex   = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])(?:airdrop|криптовалют|криптобиржа|казино|ставки\s+на\s+спорт|пассивный\s+доход|заработок\s+в\s+интернете|выплаты\s+каждый\s+день)(?:$|[^\p{L}\p{N}])`)
 
-	urlRegex        = regexp.MustCompile(`https?://[^\s<>"'{}|\\^` + "`" + `]+`)
-	tgPostLinkRegex = regexp.MustCompile(`(?i)https?://t\.me/(?:c/)?([a-zA-Z0-9_+]+)/(\d+)`)
+	urlRegex = regexp.MustCompile(`https?://[^\s<>"'{}|\\^` + "`" + `]+`)
 
 	digestKeywordRegex   = regexp.MustCompile(`(?i)(?:дайджест|подборк[аи]|ваканси[йи]\s+недели|топ-\d+\s+вакансий|свежие\s+вакансии)`)
 	numberedVacancyRegex = regexp.MustCompile(`(?m)^\s*(?:[1-9]\.|\d+\))\s+[^\n]+(?:https?://|–|-|—)`)
@@ -186,13 +185,6 @@ type DialogInfo struct {
 	IsGroup    bool   `json:"is_group"`
 }
 
-// TGPostRef represents a parsed Telegram internal post link.
-type TGPostRef struct {
-	Channel string
-	MsgID   string
-	URL     string
-}
-
 // HasHiringSignals verifies that the post contains explicit hiring signals, ATS/job board links, or multi-vacancy lists.
 func HasHiringSignals(text string) bool {
 	if hiringSignalRegex.MatchString(text) {
@@ -233,17 +225,6 @@ func ShouldDrop(text string) (bool, string) {
 // FindAllURLs extracts all HTTP/HTTPS links from text.
 func FindAllURLs(text string) []string {
 	return urlRegex.FindAllString(text, -1)
-}
-
-// FindExternalURLs returns all URLs that do not point to Telegram (t.me).
-func FindExternalURLs(text string) []string {
-	var ext []string
-	for _, u := range FindAllURLs(text) {
-		if !strings.Contains(u, "t.me/") {
-			ext = append(ext, u)
-		}
-	}
-	return ext
 }
 
 // FirstExternalURL returns the first non-Telegram URL found in the text.
@@ -289,27 +270,6 @@ func IsMultiVacancyDigest(text string) bool {
 	}
 
 	return false
-}
-
-// FindTelegramPostLinks extracts internal Telegram message links from text.
-func FindTelegramPostLinks(text string) []TGPostRef {
-	matches := tgPostLinkRegex.FindAllStringSubmatch(text, -1)
-	var refs []TGPostRef
-	seen := make(map[string]bool)
-	for _, m := range matches {
-		if len(m) >= 3 {
-			key := fmt.Sprintf("%s/%s", m[1], m[2])
-			if !seen[key] {
-				seen[key] = true
-				refs = append(refs, TGPostRef{
-					Channel: m[1],
-					MsgID:   m[2],
-					URL:     m[0],
-				})
-			}
-		}
-	}
-	return refs
 }
 
 // ScrapeWebText fetches an external URL via HTTP and extracts clean readable plain text from the HTML.
@@ -1176,11 +1136,6 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 // JitterPace returns a randomized delay between channel fetches.
 func JitterPace() time.Duration {
 	return time.Duration(1000+rand.Int64N(2000)) * time.Millisecond
-}
-
-// PostsFromMessages converts channel messages into posts using fallback private channel URLs.
-func PostsFromMessages(channelID int64, msgs []gotd.MessageClass, minID int64) ([]Post, int64) {
-	return PostsFromMessagesWithChannel(channelID, "", msgs, minID)
 }
 
 // PostsFromMessagesWithChannel converts channel messages into posts with public or private URLs.

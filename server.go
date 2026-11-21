@@ -21,9 +21,6 @@ import (
 //go:embed server/templates/*.html server/static/*
 var serverEmbeddedFS embed.FS
 
-// DefaultAISystemPrompt is the fallback prompt description.
-const DefaultAISystemPrompt = "Ты строгий оценщик вакансий для кандидата."
-
 // TaskDispatcher coordinates background and on-demand asynchronous tasks.
 type TaskDispatcher interface {
 	Trigger(taskName string) error
@@ -512,25 +509,10 @@ type ReportViewData struct {
 	HHQueries string
 
 	// AI Settings Tab
-	AILookFor      string
-	AIAvoid        string
-	AIMinScore     string
-	AISystemPrompt string
-	Endpoint       string
-	System1Model   string
-	System2Model   string
-
-	// Legacy compat
-	LastDigestReviewed   int
-	LastDigestSelected   int
-	TelegramLastFetchAgo string
-	TelegramPostsCount   int
-	HHQueriesCount       int
-	HHLastFetchAgo       string
-	HHPostsCount         int
-	NormalizedJobsCount  int
-	LastSortTime         string
-	NextSortTime         string
+	AILookFor    string
+	Endpoint     string
+	System1Model string
+	System2Model string
 }
 
 func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportViewData {
@@ -613,7 +595,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	unrankedJobs, _ := s.st.CountUnevaluatedJobs(ctx)
 
 	var (
-		lastDigestCreated          *time.Time
 		lastDigestTime             = "еще не отправлялся"
 		lastDigestAgo              = "еще не отправлялся"
 		lastDigestStatus           = "delivered"
@@ -625,7 +606,6 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	if lastDigest, err := s.st.GetLastDigest(ctx); err == nil && lastDigest != nil {
 		hasDigest = true
-		lastDigestCreated = &lastDigest.CreatedAt
 		lastDigestTime = formatRussianDate(lastDigest.CreatedAt)
 		diff := now.Sub(lastDigest.CreatedAt.In(AppLocation))
 		if hours := int(diff.Hours()); hours > 0 {
@@ -692,24 +672,8 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	if aiLookFor == "" {
 		aiLookFor = "Product Management, Marketing, Content, Growth, Tech/Digital roles"
 	}
-	aiAvoid, _ := s.st.GetSetting(ctx, "ai_avoid")
-	if aiAvoid == "" {
-		aiAvoid = "Software Engineering, DevOps, MLM, crypto scams, cold outreach sales"
-	}
-	aiMinScore, _ := s.st.GetSetting(ctx, "ai_min_score")
-	if aiMinScore == "" {
-		aiMinScore = "70"
-	}
-	aiSystemPrompt, _ := s.st.GetSetting(ctx, "ai_system_prompt")
-	if strings.TrimSpace(aiSystemPrompt) == "" {
-		aiSystemPrompt = DefaultAISystemPrompt
-	}
 
 	nextHours := calculateHoursUntil(now, schedule)
-
-	tgCount, _ := s.st.CountAdsBySourceSince(ctx, "telegram", lastDigestCreated)
-	hhCount, _ := s.st.CountAdsBySourceSince(ctx, "headhunter", lastDigestCreated)
-	jobsCount, _ := s.st.CountJobsSince(ctx, lastDigestCreated)
 
 	taskTG := s.getTaskStatus(ctx, TaskTelegram, now)
 	taskHH := s.getTaskStatus(ctx, TaskHeadHunter, now)
@@ -769,24 +733,10 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 		HHCookies: hhCookies,
 		HHQueries: hhQueries,
 
-		AILookFor:      aiLookFor,
-		AIAvoid:        aiAvoid,
-		AIMinScore:     aiMinScore,
-		AISystemPrompt: aiSystemPrompt,
-		Endpoint:       llmCfg.Endpoint,
-		System1Model:   llmCfg.System1Model,
-		System2Model:   llmCfg.System2Model,
-
-		LastDigestReviewed:   totalJobs,
-		LastDigestSelected:   totalDigestJobs,
-		TelegramLastFetchAgo: "недавно",
-		TelegramPostsCount:   tgCount,
-		HHQueriesCount:       5,
-		HHLastFetchAgo:       "недавно",
-		HHPostsCount:         hhCount,
-		NormalizedJobsCount:  jobsCount,
-		LastSortTime:         "недавно",
-		NextSortTime:         "30 минут",
+		AILookFor:    aiLookFor,
+		Endpoint:     llmCfg.Endpoint,
+		System1Model: llmCfg.System1Model,
+		System2Model: llmCfg.System2Model,
 	}
 }
 

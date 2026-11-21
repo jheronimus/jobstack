@@ -50,11 +50,6 @@ func TestFilterHelpers(t *testing.T) {
 		t.Errorf("expected IsMultiVacancyDigest=true")
 	}
 
-	urls := FindExternalURLs("check https://t.me/c/123/456 and https://hh.ru/vacancy/999")
-	if len(urls) != 1 || urls[0] != "https://hh.ru/vacancy/999" {
-		t.Errorf("unexpected external URLs: %v", urls)
-	}
-
 	txt1 := "Vacancy at Acme https://t.me/recruiter and https://careers.acme.com/apply"
 	if u := FirstApplyURL(txt1); u != "https://careers.acme.com/apply" {
 		t.Errorf("expected external URL, got %q", u)
@@ -507,7 +502,6 @@ func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
 	defer srv.Close()
 
 	_ = st.SetSetting(ctx, "endpoint", srv.URL)
-	_ = st.SetSetting(ctx, "llmd_endpoint", srv.URL)
 
 	eng := NewTGEngine(st, t.TempDir())
 	post := Post{

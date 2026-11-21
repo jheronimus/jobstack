@@ -21,7 +21,6 @@ func setupServerTestStore(t *testing.T) *Store {
 	_ = st.SetSetting(ctx, "telegram_channels", `["chan1", "chan2"]`)
 	_ = st.SetSetting(ctx, "hh_queries", "product manager\nмаркетолог")
 	_ = st.SetSetting(ctx, "ai_look_for", "Product Manager")
-	_ = st.SetSetting(ctx, "ai_avoid", "DevOps")
 
 	rawAds := []RawAd{
 		{
@@ -205,10 +204,8 @@ func TestRenderSettingsTabs(t *testing.T) {
 		{
 			tab: "settings",
 			expected: []string{
-				"Критерии поиска и ранжирования",
-				"ai_system_prompt",
+				"Критерии поиска и оценки",
 				"ai_look_for",
-				"ai_avoid",
 				"endpoint",
 				"system1_model",
 				"system2_model",

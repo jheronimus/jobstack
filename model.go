@@ -58,29 +58,6 @@ func FormatHHURL(hhID string) string {
 	return fmt.Sprintf("https://hh.ru/vacancy/%s", hhID)
 }
 
-// OriginURL returns the web URL to the original posting.
-func (a *RawAd) OriginURL(channelUsername string) string {
-	if a.HHID != "" {
-		return FormatHHURL(a.HHID)
-	}
-	if a.TGID != "" {
-		if channelUsername != "" {
-			parts := strings.Split(a.TGID, ":")
-			if len(parts) == 2 {
-				return fmt.Sprintf("https://t.me/%s/%s", strings.TrimPrefix(channelUsername, "@"), parts[1])
-			}
-		}
-		return FormatTGURL(a.TGID)
-	}
-	if after, ok := strings.CutPrefix(a.ID, "hh:"); ok {
-		return FormatHHURL(after)
-	}
-	if after, ok := strings.CutPrefix(a.ID, "tg:"); ok {
-		return FormatTGURL(after)
-	}
-	return ""
-}
-
 // Job represents a normalized job vacancy stored in the jobs table.
 type Job struct {
 	AdsID         string     `json:"ads_id"`
