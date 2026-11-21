@@ -44,6 +44,14 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 			return
 		}
 		if strings.Contains(r.URL.Path, "search/vacancy") {
+			if r.URL.Query().Get("order_by") != "publication_time" {
+				t.Errorf("expected order_by=publication_time, got %q", r.URL.Query().Get("order_by"))
+			}
+			if r.URL.Query().Get("text") == "all_test" && r.URL.Query().Get("search_field") != "" {
+				t.Errorf("expected empty search_field for all: prefix, got %q", r.URL.Query().Get("search_field"))
+			} else if r.URL.Query().Get("text") == "product" && r.URL.Query().Get("search_field") != "name" {
+				t.Errorf("expected search_field=name for default search, got %q", r.URL.Query().Get("search_field"))
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`<a href="/vacancy/12345">Vacancy 1</a>`))
 			return
@@ -81,6 +89,10 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 	}
 	if len(vacancies) != 1 || vacancies[0].ID != "12345" {
 		t.Fatalf("unexpected search results: %+v", vacancies)
+	}
+
+	if _, err := client.Search(ctx, "all:all_test", 1); err != nil {
+		t.Fatalf("client.Search with all: failed: %v", err)
 	}
 }
 

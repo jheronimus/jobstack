@@ -20,7 +20,7 @@ import (
 const (
 	defaultHHBaseURL = "https://hh.ru"
 	defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-	defaultHHQueries = "product manager, маркетолог, руководитель проектов"
+	defaultHHQueries = "product manager, product owner, продакт-менеджер, менеджер продукта, growth manager, head of content, директор по контенту, руководитель контент*, главный редактор, шеф-редактор, издатель, head of media, директор медиа*, руководитель медиа*, SMM Team Lead, head of SMM, руководитель SMM, lead SMM, руководитель (SMM OR СММ OR SММ)"
 )
 
 var (
@@ -198,9 +198,24 @@ func (c *HHClient) Search(ctx context.Context, query string, limit int) ([]HHVac
 		default:
 		}
 
+		qText := query
+		searchField := "name"
+		if strings.HasPrefix(strings.ToLower(qText), "all:") {
+			qText = strings.TrimSpace(qText[4:])
+			searchField = ""
+		} else if strings.HasPrefix(strings.ToLower(qText), "name:") {
+			qText = strings.TrimSpace(qText[5:])
+			searchField = "name"
+		} else if strings.Contains(qText, "NAME:") || strings.Contains(qText, "DESCRIPTION:") || strings.Contains(qText, "COMPANY_NAME:") {
+			searchField = ""
+		}
+
 		params := url.Values{}
-		params.Set("text", query)
-		params.Set("search_field", "name")
+		params.Set("text", qText)
+		if searchField != "" {
+			params.Set("search_field", searchField)
+		}
+		params.Set("order_by", "publication_time")
 		params.Set("area", "113")
 		params.Set("page", fmt.Sprintf("%d", page))
 
