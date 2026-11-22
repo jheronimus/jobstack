@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,5 +152,36 @@ func TestHHEngine_ProcessPendingDebt(t *testing.T) {
 	}
 	if n2 != 0 {
 		t.Fatalf("expected 0, got %d", n2)
+	}
+}
+
+func TestHH_BotChallengeDetection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Подтвердите, что вы не робот</title></head><body><h1>Подтвердите, что вы не робот</h1><form action="/account/captcha"></form></body></html>`))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	client := NewHHClientWithBaseURL(srv.URL, "session=valid")
+	client.FastSleep = true
+
+	// 1. Search page captcha
+	_, err := client.Search(ctx, "product")
+	if !errors.Is(err, ErrBotChallenge) {
+		t.Fatalf("expected ErrBotChallenge on search page, got %v", err)
+	}
+
+	// 2. Vacancy detail page captcha
+	_, err = client.Get(ctx, "12345")
+	if !errors.Is(err, ErrBotChallenge) {
+		t.Fatalf("expected ErrBotChallenge on vacancy get, got %v", err)
+	}
+
+	// 3. Search on query surfaces ErrBotChallenge
+	_, err = client.Search(ctx, "product")
+	if !errors.Is(err, ErrBotChallenge) {
+		t.Fatalf("expected ErrBotChallenge, got %v", err)
 	}
 }

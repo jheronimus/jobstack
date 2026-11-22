@@ -21,7 +21,26 @@ const (
 
 var (
 	ErrSessionExpired = errors.New("session expired or unauthenticated")
+	ErrBotChallenge   = errors.New("headhunter bot protection / captcha encountered")
 )
+
+func isBotChallenge(resp *http.Response, body string) bool {
+	if resp != nil {
+		if resp.Request != nil && resp.Request.URL != nil {
+			path := strings.ToLower(resp.Request.URL.Path)
+			if strings.Contains(path, "/captcha") || strings.Contains(path, "/robot") {
+				return true
+			}
+		}
+		if resp.Header.Get("Server") == "ddos-guard" && len(strings.TrimSpace(body)) < 200 && !strings.Contains(body, "<html") {
+			return true
+		}
+	}
+	return strings.Contains(body, "Подтвердите, что вы не робот") ||
+		strings.Contains(body, "action=\"/account/captcha\"") ||
+		strings.Contains(body, "captcha.hh.ru") ||
+		strings.Contains(body, "data-qa=\"captcha\"")
+}
 
 // HHClient interacts directly with HeadHunter web endpoints.
 type HHClient struct {
@@ -143,6 +162,15 @@ func (c *HHClient) doGet(ctx context.Context, pathOrURL string, referer string) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	content := string(b)
+	if isBotChallenge(resp, content) {
+		return "", ErrBotChallenge
+	}
+
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
 		return "", ErrSessionExpired
 	}
@@ -154,11 +182,7 @@ func (c *HHClient) doGet(ctx context.Context, pathOrURL string, referer string) 
 		c.effectiveBaseURL = resp.Request.URL.Scheme + "://" + resp.Request.URL.Host
 	}
 
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	return content, nil
 }
 
 func (c *HHClient) doPost(ctx context.Context, pathOrURL string, referer string, form url.Values) (string, error) {
@@ -186,15 +210,23 @@ func (c *HHClient) doPost(ctx context.Context, pathOrURL string, referer string,
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-		return "", ErrSessionExpired
-	}
-
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
 	}
-	return string(b), nil
+	content := string(b)
+	if isBotChallenge(resp, content) {
+		return "", ErrBotChallenge
+	}
+
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
+		return "", ErrSessionExpired
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("HTTP %d for %q", resp.StatusCode, targetURL)
+	}
+
+	return content, nil
 }
 
 func (c *HHClient) applyHeaders(req *http.Request, referer string) {

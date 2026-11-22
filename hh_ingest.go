@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"log/slog"
@@ -154,6 +155,9 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 		searchURL := fmt.Sprintf("/search/vacancy?%s", params.Encode())
 		searchHTML, err := c.doGet(ctx, searchURL, "")
 		if err != nil {
+			if errors.Is(err, ErrBotChallenge) {
+				return nil, err
+			}
 			slog.Warn("failed to fetch HH search page", "query", query, "page", page, "error", err)
 			break
 		}
@@ -181,6 +185,9 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 
 		vac, err := c.Get(ctx, vid)
 		if err != nil {
+			if errors.Is(err, ErrBotChallenge) {
+				return vacancies, err
+			}
 			continue
 		}
 		vacancies = append(vacancies, *vac)
@@ -282,6 +289,9 @@ func (e *HHEngine) Run(ctx context.Context) (int, error) {
 
 		vacancies, err := client.Search(ctx, query)
 		if err != nil {
+			if errors.Is(err, ErrBotChallenge) {
+				return 0, fmt.Errorf("headhunter query %q: %w", query, err)
+			}
 			slog.Warn("headhunter search query failed", "query", query, "error", err)
 			continue
 		}
