@@ -41,76 +41,71 @@ type HHVacancy struct {
 	SalaryCurrency string    `json:"salary_currency,omitempty"`
 	PublishedAt    time.Time `json:"published_at,omitempty"`
 	URL            string    `json:"url,omitempty"`
-
-	// Schema.org JSON-LD fields for direct unmarshaling from vacancy page script tags
-	Type               string `json:"@type,omitempty"`
-	DatePosted         string `json:"datePosted,omitempty"`
-	HiringOrganization struct {
-		Name string `json:"name"`
-	} `json:"hiringOrganization,omitempty"`
-	JobLocation struct {
-		Address struct {
-			AddressLocality string `json:"addressLocality"`
-		} `json:"address"`
-	} `json:"jobLocation,omitempty"`
-	BaseSalary struct {
-		Currency string `json:"currency"`
-		Value    struct {
-			MinValue int `json:"minValue"`
-			MaxValue int `json:"maxValue"`
-			Value    int `json:"value"`
-		} `json:"value"`
-	} `json:"baseSalary,omitempty"`
 }
 
-// Normalize populates canonical fields from parsed Schema.org data and strips HTML.
-func (v *HHVacancy) Normalize(vacancyID string) {
-	v.ID = vacancyID
-	v.VacancyID = vacancyID
-	v.Title = strings.TrimSpace(v.Title)
-	if v.Employer == "" {
-		v.Employer = strings.TrimSpace(v.HiringOrganization.Name)
+// UnmarshalJSON handles both canonical vacancy JSON and Schema.org JobPosting JSON-LD.
+func (v *HHVacancy) UnmarshalJSON(data []byte) error {
+	type Alias HHVacancy
+	var a struct {
+		Alias
+		Type               string `json:"@type"`
+		DatePosted         string `json:"datePosted"`
+		HiringOrganization struct {
+			Name string `json:"name"`
+		} `json:"hiringOrganization"`
+		JobLocation struct {
+			Address struct {
+				AddressLocality string `json:"addressLocality"`
+			} `json:"address"`
+		} `json:"jobLocation"`
+		BaseSalary struct {
+			Currency string `json:"currency"`
+			Value    struct {
+				MinValue int `json:"minValue"`
+				MaxValue int `json:"maxValue"`
+				Value    int `json:"value"`
+			} `json:"value"`
+		} `json:"baseSalary"`
 	}
-	if v.Location == "" {
-		v.Location = strings.TrimSpace(v.JobLocation.Address.AddressLocality)
-	}
-	if v.SalaryMin == 0 && v.SalaryMax == 0 {
-		v.SalaryMin = v.BaseSalary.Value.MinValue
-		v.SalaryMax = v.BaseSalary.Value.MaxValue
-		if v.SalaryMin == 0 && v.SalaryMax == 0 && v.BaseSalary.Value.Value > 0 {
-			v.SalaryMin = v.BaseSalary.Value.Value
-		}
-	}
-	if v.SalaryCurrency == "" {
-		v.SalaryCurrency = v.BaseSalary.Currency
-	}
-	if v.PublishedAt.IsZero() && v.DatePosted != "" {
-		if t, err := time.Parse(time.RFC3339, v.DatePosted); err == nil {
-			v.PublishedAt = t.UTC()
-		} else {
-			v.PublishedAt = time.Now().UTC()
-		}
-	} else if v.PublishedAt.IsZero() {
-		v.PublishedAt = time.Now().UTC()
-	}
-	if v.URL == "" {
-		v.URL = fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID)
-	}
-	v.Description = CleanHTML(v.Description)
 
-	// Clear Schema.org fields to keep persisted payload clean
-	v.Type = ""
-	v.DatePosted = ""
-	v.HiringOrganization.Name = ""
-	v.JobLocation.Address.AddressLocality = ""
-	v.BaseSalary = struct {
-		Currency string `json:"currency"`
-		Value    struct {
-			MinValue int `json:"minValue"`
-			MaxValue int `json:"maxValue"`
-			Value    int `json:"value"`
-		} `json:"value"`
-	}{}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+
+	if a.Type != "" && a.Type != "JobPosting" {
+		return fmt.Errorf("not a JobPosting schema: %s", a.Type)
+	}
+
+	*v = HHVacancy(a.Alias)
+
+	// If Schema.org fields are present, map them into canonical fields
+	if a.Type == "JobPosting" || a.HiringOrganization.Name != "" || a.DatePosted != "" {
+		if v.Employer == "" {
+			v.Employer = strings.TrimSpace(a.HiringOrganization.Name)
+		}
+		if v.Location == "" {
+			v.Location = strings.TrimSpace(a.JobLocation.Address.AddressLocality)
+		}
+		if v.SalaryCurrency == "" {
+			v.SalaryCurrency = a.BaseSalary.Currency
+		}
+		if v.SalaryMin == 0 && v.SalaryMax == 0 {
+			v.SalaryMin = a.BaseSalary.Value.MinValue
+			v.SalaryMax = a.BaseSalary.Value.MaxValue
+			if v.SalaryMin == 0 && v.SalaryMax == 0 && a.BaseSalary.Value.Value > 0 {
+				v.SalaryMin = a.BaseSalary.Value.Value
+			}
+		}
+		if v.PublishedAt.IsZero() && a.DatePosted != "" {
+			if t, err := time.Parse(time.RFC3339, a.DatePosted); err == nil {
+				v.PublishedAt = t.UTC()
+			}
+		}
+		v.Title = strings.TrimSpace(v.Title)
+		v.Description = CleanHTML(v.Description)
+	}
+
+	return nil
 }
 
 // Search executes a vacancy search for a query and returns extracted jobs.
@@ -232,8 +227,15 @@ func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 		if err := json.Unmarshal([]byte(strings.TrimSpace(sm[1])), &vac); err != nil {
 			continue
 		}
-		if vac.Type == "JobPosting" {
-			vac.Normalize(vacancyID)
+		if vac.Title != "" {
+			vac.ID = vacancyID
+			vac.VacancyID = vacancyID
+			if vac.URL == "" {
+				vac.URL = fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID)
+			}
+			if vac.PublishedAt.IsZero() {
+				vac.PublishedAt = time.Now().UTC()
+			}
 			return &vac, nil
 		}
 	}
