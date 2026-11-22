@@ -185,6 +185,11 @@ func runCLI() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+	defer func() {
+		unloadCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		UnloadModels(unloadCtx, st)
+	}()
 
 	if jobsFlag.set {
 		limit := jobsFlag.limit

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -120,6 +121,57 @@ func CheckLLMHealth(ctx context.Context, endpoint string, models ...string) Heal
 		IsHealthy:    true,
 		Message:      "LLM server is running and ready",
 		Endpoint:     endpoint,
+	}
+}
+
+// UnloadModels sends model unload requests to the llama.cpp server endpoint for configured models.
+// Best-effort: failures (such as unsupported router or network errors) are safely ignored.
+func UnloadModels(ctx context.Context, st *Store) {
+	if st == nil {
+		return
+	}
+	cfg := GetLLMConfig(ctx, st)
+	UnloadModelsWithConfig(ctx, cfg)
+}
+
+// UnloadModelsWithConfig sends model unload requests to the llama.cpp server endpoint.
+func UnloadModelsWithConfig(ctx context.Context, cfg LLMConfig) {
+	endpoint := strings.TrimSpace(cfg.Endpoint)
+	if endpoint == "" {
+		return
+	}
+
+	seen := make(map[string]bool)
+	var models []string
+	for _, m := range []string{cfg.System1Model, cfg.System2Model} {
+		m = strings.TrimSpace(m)
+		if m != "" && !seen[m] {
+			seen[m] = true
+			models = append(models, m)
+		}
+	}
+	if len(models) == 0 {
+		models = []string{"laya", "qwen"}
+	}
+
+	unloadURL := strings.TrimRight(endpoint, "/") + "/models/unload"
+	for _, model := range models {
+		body, err := json.Marshal(map[string]string{"model": model})
+		if err != nil {
+			continue
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, unloadURL, bytes.NewReader(body))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := healthHTTPClient.Do(req)
+		if err != nil {
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		slog.Debug("unloaded llm model", "model", model, "status", resp.StatusCode)
 	}
 }
 

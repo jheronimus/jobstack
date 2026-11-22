@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -259,4 +260,95 @@ func TestLLM_SplitDigest(t *testing.T) {
 	if vacancies[0].Title != "Product Analyst" || vacancies[1].Title != "Marketing Lead" {
 		t.Fatalf("unexpected vacancy titles: %+v", vacancies)
 	}
+}
+
+func TestLLM_UnloadModels(t *testing.T) {
+	var requestedModels []string
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/models/unload" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		var req map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requestedModels = append(requestedModels, req["model"])
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+	_ = st.SetSetting(ctx, "system1_model", "test-model-1")
+	_ = st.SetSetting(ctx, "system2_model", "test-model-2")
+
+	UnloadModels(ctx, st)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requestedModels) != 2 || requestedModels[0] != "test-model-1" || requestedModels[1] != "test-model-2" {
+		t.Fatalf("unexpected requested models: %v", requestedModels)
+	}
+}
+
+func TestLLM_UnloadModels_Defaults(t *testing.T) {
+	var requestedModels []string
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/unload" {
+			var req map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			requestedModels = append(requestedModels, req["model"])
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+
+	UnloadModels(ctx, st)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requestedModels) != 2 || requestedModels[0] != "laya" || requestedModels[1] != "qwen" {
+		t.Fatalf("unexpected requested default models: %v", requestedModels)
+	}
+}
+
+func TestLLM_UnloadModels_EmptyEndpoint(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	// Should not panic or err when endpoint is unconfigured
+	UnloadModels(ctx, st)
+	UnloadModels(ctx, nil)
 }

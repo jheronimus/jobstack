@@ -11,6 +11,7 @@ if command -v llama-server >/dev/null 2>&1; then
 	export LLAMA_ARG_FREQUENCY_PENALTY=0.3
 	export LLAMA_ARG_PRESENCE_PENALTY=0.3
 	export LLAMA_ARG_THREADS=2
+	export LLAMA_ARG_SLEEP_IDLE_SECONDS=300
 	llama-server \
 		--models-dir "$models_dir" \
 		--host 127.0.0.1 \
@@ -24,6 +25,7 @@ if command -v llama-server >/dev/null 2>&1; then
 		--frequency-penalty 0.3 \
 		--presence-penalty 0.3 \
 		--reasoning off \
+		--sleep-idle-seconds 300 \
 		&
 fi
 

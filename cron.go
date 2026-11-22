@@ -339,6 +339,11 @@ func (d *Dispatcher) execute(ctx context.Context, taskName string) error {
 func (d *Dispatcher) runIngestionPipeline(ctx context.Context, taskName string, runFn func(ctx context.Context) (int, error)) error {
 	d.pipeMu.Lock()
 	defer d.pipeMu.Unlock()
+	defer func() {
+		unloadCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		UnloadModels(unloadCtx, d.st)
+	}()
 
 	slog.Info("starting pipeline run", "task", taskName)
 	taskCtx, cancel := context.WithTimeout(ctx, 45*time.Minute)
