@@ -56,10 +56,8 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 			break
 		}
 
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 
 		qText := query
@@ -107,10 +105,8 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 
 	var vacancies []HHVacancy
 	for _, vid := range vacancyIDs {
-		select {
-		case <-ctx.Done():
-			return vacancies, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return vacancies, err
 		}
 
 		vac, err := c.Get(ctx, vid)

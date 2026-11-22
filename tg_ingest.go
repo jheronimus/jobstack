@@ -142,10 +142,8 @@ func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Water
 
 		failedChannels := 0
 		for _, target := range targets {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			default:
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 
 			minID := watermarks[target.ID]
