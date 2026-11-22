@@ -6,12 +6,12 @@ mkdir -p "$TARGET_DIR"
 
 echo "=== Ensuring Jobstack AI models in $TARGET_DIR ==="
 
-# 1. System 1: Laya Multilingual Q8_0 GGUF (Decision Model)
-LAYA_FILE="$TARGET_DIR/laya-multilingual-Q8_0.gguf"
+# 1. System 1: Laya Q8_0 GGUF (Decision Model)
+LAYA_FILE="$TARGET_DIR/Laya-Q8_0.gguf"
 if [ ! -f "$LAYA_FILE" ]; then
-	echo "Downloading Laya Multilingual Q8_0 GGUF..."
+	echo "Downloading Laya Q8_0 GGUF..."
 	curl -fL -o "$LAYA_FILE" \
-		"https://huggingface.co/Weidows/laya-multilingual-GGUF/resolve/main/laya-multilingual-Q8_0.gguf"
+		"https://huggingface.co/ggml-org/Laya-GGUF/resolve/main/Laya-Q8_0.gguf"
 fi
 (cd "$TARGET_DIR" && ln -sf "$(basename "$LAYA_FILE")" laya.gguf)
 
