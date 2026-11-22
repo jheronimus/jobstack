@@ -260,8 +260,7 @@ func (e *HHEngine) Run(ctx context.Context) (int, error) {
 			queryList = ParseQueries(defaultHHQueries)
 		}
 
-		cookies, _ := e.st.GetSetting(ctx, "hh_cookies")
-		client := NewHHClient(cookies)
+		client := NewHHClient("")
 
 		for _, query := range queryList {
 			if ctx.Err() != nil {
