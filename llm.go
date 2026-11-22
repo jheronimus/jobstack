@@ -389,11 +389,16 @@ func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*R
 	}
 
 	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("no chat completion choices returned")
+		return nil, fmt.Errorf("system 2 returned no choices in completion response")
+	}
+
+	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	if content == "" {
+		return nil, fmt.Errorf("system 2 returned empty completion (choices[0].message.content is empty)")
 	}
 
 	return &Response{
-		Text: parsed.Choices[0].Message.Content,
+		Text: content,
 		Raw:  parsed,
 	}, nil
 }

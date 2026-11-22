@@ -352,3 +352,32 @@ func TestLLM_UnloadModels_EmptyEndpoint(t *testing.T) {
 	UnloadModels(ctx, st)
 	UnloadModels(ctx, nil)
 }
+
+func TestLLM_EmptySystem2Response(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": "   "}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+
+	_, err = ExtractJob(ctx, st, "Some vacancy text", "", "")
+	if err == nil {
+		t.Fatal("expected error on empty system 2 response, got nil")
+	}
+	if !strings.Contains(err.Error(), "system 2 returned empty completion") {
+		t.Fatalf("expected clear empty error message, got: %v", err)
+	}
+}
