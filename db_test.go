@@ -131,6 +131,22 @@ func TestStore_DigestsAndSchedule(t *testing.T) {
 		t.Fatalf("unexpected digest text: %s", lastD.DigestText)
 	}
 
+	since, until, err := st.GetLastDigestInterval(ctx)
+	if err != nil {
+		t.Fatalf("GetLastDigestInterval failed: %v", err)
+	}
+	if until.Sub(since) < 23*time.Hour || until.Sub(since) > 25*time.Hour {
+		t.Fatalf("unexpected interval for single digest: %v to %v", since, until)
+	}
+
+	upcomingSince, err := st.GetUpcomingDigestSince(ctx)
+	if err != nil {
+		t.Fatalf("GetUpcomingDigestSince failed: %v", err)
+	}
+	if upcomingSince.IsZero() {
+		t.Fatalf("expected non-zero upcomingSince")
+	}
+
 	// Schedule check
 	sched, err := st.GetScheduleTask(ctx, "tg")
 	if err != nil || sched == nil {

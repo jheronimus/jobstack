@@ -106,10 +106,10 @@ func TestHHEngine_ReprocessPending(t *testing.T) {
 	}
 	defer st.Close()
 
-	eng := NewHHEngine(st)
-	n, err := eng.ReprocessPending(ctx)
+	eng := &HHEngine{st: st, SkipFetch: true}
+	n, err := eng.Run(ctx)
 	if err != nil {
-		t.Fatalf("ReprocessPending failed: %v", err)
+		t.Fatalf("HHEngine.Run failed: %v", err)
 	}
 	if n != 0 {
 		t.Fatalf("expected 0, got %d", n)
@@ -135,10 +135,10 @@ func TestHHEngine_ProcessPendingDebt(t *testing.T) {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	eng := NewHHEngine(st)
-	n, err := eng.ProcessPending(ctx)
+	eng := &HHEngine{st: st, SkipFetch: true}
+	n, err := eng.Run(ctx)
 	if err != nil {
-		t.Fatalf("ProcessPending failed: %v", err)
+		t.Fatalf("HHEngine.Run failed: %v", err)
 	}
 	if n != 0 {
 		t.Fatalf("expected 0, got %d", n)
@@ -146,9 +146,12 @@ func TestHHEngine_ProcessPendingDebt(t *testing.T) {
 
 	since := time.Now().UTC().Add(-1 * time.Hour)
 	until := time.Now().UTC().Add(1 * time.Hour)
-	n2, err := eng.ReprocessBetween(ctx, since, until)
+	if err := st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
+		t.Fatalf("ResetRawAdsBetween failed: %v", err)
+	}
+	n2, err := eng.Run(ctx)
 	if err != nil {
-		t.Fatalf("ReprocessBetween failed: %v", err)
+		t.Fatalf("HHEngine.Run after reset failed: %v", err)
 	}
 	if n2 != 0 {
 		t.Fatalf("expected 0, got %d", n2)

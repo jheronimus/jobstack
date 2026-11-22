@@ -56,7 +56,7 @@ task db:backup  # Snapshot remote SQLite DB and backup to MEGA
 
 ### 4. CLI Utilities
 
-Run inspection commands directly against the database:
+Run inspection and reprocessing commands directly against the database:
 
 ```sh
 jobstack -jobs 20              # Dump eligible jobs as JSON
@@ -64,4 +64,9 @@ jobstack -job <id>             # Show single job details
 jobstack -last-digest          # Output last sent digest as JSON
 jobstack -search-hh "product"  # Run live HeadHunter search
 jobstack -channels             # List subscribed Telegram channels
+
+# Reprocessing & Benchmarking
+jobstack -reprocess-upcoming   # Live fetch + reprocess ads for the next digest
+jobstack -reprocess-last-digest # Offline reprocess and re-send the last delivered digest
+jobstack -reprocess-since "2026-10-14T00:00:00Z" # Offline reprocess window for benchmark runs
 ```

@@ -438,10 +438,10 @@ func TestTGEngine_ReprocessPending(t *testing.T) {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	eng := NewTGEngine(st, t.TempDir())
-	n, err := eng.ReprocessPending(ctx)
+	eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
+	n, err := eng.Run(ctx, 0, nil)
 	if err != nil {
-		t.Fatalf("ReprocessPending failed: %v", err)
+		t.Fatalf("Run failed: %v", err)
 	}
 	if n != 0 {
 		t.Fatalf("expected 0 saved jobs from spam, got %d", n)
@@ -561,12 +561,15 @@ func TestTGEngine_ReprocessBetween(t *testing.T) {
 		t.Fatalf("SaveRawAds failed: %v", err)
 	}
 
-	eng := NewTGEngine(st, t.TempDir())
+	eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
 	since := time.Now().UTC().Add(-1 * time.Hour)
 	until := time.Now().UTC().Add(1 * time.Hour)
-	n, err := eng.ReprocessBetween(ctx, since, until)
+	if err := st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
+		t.Fatalf("ResetRawAdsBetween failed: %v", err)
+	}
+	n, err := eng.Run(ctx, 0, nil)
 	if err != nil {
-		t.Fatalf("ReprocessBetween failed: %v", err)
+		t.Fatalf("Run failed: %v", err)
 	}
 	if n != 0 {
 		t.Fatalf("expected 0, got %d", n)

@@ -81,9 +81,10 @@ func runCLI() {
 	digestSinceFlag := flag.String("digest-since", "", "Lower cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-14T11:00:00+03:00)")
 	digestUntilFlag := flag.String("digest-until", "", "Upper cutoff timestamp (RFC3339) for digest vacancies (e.g. 2026-10-15T11:00:00+03:00)")
 	digestChannelsFlag := flag.String("digest-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off digest to")
-	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339)")
+	reprocessUpcomingFlag := flag.Bool("reprocess-upcoming", false, "Reprocess ads for the upcoming digest, including live fetching")
+	reprocessLastDigestFlag := flag.Bool("reprocess-last-digest", false, "Reprocess historical ads from the last delivered digest and resend via Telegram bot")
+	reprocessSinceFlag := flag.String("reprocess-since", "", "Reprocess raw ads published after timestamp (RFC3339) in offline mode")
 	reprocessUntilFlag := flag.String("reprocess-until", "", "Reprocess raw ads published before timestamp (RFC3339)")
-	reprocessPendingFlag := flag.Bool("reprocess-pending", false, "Reprocess all raw ads that currently have processed_at IS NULL")
 	reEvaluateSinceFlag := flag.String("re-evaluate-since", "", "Re-evaluate existing jobs evaluated after timestamp (RFC3339)")
 	tgFlag := flag.Bool("tg", false, "Run Telegram ingestion, cleaning, and evaluation once and exit")
 	tgChannelsFlag := flag.String("tg-channels", "", "Comma-separated Telegram channel IDs or @usernames to restrict the one-off ingestion to")
@@ -147,8 +148,8 @@ func runCLI() {
 
 	isOneOff := jobsFlag.set || *jobIDFlag != "" || *lastDigestFlag || *searchHHFlag != "" ||
 		*channelsFlag || *leaveChannelFlag != 0 || *joinFlag != "" || *muteChannelFlag != 0 ||
-		*reprocessSinceFlag != "" || *reprocessPendingFlag || *reEvaluateSinceFlag != "" ||
-		*digestFlag || *tgFlag || *hhFlag
+		*reprocessUpcomingFlag || *reprocessLastDigestFlag || *reprocessSinceFlag != "" ||
+		*reEvaluateSinceFlag != "" || *digestFlag || *tgFlag || *hhFlag
 
 	if !isOneOff {
 		if err := RunDaemon(ctx, dataDir, configDir, host, port); err != nil {
@@ -367,8 +368,72 @@ func runCLI() {
 		ConfigDir: configDir,
 	})
 
+	if *reprocessUpcomingFlag {
+		slog.Info("running upcoming digest reprocessing")
+		since, err := st.GetUpcomingDigestSince(ctx)
+		if err != nil {
+			slog.Error("failed to get upcoming digest cutoff", "error", err)
+			os.Exit(1)
+		}
+		until := time.Now().UTC()
+		slog.Info("resetting raw ads for upcoming digest", "since", since.Format(time.RFC3339), "until", until.Format(time.RFC3339))
+		if err := st.ResetRawAdsBetween(ctx, since, until, ""); err != nil {
+			slog.Error("failed to reset raw ads", "error", err)
+			os.Exit(1)
+		}
+		engTG := &TGEngine{st: st, configDir: configDir, SkipFetch: false}
+		savedTG, err := engTG.Run(ctx, 50, nil)
+		if err != nil {
+			slog.Error("tg upcoming reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		engHH := &HHEngine{st: st, SkipFetch: false}
+		savedHH, err := engHH.Run(ctx)
+		if err != nil {
+			slog.Error("hh upcoming reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("upcoming digest reprocessing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
+		return
+	}
+
+	if *reprocessLastDigestFlag {
+		slog.Info("running last delivered digest reprocessing")
+		since, until, err := st.GetLastDigestInterval(ctx)
+		if err != nil {
+			slog.Error("failed to get last digest interval", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("resetting raw ads for last digest interval", "since", since.Format(time.RFC3339), "until", until.Format(time.RFC3339))
+		if err := st.ResetRawAdsBetween(ctx, since, until, ""); err != nil {
+			slog.Error("failed to reset raw ads", "error", err)
+			os.Exit(1)
+		}
+		engTG := &TGEngine{st: st, configDir: configDir, SkipFetch: true}
+		savedTG, err := engTG.Run(ctx, 0, nil)
+		if err != nil {
+			slog.Error("tg last digest reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		engHH := &HHEngine{st: st, SkipFetch: true}
+		savedHH, err := engHH.Run(ctx)
+		if err != nil {
+			slog.Error("hh last digest reprocess failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("re-evaluating and re-delivering last digest", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
+		botURL, _ := st.GetSetting(ctx, "telegram_bot_base_url")
+		count, err := BuildAndDeliverBetween(ctx, st, &since, &until, nil, botURL)
+		if err != nil {
+			slog.Error("redelivery of last digest failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("last digest re-delivery completed", "jobs_delivered", count)
+		return
+	}
+
 	if *reprocessSinceFlag != "" {
-		slog.Info("running raw ads reprocessing")
+		slog.Info("running raw ads reprocessing (offline)")
 		since, err := time.Parse(time.RFC3339, *reprocessSinceFlag)
 		if err != nil {
 			slog.Error("invalid reprocess-since timestamp, must be RFC3339", "error", err)
@@ -383,37 +448,23 @@ func runCLI() {
 			}
 			until = u
 		}
-		engTG := NewTGEngine(st, configDir)
-		savedTG, err := engTG.ReprocessBetween(ctx, since, until)
+		if err := st.ResetRawAdsBetween(ctx, since, until, ""); err != nil {
+			slog.Error("failed to reset raw ads", "error", err)
+			os.Exit(1)
+		}
+		engTG := &TGEngine{st: st, configDir: configDir, SkipFetch: true}
+		savedTG, err := engTG.Run(ctx, 0, nil)
 		if err != nil {
 			slog.Error("tg reprocess failed", "error", err)
 			os.Exit(1)
 		}
-		engHH := NewHHEngine(st)
-		savedHH, err := engHH.ReprocessBetween(ctx, since, until)
+		engHH := &HHEngine{st: st, SkipFetch: true}
+		savedHH, err := engHH.Run(ctx)
 		if err != nil {
 			slog.Error("hh reprocess failed", "error", err)
 			os.Exit(1)
 		}
 		slog.Info("reprocessing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
-		return
-	}
-
-	if *reprocessPendingFlag {
-		slog.Info("running pending ads processing")
-		engTG := NewTGEngine(st, configDir)
-		savedTG, err := engTG.ReprocessPending(ctx)
-		if err != nil {
-			slog.Error("tg reprocess pending failed", "error", err)
-			os.Exit(1)
-		}
-		engHH := NewHHEngine(st)
-		savedHH, err := engHH.ReprocessPending(ctx)
-		if err != nil {
-			slog.Error("hh reprocess pending failed", "error", err)
-			os.Exit(1)
-		}
-		slog.Info("pending processing completed", "saved_tg_jobs", savedTG, "saved_hh_jobs", savedHH)
 		return
 	}
 

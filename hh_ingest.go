@@ -239,7 +239,8 @@ func CleanHTML(raw string) string {
 
 // HHEngine orchestrates HH search -> normalization -> evaluation -> persistence.
 type HHEngine struct {
-	st *Store
+	st        *Store
+	SkipFetch bool
 }
 
 // NewHHEngine creates a new HeadHunter processing engine.
@@ -249,40 +250,46 @@ func NewHHEngine(st *Store) *HHEngine {
 
 // Run executes the search, normalization, deduplication, and evaluation cycle for configured queries.
 func (e *HHEngine) Run(ctx context.Context) (int, error) {
-	queriesSetting, _ := e.st.GetSetting(ctx, "hh_queries")
-	queryList := ParseQueries(queriesSetting)
-	if len(queryList) == 0 {
-		queryList = ParseQueries(defaultHHQueries)
-	}
-
-	cookies, _ := e.st.GetSetting(ctx, "hh_cookies")
-	client := NewHHClient(cookies)
-
-	for _, query := range queryList {
-		if ctx.Err() != nil {
-			break
+	if !e.SkipFetch {
+		queriesSetting, _ := e.st.GetSetting(ctx, "hh_queries")
+		queryList := ParseQueries(queriesSetting)
+		if len(queryList) == 0 {
+			queryList = ParseQueries(defaultHHQueries)
 		}
 
-		vacancies, err := client.Search(ctx, query)
-		if err != nil {
-			if errors.Is(err, ErrBotChallenge) {
-				return 0, fmt.Errorf("headhunter query %q: %w", query, err)
-			}
-			slog.Warn("headhunter search query failed", "query", query, "error", err)
-			continue
-		}
+		cookies, _ := e.st.GetSetting(ctx, "hh_cookies")
+		client := NewHHClient(cookies)
 
-		for _, v := range vacancies {
+		for _, query := range queryList {
 			if ctx.Err() != nil {
 				break
 			}
-			if err := e.ingestVacancy(ctx, v, query); err != nil {
-				slog.Warn("ingest headhunter vacancy failed", "id", v.ID, "error", err)
+
+			vacancies, err := client.Search(ctx, query)
+			if err != nil {
+				if errors.Is(err, ErrBotChallenge) {
+					return 0, fmt.Errorf("headhunter query %q: %w", query, err)
+				}
+				slog.Warn("headhunter search query failed", "query", query, "error", err)
+				continue
+			}
+
+			for _, v := range vacancies {
+				if ctx.Err() != nil {
+					break
+				}
+				if err := e.ingestVacancy(ctx, v, query); err != nil {
+					slog.Warn("ingest headhunter vacancy failed", "id", v.ID, "error", err)
+				}
 			}
 		}
 	}
 
-	return e.ProcessPending(ctx)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+
+	return e.drainPending(ctx)
 }
 
 func (e *HHEngine) ingestVacancy(ctx context.Context, v HHVacancy, query string) error {
@@ -408,9 +415,9 @@ func formatSalary(min, max int, currency string) string {
 	return fmt.Sprintf("до %d %s", max, curr)
 }
 
-// ProcessPending drains and processes all pending HeadHunter raw ads.
-func (e *HHEngine) ProcessPending(ctx context.Context) (int, error) {
-	ads, err := e.st.GetPendingRawAds(ctx, 1000)
+// drainPending processes all pending HeadHunter raw ads.
+func (e *HHEngine) drainPending(ctx context.Context) (int, error) {
+	ads, err := e.st.GetPendingRawAdsBySource(ctx, "headhunter", 1000)
 	if err != nil {
 		return 0, fmt.Errorf("get pending raw ads: %w", err)
 	}
@@ -418,9 +425,6 @@ func (e *HHEngine) ProcessPending(ctx context.Context) (int, error) {
 	for idx, ad := range ads {
 		if ctx.Err() != nil {
 			break
-		}
-		if ad.Source != "headhunter" {
-			continue
 		}
 		var v HHVacancy
 		if err := json.Unmarshal([]byte(ad.Payload), &v); err != nil {
@@ -443,17 +447,4 @@ func (e *HHEngine) ProcessPending(ctx context.Context) (int, error) {
 		saved += n
 	}
 	return saved, nil
-}
-
-// ReprocessBetween re-evaluates all raw HeadHunter ads published between since and until.
-func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
-	if err := e.st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
-		return 0, fmt.Errorf("reset ads between: %w", err)
-	}
-	return e.ProcessPending(ctx)
-}
-
-// ReprocessPending processes all pending raw HeadHunter ads without resetting already processed ones.
-func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
-	return e.ProcessPending(ctx)
 }

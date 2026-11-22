@@ -399,6 +399,7 @@ func limitRunes(text string, maxRunes int) string {
 type TGEngine struct {
 	st        *Store
 	configDir string
+	SkipFetch bool
 }
 
 // NewTGEngine creates a new Telegram processing engine.
@@ -409,73 +410,74 @@ func NewTGEngine(st *Store, configDir string) *TGEngine {
 // Run executes the complete ingestion, extraction, and evaluation cycle for Telegram channels.
 // When channelIDs is non-empty, only those channels are ingested.
 func (e *TGEngine) Run(ctx context.Context, limitPerChannel int, channelIDs []int64) (int, error) {
-	if limitPerChannel <= 0 {
-		limitPerChannel = 50
-	}
-
-	sessionPath := FindSession(e.configDir)
-	if sessionPath == "" {
-		slog.Info("no telegram session found, skipping ingestion")
-		return 0, nil
-	}
-
-	storedID, _ := e.st.GetSetting(ctx, "tg_api_id")
-	storedHash, _ := e.st.GetSetting(ctx, "tg_api_hash")
-	appID, appHash := Credentials(storedID, storedHash)
-
-	client := TGClient{
-		AppID:       appID,
-		AppHash:     appHash,
-		SessionPath: sessionPath,
-	}
-
-	posts, cursors, err := client.FetchPosts(ctx, limitPerChannel, e.st, channelIDs)
-	if err != nil {
-		return 0, fmt.Errorf("fetch telegram posts: %w", err)
-	}
-
-	fetchedPerChannel := make(map[int64]int)
-	processedPerChannel := make(map[int64]int)
-	for _, post := range posts {
-		fetchedPerChannel[post.ChannelID]++
-	}
-
-	for _, post := range posts {
-		if ctx.Err() != nil {
-			break
+	if !e.SkipFetch {
+		if limitPerChannel <= 0 {
+			limitPerChannel = 50
 		}
 
-		if err := e.ingestPost(ctx, post); err != nil {
-			slog.Warn("ingest telegram post failed", "post_id", post.ID, "error", err)
-			continue
-		}
-		processedPerChannel[post.ChannelID]++
-	}
+		sessionPath := FindSession(e.configDir)
+		if sessionPath == "" {
+			slog.Info("no telegram session found, skipping live ingestion")
+		} else {
+			storedID, _ := e.st.GetSetting(ctx, "tg_api_id")
+			storedHash, _ := e.st.GetSetting(ctx, "tg_api_hash")
+			appID, appHash := Credentials(storedID, storedHash)
 
-	committed := 0
-	commitCtx, cancelCommit := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelCommit()
-	for _, channelID := range CommitEligibleChannels(fetchedPerChannel, processedPerChannel) {
-		messageID, ok := cursors[channelID]
-		if !ok {
-			continue
+			client := TGClient{
+				AppID:       appID,
+				AppHash:     appHash,
+				SessionPath: sessionPath,
+			}
+
+			posts, cursors, err := client.FetchPosts(ctx, limitPerChannel, e.st, channelIDs)
+			if err != nil {
+				return 0, fmt.Errorf("fetch telegram posts: %w", err)
+			}
+
+			fetchedPerChannel := make(map[int64]int)
+			processedPerChannel := make(map[int64]int)
+			for _, post := range posts {
+				fetchedPerChannel[post.ChannelID]++
+			}
+
+			for _, post := range posts {
+				if ctx.Err() != nil {
+					break
+				}
+
+				if err := e.ingestPost(ctx, post); err != nil {
+					slog.Warn("ingest telegram post failed", "post_id", post.ID, "error", err)
+					continue
+				}
+				processedPerChannel[post.ChannelID]++
+			}
+
+			committed := 0
+			commitCtx, cancelCommit := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelCommit()
+			for _, channelID := range CommitEligibleChannels(fetchedPerChannel, processedPerChannel) {
+				messageID, ok := cursors[channelID]
+				if !ok {
+					continue
+				}
+				if err := e.st.SaveLastMessageID(commitCtx, channelID, messageID); err != nil {
+					slog.Warn("save channel watermark failed", "channel_id", channelID, "error", err)
+					continue
+				}
+				committed++
+			}
+			if len(cursors) > 0 {
+				slog.Info("telegram watermarks committed",
+					"channels_committed", committed,
+					"channels_pending", len(cursors)-committed)
+			}
 		}
-		if err := e.st.SaveLastMessageID(commitCtx, channelID, messageID); err != nil {
-			slog.Warn("save channel watermark failed", "channel_id", channelID, "error", err)
-			continue
-		}
-		committed++
-	}
-	if len(cursors) > 0 {
-		slog.Info("telegram watermarks committed",
-			"channels_committed", committed,
-			"channels_pending", len(cursors)-committed)
 	}
 
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	return e.ProcessPending(ctx)
+	return e.drainPending(ctx)
 }
 
 // CommitEligibleChannels returns channels whose every fetched post was processed.
@@ -710,9 +712,9 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 	return 0, nil
 }
 
-// ProcessPending drains and processes all pending Telegram raw ads.
-func (e *TGEngine) ProcessPending(ctx context.Context) (int, error) {
-	ads, err := e.st.GetPendingRawAds(ctx, 1000)
+// drainPending processes all pending Telegram raw ads.
+func (e *TGEngine) drainPending(ctx context.Context) (int, error) {
+	ads, err := e.st.GetPendingRawAdsBySource(ctx, "telegram", 1000)
 	if err != nil {
 		return 0, fmt.Errorf("get pending raw ads: %w", err)
 	}
@@ -720,9 +722,6 @@ func (e *TGEngine) ProcessPending(ctx context.Context) (int, error) {
 	for idx, ad := range ads {
 		if ctx.Err() != nil {
 			break
-		}
-		if ad.Source != "telegram" {
-			continue
 		}
 		var post Post
 		if err := json.Unmarshal([]byte(ad.Payload), &post); err != nil {
@@ -741,17 +740,4 @@ func (e *TGEngine) ProcessPending(ctx context.Context) (int, error) {
 		saved += n
 	}
 	return saved, nil
-}
-
-// ReprocessBetween re-evaluates all raw ads published between since and until.
-func (e *TGEngine) ReprocessBetween(ctx context.Context, since, until time.Time) (int, error) {
-	if err := e.st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
-		return 0, fmt.Errorf("reset ads between: %w", err)
-	}
-	return e.ProcessPending(ctx)
-}
-
-// ReprocessPending processes all pending raw Telegram ads without resetting already processed ones.
-func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
-	return e.ProcessPending(ctx)
 }

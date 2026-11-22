@@ -348,14 +348,27 @@ func (s *Store) CountPendingRawAds(ctx context.Context) (int, error) {
 }
 
 func (s *Store) GetPendingRawAds(ctx context.Context, limit int) ([]RawAd, error) {
-	const query = `
+	return s.GetPendingRawAdsBySource(ctx, "", limit)
+}
+
+func (s *Store) GetPendingRawAdsBySource(ctx context.Context, source string, limit int) ([]RawAd, error) {
+	query := `
 	SELECT id, fingerprint, source, hh_id, tg_id, category, payload, published_at, processed_at
 	FROM ads
 	WHERE processed_at IS NULL
+	`
+	var args []any
+	if source != "" {
+		query += " AND source = ?"
+		args = append(args, source)
+	}
+	query += `
 	ORDER BY published_at ASC
 	LIMIT ?;
 	`
-	rows, err := s.db.QueryContext(ctx, query, limit)
+	args = append(args, limit)
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending raw ads: %w", err)
 	}
@@ -1033,6 +1046,65 @@ func (s *Store) GetLastDigest(ctx context.Context) (*Digest, error) {
 		d.CreatedAt = t
 	}
 	return &d, nil
+}
+
+// GetLastDigestInterval returns the [since, until] interval for the most recently delivered digest.
+// It retrieves the created_at timestamp of the latest delivered digest as until,
+// and the penultimate delivered digest as since. If only one delivered digest exists,
+// since defaults to 24 hours before until.
+func (s *Store) GetLastDigestInterval(ctx context.Context) (time.Time, time.Time, error) {
+	const query = `
+	SELECT created_at
+	FROM digests
+	WHERE status = 'delivered'
+	ORDER BY id DESC
+	LIMIT 2;
+	`
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("query last delivered digests: %w", err)
+	}
+	defer rows.Close()
+
+	var timestamps []time.Time
+	for rows.Next() {
+		var timeStr string
+		if err := rows.Scan(&timeStr); err != nil {
+			return time.Time{}, time.Time{}, fmt.Errorf("scan digest created_at: %w", err)
+		}
+		t, err := ParseDBTime(timeStr)
+		if err != nil {
+			return time.Time{}, time.Time{}, fmt.Errorf("parse digest created_at %q: %w", timeStr, err)
+		}
+		timestamps = append(timestamps, t)
+	}
+	if err := rows.Err(); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+
+	if len(timestamps) == 0 {
+		now := time.Now().UTC()
+		return now.Add(-24 * time.Hour), now, nil
+	}
+	until := timestamps[0]
+	if len(timestamps) >= 2 {
+		return timestamps[1], until, nil
+	}
+	return until.Add(-24 * time.Hour), until, nil
+}
+
+// GetUpcomingDigestSince returns the starting cutoff timestamp for the upcoming digest.
+// It checks the last run timestamp of the "digest" schedule task, falling back to
+// the latest delivered digest's created_at, or 24 hours ago if no prior runs exist.
+func (s *Store) GetUpcomingDigestSince(ctx context.Context) (time.Time, error) {
+	if schedItem, err := s.GetScheduleTask(ctx, "digest"); err == nil && schedItem != nil && schedItem.LastRunAt != nil {
+		return *schedItem.LastRunAt, nil
+	}
+	last, err := s.GetLastDigest(ctx)
+	if err == nil && last != nil && !last.CreatedAt.IsZero() {
+		return last.CreatedAt, nil
+	}
+	return time.Now().UTC().Add(-24 * time.Hour), nil
 }
 
 func (s *Store) GetPendingDigest(ctx context.Context) (*Digest, error) {
