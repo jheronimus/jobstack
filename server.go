@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -94,6 +95,81 @@ func NewServer(st *Store, cfg ServerConfig) *Server {
 
 	s.registerRoutes()
 	return s
+}
+
+// Run starts the background scheduler and HTTP server, blocking until ctx is cancelled.
+func (s *Server) Run(ctx context.Context, host, port string) error {
+	if s.disp == nil {
+		sched := NewScheduler(s.st, CronConfig{
+			ConfigDir: s.cfg.ConfigDir,
+		})
+		s.disp = sched.Dispatcher()
+		s.cfg.Dispatcher = sched.Dispatcher()
+
+		go sched.Start(ctx)
+		defer sched.Stop()
+	}
+
+	serverAddr := fmt.Sprintf("%s:%s", host, port)
+	httpServer := &http.Server{
+		Addr:              serverAddr,
+		Handler:           s,
+		ReadHeaderTimeout: 60 * time.Second,
+		WriteTimeout:      30 * time.Minute,
+		IdleTimeout:       15 * time.Minute,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("starting WebUI server", "addr", serverAddr)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		slog.Info("shutdown signal received")
+	case err := <-errCh:
+		slog.Error("HTTP server failed", "error", err)
+		return err
+	}
+
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		slog.Error("server shutdown error", "error", err)
+		return err
+	}
+
+	slog.Info("jobstack daemon stopped cleanly")
+	return nil
+}
+
+// RunDaemon initializes the database store and executes the WebUI server and background scheduler.
+func RunDaemon(ctx context.Context, dataDir, configDir, host, port string) error {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return fmt.Errorf("create data dir %q: %w", dataDir, err)
+	}
+
+	dbPath := filepath.Join(dataDir, "jobstack.db")
+	slog.Info("opening database store", "path", dbPath)
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		return fmt.Errorf("open database store: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := st.InitSchema(ctx); err != nil {
+		return fmt.Errorf("initialize database schema: %w", err)
+	}
+
+	srv := NewServer(st, ServerConfig{
+		ConfigDir: configDir,
+	})
+
+	return srv.Run(ctx, host, port)
 }
 
 func (s *Server) registerRoutes() {

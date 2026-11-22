@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -148,13 +146,26 @@ func main() {
 		return
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	isOneOff := jobsFlag.set || *jobIDFlag != "" || *lastDigestFlag || *searchHHFlag != "" ||
+		*channelsFlag || *leaveChannelFlag != 0 || *joinFlag != "" || *muteChannelFlag != 0 ||
+		*reprocessSinceFlag != "" || *reprocessPendingFlag || *reEvaluateSinceFlag != "" ||
+		*digestFlag || *tgFlag || *hhFlag
+
+	if !isOneOff {
+		if err := RunDaemon(ctx, dataDir, configDir, host, port); err != nil {
+			slog.Error("daemon failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		slog.Error("failed to create data dir", "path", dataDir, "error", err)
 		os.Exit(1)
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	dbPath := filepath.Join(dataDir, "jobstack.db")
 	slog.Info("opening database store", "path", dbPath)
@@ -231,7 +242,7 @@ func main() {
 	if *searchHHFlag != "" {
 		cookies, _ := st.GetSetting(ctx, "hh_cookies")
 		client := NewHHClient(cookies)
-		vacancies, err := client.Search(ctx, *searchHHFlag, 20)
+		vacancies, err := client.Search(ctx, *searchHHFlag)
 		if err != nil {
 			slog.Error("search failed", "error", err)
 			os.Exit(1)
@@ -499,44 +510,6 @@ func main() {
 		slog.Info("headhunter pipeline completed")
 		return
 	}
-
-	// Daemon mode: WebUI and Background Scheduler
-	go sched.Start(ctx)
-	defer sched.Stop()
-
-	webServer := NewServer(st, ServerConfig{
-		ConfigDir:  configDir,
-		Dispatcher: sched.Dispatcher(),
-	})
-
-	serverAddr := fmt.Sprintf("%s:%s", host, port)
-	httpServer := &http.Server{
-		Addr:              serverAddr,
-		Handler:           webServer,
-		ReadHeaderTimeout: 60 * time.Second,
-		WriteTimeout:      30 * time.Minute,
-		IdleTimeout:       15 * time.Minute,
-	}
-
-	go func() {
-		slog.Info("starting WebUI server", "addr", serverAddr)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("HTTP server failed", "error", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-ctx.Done()
-	slog.Info("shutdown signal received")
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer shutdownCancel()
-
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		slog.Error("server shutdown error", "error", err)
-	}
-
-	slog.Info("jobstack daemon stopped cleanly")
 }
 
 func printStatus(dataDir string) {

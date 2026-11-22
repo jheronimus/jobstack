@@ -20,7 +20,7 @@ import (
 const (
 	defaultHHBaseURL = "https://hh.ru"
 	defaultUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-	defaultHHQueries = "product manager, product owner, продакт-менеджер, менеджер продукта, growth manager, head of content, директор по контенту, руководитель контент*, главный редактор, шеф-редактор, издатель, head of media, директор медиа*, руководитель медиа*, SMM Team Lead, head of SMM, руководитель SMM, lead SMM, руководитель (SMM OR СММ OR SММ)"
+	defaultHHQueries = "product manager, product owner, продакт-менеджер, менеджер продукта, growth manager, head of content, директор по контенту, руководитель контент*, главный редактор, шеф-редактор, издатель, head of media, директор медиа*, руководитель медиа*, SMM Team Lead, head of SMM, руководитель SMM, lead SMM, руководитель (SMM OR СММ)"
 )
 
 var (
@@ -181,10 +181,10 @@ func (c *HHClient) Auth(ctx context.Context) error {
 }
 
 // Search executes a vacancy search for a query and returns extracted jobs.
-func (c *HHClient) Search(ctx context.Context, query string, limit int) ([]HHVacancy, error) {
-	if limit <= 0 {
-		limit = 20
-	}
+func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error) {
+	// Cap results per query to avoid triggering HeadHunter anti-bot / captcha protection
+	// when fetching full vacancy details sequentially.
+	const limit = 20
 
 	var vacancyIDs []string
 	seen := make(map[string]bool)
@@ -677,11 +677,7 @@ func NewHHEngine(st *Store) *HHEngine {
 }
 
 // Run executes the search, normalization, deduplication, and evaluation cycle for configured queries.
-func (e *HHEngine) Run(ctx context.Context, limitPerQuery int) (int, error) {
-	if limitPerQuery <= 0 {
-		limitPerQuery = 20
-	}
-
+func (e *HHEngine) Run(ctx context.Context) (int, error) {
 	queriesSetting, _ := e.st.GetSetting(ctx, "hh_queries")
 	queryList := ParseQueries(queriesSetting)
 	if len(queryList) == 0 {
@@ -695,7 +691,7 @@ func (e *HHEngine) Run(ctx context.Context, limitPerQuery int) (int, error) {
 			break
 		}
 
-		vacancies, err := client.Search(ctx, query, limitPerQuery)
+		vacancies, err := client.Search(ctx, query)
 		if err != nil {
 			slog.Warn("headhunter search query failed", "query", query, "error", err)
 			continue

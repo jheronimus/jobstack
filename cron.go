@@ -374,7 +374,7 @@ func (d *Dispatcher) runTelegram(ctx context.Context) error {
 
 func (d *Dispatcher) runHeadHunter(ctx context.Context) error {
 	return d.runIngestionPipeline(ctx, TaskHeadHunter, func(taskCtx context.Context) (int, error) {
-		return NewHHEngine(d.st).Run(taskCtx, 20)
+		return NewHHEngine(d.st).Run(taskCtx)
 	})
 }
 

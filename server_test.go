@@ -651,3 +651,20 @@ func TestServer_StatusCaching(t *testing.T) {
 		t.Errorf("expected cache to be invalidated after settings save")
 	}
 }
+
+func TestServer_RunDaemon(t *testing.T) {
+	dataDir := t.TempDir()
+	configDir := t.TempDir()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	err := RunDaemon(ctx, dataDir, configDir, "127.0.0.1", "0")
+	if err != nil {
+		t.Fatalf("RunDaemon returned unexpected error: %v", err)
+	}
+}
+

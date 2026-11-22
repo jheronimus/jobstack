@@ -84,7 +84,7 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 		t.Fatalf("client.Auth failed: %v", err)
 	}
 
-	vacancies, err := client.Search(ctx, "product", 1)
+	vacancies, err := client.Search(ctx, "product")
 	if err != nil {
 		t.Fatalf("client.Search failed: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 		t.Fatalf("unexpected search results: %+v", vacancies)
 	}
 
-	if _, err := client.Search(ctx, "all:all_test", 1); err != nil {
+	if _, err := client.Search(ctx, "all:all_test"); err != nil {
 		t.Fatalf("client.Search with all: failed: %v", err)
 	}
 }
