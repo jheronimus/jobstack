@@ -228,5 +228,3 @@ func (c *HHClient) dwell(minSec, maxSec float64) {
 	dwell := minSec + (diff * float64(n.Int64()) / 1000.0)
 	time.Sleep(time.Duration(dwell * float64(time.Second)))
 }
-
-// ============================================================================

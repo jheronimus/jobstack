@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// WEBUI & HTMX DASHBOARD
-// ============================================================================
-
 // StatusSnapshot represents cached health checks for external services.
 type StatusSnapshot struct {
 	CheckedAt       time.Time

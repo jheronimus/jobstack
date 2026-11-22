@@ -30,6 +30,7 @@ type Post struct {
 	URL       string    `json:"url"`
 }
 
+// FetchPosts connects to Telegram via MTProto and fetches posts newer than watermarks.
 func (c *TGClient) FetchPosts(ctx context.Context, limitPerChannel int, wm Watermarks, channelIDs []int64) ([]Post, map[int64]int64, error) {
 	if limitPerChannel <= 0 {
 		limitPerChannel = 50
@@ -766,5 +767,3 @@ func (e *TGEngine) ReprocessBetween(ctx context.Context, since, until time.Time)
 func (e *TGEngine) ReprocessPending(ctx context.Context) (int, error) {
 	return e.ProcessPending(ctx)
 }
-
-// ============================================================================

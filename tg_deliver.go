@@ -11,8 +11,6 @@ import (
 	"net/http"
 )
 
-// BOT DIGEST DELIVERY
-// ============================================================================
 func (c *TGClient) Send(ctx context.Context, message string) error {
 	if c.BotToken == "" {
 		return errors.New("telegram bot token is empty")

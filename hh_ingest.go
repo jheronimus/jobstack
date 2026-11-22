@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// VACANCY INGESTION
-// ============================================================================
-
 const (
 	defaultHHQueries = "product manager, product owner, продакт-менеджер, менеджер продукта, growth manager, head of content, директор по контенту, руководитель контент*, главный редактор, шеф-редактор, издатель, head of media, директор медиа*, руководитель медиа*, SMM Team Lead, head of SMM, руководитель SMM, lead SMM, руководитель (SMM OR СММ)"
 )
@@ -454,5 +451,3 @@ func (e *HHEngine) ReprocessBetween(ctx context.Context, since, until time.Time)
 func (e *HHEngine) ReprocessPending(ctx context.Context) (int, error) {
 	return e.ProcessPending(ctx)
 }
-
-// ============================================================================

@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// RESUME AUTO-RAISE
-// ============================================================================
-
 var (
 	resumeBlockRe   = regexp.MustCompile(`(?s)<div[^>]*data-qa="resume"[^>]*>.*?</div>`)
 	resumeIDRe      = regexp.MustCompile(`data-qa-id="([^"]+)"`)

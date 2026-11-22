@@ -929,7 +929,3 @@ func muteJoinedPeer(ctx context.Context, api *gotd.Client, peer gotd.InputPeerCl
 	}
 	slog.Info("joined chat muted", "title", title)
 }
-
-// FetchPosts connects to Telegram via MTProto and fetches posts newer than watermarks.
-
-// ============================================================================
