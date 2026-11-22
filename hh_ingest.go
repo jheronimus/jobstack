@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"log/slog"
 	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
 )
 
 const (
@@ -18,14 +19,8 @@ const (
 )
 
 var (
-	vacancyLinkRegex     = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
-	jsonLDScriptRegex    = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
-	htmlScriptStyleRegex = regexp.MustCompile(`(?is)<(?:script|style|svg|noscript)[^>]*>.*?</(?:script|style|svg|noscript)>`)
-	brTagRegex           = regexp.MustCompile(`(?i)<br\s*/?>`)
-	pCloseRegex          = regexp.MustCompile(`(?i)</p>`)
-	liTagRegex           = regexp.MustCompile(`(?i)<li[^>]*>`)
-	htmlTagRegex         = regexp.MustCompile(`<[^>]*>`)
-	whitespaceRegex      = regexp.MustCompile(`[ \t\r\f\v]+`)
+	vacancyLinkRegex  = regexp.MustCompile(`/(?:vacancy|applicant/vacancy)/(\d+)`)
+	jsonLDScriptRegex = regexp.MustCompile(`(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>`)
 )
 
 // HHVacancy represents a vacancy retrieved from HeadHunter web pages.
@@ -216,23 +211,21 @@ func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 	return nil, fmt.Errorf("no JobPosting schema found for vacancy %s", vacancyID)
 }
 
-// CleanHTML strips HTML tags, unescapes entities, and normalizes line breaks.
+// CleanHTML converts HTML vacancy descriptions into clean Markdown for LLM ingestion.
 func CleanHTML(raw string) string {
-	s := htmlScriptStyleRegex.ReplaceAllString(raw, " ")
-	s = brTagRegex.ReplaceAllString(s, "\n")
-	s = pCloseRegex.ReplaceAllString(s, "\n\n")
-	s = liTagRegex.ReplaceAllString(s, "\n• ")
-	s = htmlTagRegex.ReplaceAllString(s, " ")
-	s = html.UnescapeString(s)
-
-	var lines []string
-	for line := range strings.SplitSeq(s, "\n") {
-		trimmed := strings.TrimSpace(whitespaceRegex.ReplaceAllString(line, " "))
-		if trimmed != "" {
-			lines = append(lines, trimmed)
-		}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
 	}
-	return strings.Join(lines, "\n")
+	md, err := htmltomarkdown.ConvertString(raw)
+	if err != nil {
+		return raw
+	}
+	var lines []string
+	for line := range strings.SplitSeq(md, "\n") {
+		lines = append(lines, strings.TrimRight(line, " \t\r"))
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // --- HeadHunter Pipeline Engine ---

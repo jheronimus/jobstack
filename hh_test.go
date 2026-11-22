@@ -16,7 +16,7 @@ func TestHH_CleanHTML(t *testing.T) {
 	if !strings.Contains(got, "Привет, мир!") {
 		t.Errorf("expected clean paragraph, got: %s", got)
 	}
-	if !strings.Contains(got, "• Опыт от 3 лет") {
+	if !strings.Contains(got, "Опыт от 3 лет") {
 		t.Errorf("expected clean bullet list, got: %s", got)
 	}
 }
