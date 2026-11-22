@@ -108,6 +108,21 @@ func TestStore_RawAdsAndJobs(t *testing.T) {
 	if err != nil || len(eligible) != 1 {
 		t.Fatalf("GetEligibleJobs failed: len=%d, err=%v", len(eligible), err)
 	}
+
+	if err := st.MarkAdsProcessed(ctx, []string{"hh:1001", "tg:channel:50"}); err != nil {
+		t.Fatalf("MarkAdsProcessed failed: %v", err)
+	}
+	if err := st.ResetLastNRawAds(ctx, 2); err != nil {
+		t.Fatalf("ResetLastNRawAds failed: %v", err)
+	}
+	pendingAfter, err := st.GetPendingRawAds(ctx, 10)
+	if err != nil || len(pendingAfter) != 2 {
+		t.Fatalf("expected 2 pending ads after reset, got %d, err=%v", len(pendingAfter), err)
+	}
+	eligibleAfter, err := st.GetEligibleJobs(ctx, 10)
+	if err != nil || len(eligibleAfter) != 0 {
+		t.Fatalf("expected 0 eligible jobs after reset, got %d, err=%v", len(eligibleAfter), err)
+	}
 }
 
 func TestStore_DigestsAndSchedule(t *testing.T) {

@@ -8,34 +8,6 @@ import (
 	"time"
 )
 
-func TestJobsFlagValue(t *testing.T) {
-	var f jobsFlagValue
-	if f.limit != 0 || f.set {
-		t.Fatalf("expected initial f.limit=0, f.set=false")
-	}
-	if !f.IsBoolFlag() {
-		t.Errorf("expected IsBoolFlag=true")
-	}
-
-	if err := f.Set("true"); err != nil {
-		t.Fatalf("f.Set('true') error: %v", err)
-	}
-	if !f.set || f.limit != 50 {
-		t.Errorf("expected set=true, limit=50, got set=%v, limit=%d", f.set, f.limit)
-	}
-
-	if err := f.Set("25"); err != nil {
-		t.Fatalf("f.Set('25') error: %v", err)
-	}
-	if f.limit != 25 {
-		t.Errorf("expected limit=25, got %d", f.limit)
-	}
-
-	if err := f.Set("invalid"); err == nil {
-		t.Errorf("expected error for invalid int")
-	}
-}
-
 func TestJobSerialization(t *testing.T) {
 	job := Job{
 		AdsID:       "hh:12345",
@@ -130,5 +102,23 @@ func TestResolveChannelIDs(t *testing.T) {
 
 	if _, err := ResolveChannelIDs(ctx, st, "@no_such_channel"); err == nil {
 		t.Fatal("ResolveChannelIDs(unknown) should fail")
+	}
+}
+
+func TestBuildRootCmd(t *testing.T) {
+	cmd := buildRootCmd()
+	if cmd == nil {
+		t.Fatal("expected buildRootCmd to return non-nil")
+	}
+	// Verify commands tree
+	expectedSubcommands := []string{"daemon", "version", "status", "get", "fix", "add", "leave"}
+	found := make(map[string]bool)
+	for _, sub := range cmd.Commands() {
+		found[sub.Name()] = true
+	}
+	for _, exp := range expectedSubcommands {
+		if !found[exp] {
+			t.Errorf("expected subcommand %q not found", exp)
+		}
 	}
 }

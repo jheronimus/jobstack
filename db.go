@@ -548,6 +548,36 @@ func (s *Store) ResetRawAdsBetween(ctx context.Context, since, until time.Time, 
 	return err
 }
 
+// ResetLastNRawAds resets the processed status for the most recent n raw ads and removes their evaluated jobs.
+func (s *Store) ResetLastNRawAds(ctx context.Context, n int) error {
+	if n <= 0 {
+		return nil
+	}
+	const delJobsQuery = `
+	DELETE FROM jobs WHERE ads_id IN (
+		SELECT id FROM ads WHERE id NOT LIKE '%#%' ORDER BY published_at DESC, id DESC LIMIT ?
+	);
+	`
+	if _, err := s.db.ExecContext(ctx, delJobsQuery, n); err != nil {
+		return fmt.Errorf("delete jobs for last %d ads: %w", n, err)
+	}
+
+	const delSubAdsQuery = `
+	DELETE FROM ads WHERE id LIKE '%#%' AND id IN (
+		SELECT id FROM ads ORDER BY published_at DESC, id DESC LIMIT ?
+	);
+	`
+	_, _ = s.db.ExecContext(ctx, delSubAdsQuery, n*5)
+
+	const updateQuery = `
+	UPDATE ads SET processed_at = NULL WHERE id IN (
+		SELECT id FROM ads WHERE id NOT LIKE '%#%' ORDER BY published_at DESC, id DESC LIMIT ?
+	);
+	`
+	_, err := s.db.ExecContext(ctx, updateQuery, n)
+	return err
+}
+
 func (s *Store) LastMessageIDs(ctx context.Context) (map[int64]int64, error) {
 	const query = "SELECT channel_id, last_message_id FROM channel_state;"
 	rows, err := s.db.QueryContext(ctx, query)

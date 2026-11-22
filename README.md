@@ -56,17 +56,19 @@ task db:backup  # Snapshot remote SQLite DB and backup to MEGA
 
 ### 4. CLI Utilities
 
-Run inspection and reprocessing commands directly against the database:
+Run inspection and maintenance commands directly against the database:
 
 ```sh
-jobstack -jobs 20              # Dump eligible jobs as JSON
-jobstack -job <id>             # Show single job details
-jobstack -last-digest          # Output last sent digest as JSON
-jobstack -search-hh "product"  # Run live HeadHunter search
-jobstack -channels             # List subscribed Telegram channels
+jobstack get jobs               # All eligible jobs for the last 7 days as JSON
+jobstack get jobs <id...>       # Single or multiple jobs by ID as JSON
+jobstack get digest             # Latest delivered digest as JSON
+jobstack get channels           # List subscribed Telegram channels
+jobstack get status             # Database statistics
 
-# Reprocessing & Benchmarking
-jobstack -reprocess-upcoming   # Live fetch + reprocess ads for the next digest
-jobstack -reprocess-last-digest # Offline reprocess and re-send the last delivered digest
-jobstack -reprocess-since "2026-10-14T00:00:00Z" # Offline reprocess window for benchmark runs
+jobstack fix next-digest        # Live fetch + reprocess ads for the next digest
+jobstack fix last-digest        # Offline reprocess & re-send the last delivered digest
+jobstack fix 30                 # Offline reprocess last 30 raw ads (benchmarking)
+
+jobstack add <channel>          # Join Telegram channel (invite link or @username) and mute it
+jobstack leave <channel>        # Leave Telegram channel (by ID or @username)
 ```
