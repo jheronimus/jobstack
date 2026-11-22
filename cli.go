@@ -184,8 +184,7 @@ func runCLI() {
 		slog.Error("failed to open database store", "error", err)
 		os.Exit(1)
 	}
-	// Ensure LLM models are unloaded while the store is still available to read endpoint settings,
-	// then close the SQLite database store.
+	// Release loaded models from LLM server memory before closing the store.
 	defer func() {
 		unloadCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
