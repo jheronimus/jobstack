@@ -21,8 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# Install llama-server (pinned release 11669 / v0.7.0) via mise
-ARG LLAMA_CPP_VERSION=11669
+# Install llama-server (pinned release 12359 / v1.0.0) via mise
+ARG LLAMA_CPP_VERSION=12359
 RUN curl -fsSL https://mise.run | sh && \
     ~/.local/bin/mise install llama.cpp@${LLAMA_CPP_VERSION} && \
     mkdir -p /opt/llama.cpp && \
