@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -168,6 +169,56 @@ func TestLLM_ExtractJob(t *testing.T) {
 	}
 	if hinted.Title != "Senior PO" || hinted.Company != "Tinkoff" {
 		t.Fatalf("expected preserved hints, got: %s / %s", hinted.Title, hinted.Company)
+	}
+}
+
+func TestLLM_ExtractJob_ResumeNonJob(t *testing.T) {
+	resumeJSON := `{
+		"is_job": false,
+		"title": "Руководитель отдела маркетинга",
+		"company": "",
+		"work_mode": "remote",
+		"country": "Россия",
+		"town": "Москва",
+		"summary": "Ищу работу маркетолога..."
+	}`
+
+	var receivedSystemPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if msgs, ok := req["messages"].([]any); ok && len(msgs) > 0 {
+			if first, ok := msgs[0].(map[string]any); ok {
+				receivedSystemPrompt, _ = first["content"].(string)
+			}
+		}
+		resp := map[string]any{
+			"choices": []map[string]any{
+				{"message": map[string]string{"content": resumeJSON}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	_ = st.SetSetting(ctx, "endpoint", srv.URL)
+
+	res, err := ExtractJob(ctx, st, "Резюме: Руководитель маркетинга. Ищу работу...", "", "")
+	if err != nil {
+		t.Fatalf("ExtractJob on resume failed: %v", err)
+	}
+	if res.IsJob {
+		t.Fatalf("expected is_job=false for resume, got true")
+	}
+	if !strings.Contains(receivedSystemPrompt, "резюме соискателя") {
+		t.Fatalf("expected system prompt to mention resume filtering, got: %s", receivedSystemPrompt)
 	}
 }
 

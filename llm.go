@@ -150,12 +150,12 @@ func PromptWithConfig(ctx context.Context, cfg LLMConfig, req Request) (*Respons
 func dispatchDecision(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
 	instructions := req.System
 	if strings.TrimSpace(instructions) == "" {
-		instructions = "Является ли этот текст вакансией о найме или работе?"
+		instructions = "Содержит ли этот текст вакансию или предложение о работе от работодателя?"
 	}
 
 	prompt := req.Prompt
-	if runes := []rune(prompt); len(runes) > 800 {
-		prompt = string(runes[:800])
+	if runes := []rune(prompt); len(runes) > 650 {
+		prompt = string(runes[:650])
 	}
 
 	bodyBytes, err := json.Marshal(map[string]any{
@@ -380,14 +380,14 @@ func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
 	defer cancelDecide()
 
 	prompt := rawText
-	if runes := []rune(prompt); len(runes) > 800 {
-		prompt = string(runes[:800])
+	if runes := []rune(prompt); len(runes) > 650 {
+		prompt = string(runes[:650])
 	}
 
 	resp, err := Prompt(decideCtx, st, Request{
 		Type:   TypeDecision,
 		Prompt: prompt,
-		System: "Является ли этот текст вакансией о найме или работе?",
+		System: "Содержит ли этот текст вакансию или предложение о работе от работодателя?",
 	})
 	if err != nil {
 		return false, fmt.Errorf("system 1 triage: %w", err)
@@ -406,8 +406,8 @@ func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
 
 	escResp, err := Prompt(escCtx, st, Request{
 		Type:        TypeJSON,
-		System:      "Определи, содержит ли этот текст вакансию или предложение о работе. Ответ строго в формате JSON: {\"is_job\": boolean}",
-		Prompt:      fmt.Sprintf("Содержит ли этот текст описание вакансии или предложение о работе?\n\n%s", rawText),
+		System:      "Определи, содержит ли этот текст вакансию или предложение о найме от компании-работодателя. Резюме соискателей, ищущих работу («Резюме:», «Ищу работу», «Обо мне»), и реклама услуг — НЕ являются вакансией. Ответ строго в формате JSON: {\"is_job\": boolean}",
+		Prompt:      fmt.Sprintf("Содержит ли этот текст описание вакансии или предложение о найме от работодателя?\n\n%s", rawText),
 		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
 		Temperature: 0.1,
 	})
@@ -440,8 +440,8 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 			"Ответ строго в формате JSON."
 	} else {
 		prompt = fmt.Sprintf("Извлеки информацию о вакансии из текста:\n\n%s", text)
-		systemPrompt = "Ты помощник по структурированию вакансий. Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office), страну country, город town и краткое резюме требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• ').\n" +
-			"Если текст НЕ содержит вакансию, установи is_job в false.\n" +
+		systemPrompt = "Ты помощник по структурированию вакансий компаний-работодателей. Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office), страну country, город town и краткое резюме требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• ').\n" +
+			"Если текст является резюме соискателя, ищущего работу («Резюме:», «Ищу работу», «Обо мне»), рекламой услуг или не содержит вакансии работодателя — ОБЯЗАТЕЛЬНО установи is_job в false.\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
 			"Ответ строго в формате JSON."
 	}
