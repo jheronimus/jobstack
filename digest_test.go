@@ -82,3 +82,46 @@ func TestDigest_FormatEscaping(t *testing.T) {
 		t.Fatalf("expected unescaped HTML tag wrapper, got: %s", out)
 	}
 }
+
+func TestDigest_InBatchDeduplication(t *testing.T) {
+	history := make(map[string]bool)
+	job1 := Job{
+		AdsID:    "tg:100:1",
+		Title:    "Product Manager",
+		Employer: "Yandex",
+	}
+	job2 := Job{
+		AdsID:    "tg:200:2",
+		Title:    "Product Manager",
+		Employer: "Yandex",
+	}
+
+	if IsJobDelivered(job1, history) {
+		t.Fatalf("job1 should not be delivered yet")
+	}
+	RecordJobInHistory(job1, history)
+
+	// job2 from a different channel should now be caught as duplicate
+	if !IsJobDelivered(job2, history) {
+		t.Fatalf("job2 should be detected as in-batch duplicate of job1")
+	}
+}
+
+func TestDigest_SplitVacancyBoundaries(t *testing.T) {
+	vacancy := strings.Repeat("X", 1500)
+	text := vacancy + "\n\n" + vacancy + "\n\n" + vacancy
+
+	chunks := SplitTextChunks(text)
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks, got %d", len(chunks))
+	}
+	for i, c := range chunks {
+		if len(c) > 4000 {
+			t.Fatalf("chunk %d exceeds 4000: len=%d", i, len(c))
+		}
+	}
+	// First chunk should contain 2 vacancies separated by \n\n
+	if !strings.Contains(chunks[0], "\n\n") {
+		t.Fatalf("expected chunk 0 to keep full vacancies joined by \\n\\n")
+	}
+}

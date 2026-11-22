@@ -57,13 +57,55 @@ func FormatFull(jobs []Job) string {
 	return buf.String()
 }
 
-// SplitTextChunks splits a long text into chunks <= 4096 characters on newline boundaries.
+// SplitTextChunks splits a long text into chunks <= 4000 characters,
+// preferring vacancy boundaries ("\n\n") first to avoid splitting job entries mid-description.
 func SplitTextChunks(text string) []string {
 	const maxChunk = 4000
 	if len(text) <= maxChunk {
 		return []string{text}
 	}
 
+	if strings.Contains(text, "\n\n") {
+		paras := strings.Split(text, "\n\n")
+		var chunks []string
+		var current strings.Builder
+
+		for _, p := range paras {
+			p = strings.TrimSpace(p)
+			if p == "" {
+				continue
+			}
+
+			if len(p) > maxChunk {
+				if current.Len() > 0 {
+					chunks = append(chunks, current.String())
+					current.Reset()
+				}
+				chunks = append(chunks, splitLines(p, maxChunk)...)
+				continue
+			}
+
+			if current.Len() > 0 && current.Len()+len(p)+2 > maxChunk {
+				chunks = append(chunks, current.String())
+				current.Reset()
+			}
+			if current.Len() > 0 {
+				current.WriteString("\n\n")
+			}
+			current.WriteString(p)
+		}
+		if current.Len() > 0 {
+			chunks = append(chunks, current.String())
+		}
+		if len(chunks) > 0 {
+			return chunks
+		}
+	}
+
+	return splitLines(text, maxChunk)
+}
+
+func splitLines(text string, maxChunk int) []string {
 	var chunks []string
 	lines := strings.Split(text, "\n")
 	var current strings.Builder
@@ -125,16 +167,20 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 	if err != nil {
 		slog.Warn("could not load delivered jobs history, skipping duplicate check", "error", err)
 	}
+	if deliveredHistory == nil {
+		deliveredHistory = make(map[string]bool)
+	}
 
 	var eligibleJobs []Job
 	for _, j := range candidateJobs {
 		if !j.IsEligible {
 			continue
 		}
-		if deliveredHistory != nil && IsJobDelivered(j, deliveredHistory) {
-			slog.Info("skipping job already delivered in past 14 days", "ads_id", j.AdsID, "title", j.Title, "employer", j.Employer)
+		if IsJobDelivered(j, deliveredHistory) {
+			slog.Info("skipping job already delivered or duplicate in batch", "ads_id", j.AdsID, "title", j.Title, "employer", j.Employer)
 			continue
 		}
+		RecordJobInHistory(j, deliveredHistory)
 		eligibleJobs = append(eligibleJobs, j)
 	}
 
@@ -212,4 +258,29 @@ func IsJobDelivered(j Job, deliveredHistory map[string]bool) bool {
 		return true
 	}
 	return false
+}
+
+// RecordJobInHistory registers all identifying keys of a job in the delivered history map.
+func RecordJobInHistory(j Job, history map[string]bool) {
+	if history == nil {
+		return
+	}
+	if u := j.PrimaryURL(); u != "" {
+		history[u] = true
+	}
+	if j.AdsID != "" {
+		history[j.AdsID] = true
+	}
+	if j.HHID != "" {
+		history[j.HHID] = true
+		history["hh:"+j.HHID] = true
+	}
+	for _, u := range j.ExtraURLList() {
+		history[u] = true
+	}
+	tKey := CleanTextKey(j.Title)
+	eKey := CleanEmployerKey(j.Employer)
+	if tKey != "" && eKey != "" {
+		history[tKey+"|"+eKey] = true
+	}
 }
