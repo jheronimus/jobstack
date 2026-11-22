@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strings"
 	"time"
@@ -115,7 +116,9 @@ func (c *HHClient) parseCookies() {
 func (c *HHClient) initHTTPClient() {
 	c.parseCookies()
 
+	jar, _ := cookiejar.New(nil)
 	c.httpClient = &http.Client{
+		Jar:     jar,
 		Timeout: 20 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {

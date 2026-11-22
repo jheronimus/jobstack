@@ -38,11 +38,11 @@ type HHVacancy struct {
 	URL            string    `json:"url,omitempty"`
 }
 
-// Search executes a vacancy search for a query and returns extracted jobs.
-func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error) {
-	// Cap results per query to avoid triggering HeadHunter anti-bot / captcha protection
-	// when fetching full vacancy details sequentially.
-	const limit = 20
+// SearchIDs queries HeadHunter search pages and returns unique vacancy IDs up to limit.
+func (c *HHClient) SearchIDs(ctx context.Context, query string, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 20
+	}
 
 	var vacancyIDs []string
 	seen := make(map[string]bool)
@@ -99,7 +99,17 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 			}
 		}
 
-		c.dwell(0.5, 1.5)
+		c.dwell(1.0, 2.5)
+	}
+
+	return vacancyIDs, nil
+}
+
+// Search executes a vacancy search for a query and returns extracted jobs.
+func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error) {
+	vacancyIDs, err := c.SearchIDs(ctx, query, 20)
+	if err != nil {
+		return nil, err
 	}
 
 	var vacancies []HHVacancy
@@ -116,7 +126,7 @@ func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error
 			continue
 		}
 		vacancies = append(vacancies, *vac)
-		c.dwell(0.5, 1.5)
+		c.dwell(2.0, 4.0)
 	}
 
 	return vacancies, nil
@@ -258,7 +268,7 @@ func (e *HHEngine) Run(ctx context.Context) (int, error) {
 				break
 			}
 
-			vacancies, err := client.Search(ctx, query)
+			ids, err := client.SearchIDs(ctx, query, 20)
 			if err != nil {
 				if errors.Is(err, ErrBotChallenge) {
 					return 0, fmt.Errorf("headhunter query %q: %w", query, err)
@@ -267,13 +277,29 @@ func (e *HHEngine) Run(ctx context.Context) (int, error) {
 				continue
 			}
 
-			for _, v := range vacancies {
+			for _, id := range ids {
 				if ctx.Err() != nil {
 					break
 				}
-				if err := e.ingestVacancy(ctx, v, query); err != nil {
-					slog.Warn("ingest headhunter vacancy failed", "id", v.ID, "error", err)
+				adID := "hh:" + id
+				existingAd, _ := e.st.GetRawAd(ctx, adID)
+				if existingAd != nil && existingAd.ProcessedAt != nil {
+					continue
 				}
+
+				vac, err := client.Get(ctx, id)
+				if err != nil {
+					if errors.Is(err, ErrBotChallenge) {
+						return 0, fmt.Errorf("headhunter query %q: fetch vacancy %s: %w", query, id, err)
+					}
+					slog.Warn("headhunter fetch vacancy failed", "id", id, "error", err)
+					continue
+				}
+
+				if err := e.ingestVacancy(ctx, *vac, query); err != nil {
+					slog.Warn("ingest headhunter vacancy failed", "id", vac.ID, "error", err)
+				}
+				client.dwell(2.0, 4.0)
 			}
 		}
 	}
