@@ -287,6 +287,78 @@ func TestHandleDuplicate(t *testing.T) {
 	if !strings.Contains(savedJob1.ExtraURLs, "https://t.me/c/200/2") {
 		t.Errorf("expected extra_urls to contain ad2 URL, got %q", savedJob1.ExtraURLs)
 	}
+
+	// Calling HandleDuplicate with ad1 itself should NOT report duplicate (self-exclusion)
+	selfHandled, err := st.HandleDuplicate(ctx, ad1.ID, "https://t.me/c/100/1", "Арт-директор", "Т-Банк", 14)
+	if err != nil {
+		t.Fatalf("HandleDuplicate self-check failed: %v", err)
+	}
+	if selfHandled {
+		t.Errorf("expected ad1 to not be treated as a duplicate of itself")
+	}
+}
+
+func TestResetRawAdsBetween(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenInMemory(ctx)
+	if err != nil {
+		t.Fatalf("OpenInMemory failed: %v", err)
+	}
+	defer st.Close()
+
+	now := time.Now().UTC()
+	parentAd := RawAd{
+		ID:          "tg:300:1",
+		Source:      "telegram",
+		TGID:        "300:1",
+		Payload:     `{}`,
+		PublishedAt: now,
+		ProcessedAt: &now,
+	}
+	subAd := RawAd{
+		ID:          "tg:300:1#1",
+		Source:      "telegram",
+		TGID:        "300:1#1",
+		Payload:     `{}`,
+		PublishedAt: now,
+		ProcessedAt: &now,
+	}
+	if _, err := st.SaveRawAds(ctx, []RawAd{parentAd, subAd}); err != nil {
+		t.Fatalf("SaveRawAds failed: %v", err)
+	}
+
+	job := Job{
+		AdsID: "tg:300:1#1",
+		Title: "Manager",
+		Body:  "Description",
+	}
+	if err := st.SaveJob(ctx, job); err != nil {
+		t.Fatalf("SaveJob failed: %v", err)
+	}
+
+	since := now.Add(-1 * time.Hour)
+	until := now.Add(1 * time.Hour)
+	if err := st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
+		t.Fatalf("ResetRawAdsBetween failed: %v", err)
+	}
+
+	// 1. Parent ad should have processed_at = nil
+	savedParent, err := st.GetRawAd(ctx, parentAd.ID)
+	if err != nil || savedParent == nil || savedParent.ProcessedAt != nil {
+		t.Errorf("expected parent ad to be pending, got %+v", savedParent)
+	}
+
+	// 2. Synthetic sub-ad should be deleted
+	savedSub, _ := st.GetRawAd(ctx, subAd.ID)
+	if savedSub != nil {
+		t.Errorf("expected synthetic sub-ad to be deleted, got %+v", savedSub)
+	}
+
+	// 3. Job should be deleted
+	savedJob, _ := st.GetJobByAdsID(ctx, job.AdsID)
+	if savedJob != nil {
+		t.Errorf("expected job to be deleted, got %+v", savedJob)
+	}
 }
 
 func TestStore_ChannelState(t *testing.T) {

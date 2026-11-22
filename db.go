@@ -501,13 +501,37 @@ func (s *Store) GetRawAdsBetween(ctx context.Context, since, until time.Time, so
 }
 
 func (s *Store) ResetRawAdsBetween(ctx context.Context, since, until time.Time, source string) error {
-	query := "UPDATE ads SET processed_at = NULL WHERE published_at >= ? AND published_at <= ?"
-	args := []any{since.UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339)}
+	sinceStr := since.UTC().Format(time.RFC3339)
+	untilStr := until.UTC().Format(time.RFC3339)
+
+	delJobsQuery := "DELETE FROM jobs WHERE ads_id IN (SELECT id FROM ads WHERE published_at >= ? AND published_at <= ?"
+	args := []any{sinceStr, untilStr}
 	if source != "" {
-		query += " AND source = ?"
+		delJobsQuery += " AND source = ?"
 		args = append(args, source)
 	}
-	_, err := s.db.ExecContext(ctx, query, args...)
+	delJobsQuery += ");"
+	if _, err := s.db.ExecContext(ctx, delJobsQuery, args...); err != nil {
+		return fmt.Errorf("delete jobs in range: %w", err)
+	}
+
+	delSubAdsQuery := "DELETE FROM ads WHERE id LIKE '%#%' AND published_at >= ? AND published_at <= ?"
+	argsSub := []any{sinceStr, untilStr}
+	if source != "" {
+		delSubAdsQuery += " AND source = ?"
+		argsSub = append(argsSub, source)
+	}
+	if _, err := s.db.ExecContext(ctx, delSubAdsQuery, argsSub...); err != nil {
+		return fmt.Errorf("delete synthetic sub-ads in range: %w", err)
+	}
+
+	query := "UPDATE ads SET processed_at = NULL WHERE published_at >= ? AND published_at <= ?"
+	argsUpdate := []any{sinceStr, untilStr}
+	if source != "" {
+		query += " AND source = ?"
+		argsUpdate = append(argsUpdate, source)
+	}
+	_, err := s.db.ExecContext(ctx, query, argsUpdate...)
 	return err
 }
 
@@ -876,7 +900,7 @@ func (s *Store) getJobsBetween(ctx context.Context, since, until *time.Time, cha
 	return jobs, rows.Err()
 }
 
-func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, windowDays int) (*Job, error) {
+func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, windowDays int, excludeAdsID string) (*Job, error) {
 	normTitle := CleanTextKey(title)
 	normEmployer := CleanEmployerKey(employer)
 	if normTitle == "" {
@@ -907,6 +931,9 @@ func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, wi
 		if err != nil {
 			continue
 		}
+		if excludeAdsID != "" && cand.AdsID == excludeAdsID {
+			continue
+		}
 		cTitle := CleanTextKey(cand.Title)
 		cEmp := CleanEmployerKey(cand.Employer)
 
@@ -926,7 +953,7 @@ func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, wi
 // HandleDuplicate checks if an existing job matches. If found, it attaches the new URL,
 // marks the incoming ad as processed, and reports true.
 func (s *Store) HandleDuplicate(ctx context.Context, adID, targetURL, title, employer string, windowDays int) (bool, error) {
-	dup, err := s.FindDuplicateJob(ctx, title, employer, windowDays)
+	dup, err := s.FindDuplicateJob(ctx, title, employer, windowDays, adID)
 	if err != nil {
 		return false, err
 	}

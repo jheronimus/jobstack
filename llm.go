@@ -401,7 +401,7 @@ func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
 	}
 
 	// Escalate ambiguous ad to System 2
-	escCtx, cancelEsc := context.WithTimeout(ctx, 30*time.Second)
+	escCtx, cancelEsc := context.WithTimeout(ctx, 120*time.Second)
 	defer cancelEsc()
 
 	escResp, err := Prompt(escCtx, st, Request{

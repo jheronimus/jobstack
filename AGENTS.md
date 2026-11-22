@@ -18,7 +18,8 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 
 | File / Folder | Role |
 |---|---|
-| `main.go` | Entrypoint, CLI tools (`-jobs`, `-job`, `-last-digest`, `-search-hh`) |
+| `main.go` | Application entrypoint |
+| `cli.go` | CLI flag parsing and one-off execution |
 | `daemon.go` | Daemon process lifecycle, HTTP server setup, and graceful shutdown |
 | `webui.go` | WebUI dashboard, HTMX actions, and view models |
 | `db.go` | Pure Go SQLite persistence, single canonical schema, zero runtime migrations |
