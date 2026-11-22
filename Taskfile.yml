@@ -9,6 +9,7 @@ tasks:
     desc: Run tests and quality verification checks
     aliases: [default]
     cmds:
+      - env -u GOROOT -u GOBIN go mod tidy
       - env -u GOROOT -u GOBIN go test ./...
       - env -u GOROOT -u GOBIN go vet ./...
       - echo "All Go quality checks passed successfully!"
