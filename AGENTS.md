@@ -9,7 +9,6 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 - **Clean idiomatic Go**: Go 1.27+, clear scopes, flat package structure.
 - **Minimal dependencies**: Prefer Go standard library (`net/http`, `text/template`, `crypto/sha256`) and pure Go drivers (`modernc.org/sqlite` without CGO).
 - **Tests first & implementation-independent**:
-  - Each source file has exactly one companion test file (`foo.go` -> `foo_test.go`).
   - Tests verify observable behaviors and public contracts, not private internals.
   - In-memory SQLite instances (`:memory:`) for fast (<2s) deterministic runs.
 - **HeadHunter Applicant Automation**: Ingestion parses public search HTML. Applicant resume raise (`hh_raise`) uses human session cookies without browser emulation.
@@ -19,15 +18,21 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 
 | File / Folder | Role |
 |---|---|
-| `main.go` | Entrypoint, CLI tools (`-jobs`, `-job`, `-last-digest`, `-search-hh`) & daemon lifecycle |
+| `main.go` | Entrypoint, CLI tools (`-jobs`, `-job`, `-last-digest`, `-search-hh`) |
+| `daemon.go` | Daemon process lifecycle, HTTP server setup, and graceful shutdown |
+| `webui.go` | WebUI dashboard, HTMX actions, and view models |
 | `db.go` | Pure Go SQLite persistence, single canonical schema, zero runtime migrations |
 | `model.go` | Core domain entities (`Job`, `RawAd`, `Digest`) |
 | `llm.go` | LLM client, triage, digest splitting, and role/location classification |
-| `tg.go` | Full Telegram pipeline: channel ingestion, scraping, filtering, and bot delivery |
-| `hh.go` | HeadHunter pipeline: search, HTML cleaning, and CV auto-raise |
+| `tg.go` | Telegram MTProto client, auth flows, and channel administration |
+| `tg_ingest.go` | Telegram channel post scraping, text normalization, and ingestion engine |
+| `tg_deliver.go` | Telegram bot digest delivery client |
+| `hh.go` | HeadHunter HTTP client, auth, and anti-bot rate-limiting |
+| `hh_ingest.go` | HeadHunter vacancy search, JSON-LD parsing, and ingestion engine |
+| `hh_raise.go` | HeadHunter applicant CV auto-raise pipeline |
 | `digest.go` | Digest template formatting, markdown splitting, and delivery |
 | `cron.go` | 1-minute ticker scheduler with SQLite-persisted run history & catchup |
-| `server/` | WebUI dashboard, digest reader, scheduler controls, and settings (HTMX) |
+| `server/` | Static assets and HTML templates (HTMX) |
 
 ## Directives & Gates
 
