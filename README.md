@@ -12,7 +12,7 @@ Flat package structure with zero CGO dependencies:
 |---|---|
 | `main.go` | Entrypoint, daemon lifecycle, and CLI utilities |
 | `db.go` | Pure-Go SQLite persistence (`modernc.org/sqlite`), canonical schema |
-| `model.go` | Domain models (`Job`, `RawAd`, `DigestItem`) |
+| `model.go` | Domain models (`Job`, `RawAd`, `Digest`) |
 | `llm.go` | LLM client (OpenAI-compatible or local `llama-server`), triage & scoring |
 | `tg.go` | Telegram pipeline: MTProto channel ingest, scraping, filtering, and delivery |
 | `hh.go` | HeadHunter pipeline: vacancy search, HTML parsing, applicant CV auto-raise |

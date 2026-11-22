@@ -216,7 +216,7 @@
             {{ range .DigestJobs }}
               <div class="vacancy-card">
                 <div class="vacancy-header">
-                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .Title }}</a>
+                  <a href="{{ .OriginURL }}" target="_blank" class="vacancy-title">{{ .DisplayTitle }}</a>
                   {{ if .Town }}<span class="vacancy-score-badge">📍 {{ .Town }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}</span>{{ else if .WorkMode }}<span class="vacancy-score-badge">📍 {{ .WorkMode }}</span>{{ end }}
                 </div>
                 <div class="vacancy-meta">

@@ -56,3 +56,29 @@ func TestDigest_SplitChunks(t *testing.T) {
 		}
 	}
 }
+
+func TestDigest_FormatEscaping(t *testing.T) {
+	jobs := []Job{
+		{
+			AdsID:      "tg:456",
+			Title:      "C++ & Go Lead <Remote>",
+			Employer:   "Acme & Co",
+			Body:       "Tech: <script> & tags",
+			TGID:       "-100123:456",
+			IsEligible: true,
+		},
+	}
+	out := FormatFull(jobs)
+	if !strings.Contains(out, "C++ &amp; Go Lead &lt;Remote&gt;") {
+		t.Fatalf("expected escaped title, got: %s", out)
+	}
+	if !strings.Contains(out, "Acme &amp; Co") {
+		t.Fatalf("expected escaped employer, got: %s", out)
+	}
+	if !strings.Contains(out, "&lt;script&gt; &amp; tags") {
+		t.Fatalf("expected escaped description body, got: %s", out)
+	}
+	if !strings.Contains(out, "<b><a href=\"https://t.me/c/123/456\">") {
+		t.Fatalf("expected unescaped HTML tag wrapper, got: %s", out)
+	}
+}

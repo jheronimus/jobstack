@@ -21,7 +21,7 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 |---|---|
 | `main.go` | Entrypoint, CLI tools (`-jobs`, `-job`, `-last-digest`, `-search-hh`) & daemon lifecycle |
 | `db.go` | Pure Go SQLite persistence, single canonical schema, zero runtime migrations |
-| `model.go` | Core domain entities (`Job`, `RawAd`, `DigestItem`) |
+| `model.go` | Core domain entities (`Job`, `RawAd`, `Digest`) |
 | `llm.go` | LLM client, triage, digest splitting, and role/location classification |
 | `tg.go` | Full Telegram pipeline: channel ingestion, scraping, filtering, and bot delivery |
 | `hh.go` | HeadHunter pipeline: search, HTML cleaning, and CV auto-raise |

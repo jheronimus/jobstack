@@ -94,3 +94,53 @@ func TestURLs(t *testing.T) {
 		t.Errorf("expected tg_url in json, got: %s", jsonStr)
 	}
 }
+
+func TestJobHelperMethods(t *testing.T) {
+	job := Job{
+		AdsID:     "hh:999",
+		Title:     "",
+		Body:      "  some text description  ",
+		ExtraURLs: "https://hh.ru/1, https://hh.ru/2",
+	}
+	if job.DisplayTitle() != "Вакансия" {
+		t.Errorf("expected fallback title, got %q", job.DisplayTitle())
+	}
+	job.Title = "Marketing Lead"
+	if job.DisplayTitle() != "Marketing Lead" {
+		t.Errorf("expected title, got %q", job.DisplayTitle())
+	}
+	if job.OriginURL() != "https://hh.ru/vacancy/999" {
+		t.Errorf("expected origin url, got %q", job.OriginURL())
+	}
+	if job.Description() != "some text description" {
+		t.Errorf("expected trimmed description, got %q", job.Description())
+	}
+	links := job.ExtraLinks()
+	if len(links) != 2 || links[0].Label != "зеркало 1" || links[1].URL != "https://hh.ru/2" {
+		t.Errorf("unexpected extra links: %+v", links)
+	}
+}
+
+func TestRawAdMetadata(t *testing.T) {
+	tgAd := RawAd{
+		ID:      "tg:100:200",
+		Source:  "telegram",
+		TGID:    "-100100:200",
+		Payload: `{"channel":"marketing_jobs","text":"Senior Marketer needed","url":"https://t.me/marketing_jobs/200"}`,
+	}
+	label, url, snippet := tgAd.Metadata()
+	if label != "@marketing_jobs" || url != "https://t.me/marketing_jobs/200" || snippet != "Senior Marketer needed" {
+		t.Errorf("unexpected tg metadata: %s, %s, %s", label, url, snippet)
+	}
+
+	hhAd := RawAd{
+		ID:      "hh:777",
+		Source:  "headhunter",
+		HHID:    "777",
+		Payload: `{"title":"Product Director","url":"https://hh.ru/vacancy/777","description":"Leading the product org"}`,
+	}
+	label, url, snippet = hhAd.Metadata()
+	if label != "HH: Product Director" || url != "https://hh.ru/vacancy/777" || snippet != "Leading the product org" {
+		t.Errorf("unexpected hh metadata: %s, %s, %s", label, url, snippet)
+	}
+}

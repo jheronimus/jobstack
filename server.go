@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -493,7 +492,7 @@ type ReportViewData struct {
 	LastDigestStatus           string
 	LastDigestStatusBadgeClass string
 	TotalDigestJobs            int
-	DigestJobs                 []DigestItem
+	DigestJobs                 []Job
 	RawDigestText              string
 
 	// Telegram Tab
@@ -523,41 +522,7 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 
 	var pendingView []PendingAdView
 	for _, ad := range pendingAds {
-		label := ad.ID
-		url := ""
-		snippet := ""
-
-		if ad.Source == "telegram" {
-			var post struct {
-				Channel string `json:"channel"`
-				URL     string `json:"url"`
-				Text    string `json:"text"`
-			}
-			if err := json.Unmarshal([]byte(ad.Payload), &post); err == nil {
-				if post.Channel != "" {
-					label = "@" + post.Channel
-				}
-				url = post.URL
-				snippet = post.Text
-			}
-		} else if ad.Source == "headhunter" {
-			var hh struct {
-				Name string `json:"name"`
-				URL  string `json:"alternate_url"`
-			}
-			if err := json.Unmarshal([]byte(ad.Payload), &hh); err == nil {
-				if hh.Name != "" {
-					label = "HH: " + hh.Name
-				} else if ad.HHID != "" {
-					label = "HH: " + ad.HHID
-				}
-				url = hh.URL
-				snippet = hh.Name
-			}
-		}
-		if snippet == "" {
-			snippet = ad.Payload
-		}
+		label, url, snippet := ad.Metadata()
 		snippet = strings.Join(strings.Fields(snippet), " ")
 		runes := []rune(snippet)
 		if len(runes) > 140 {

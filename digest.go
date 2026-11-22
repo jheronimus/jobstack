@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"html"
 	"log/slog"
 	"os"
 	"slices"
@@ -16,30 +15,8 @@ import (
 
 // DigestViewModel represents the top-level data context passed to the Go template.
 type DigestViewModel struct {
-	Items   []DigestItem
+	Items   []Job
 	Omitted int
-}
-
-// LinkItem represents a named hyperlink in the digest.
-type LinkItem struct {
-	Label string
-	URL   string
-}
-
-// DigestItem represents a single formatted job entry in the template.
-type DigestItem struct {
-	AdsID       string
-	Title       string
-	Employer    string
-	Country     string
-	Town        string
-	WorkMode    string
-	Salary      string
-	Description string
-	FitReason   string
-	OriginURL   string
-	SourceTGURL string
-	ExtraLinks  []LinkItem
 }
 
 // DefaultDigestTemplate renders clean HTML for Telegram digests without scores.
@@ -47,9 +24,9 @@ const DefaultDigestTemplate = `{{- if .Items }}
 {{- range $i, $item := .Items }}
 {{- if $i }}
 
-{{ end }}<b><a href="{{ .OriginURL }}">{{ .Title }}</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ .Employer }}{{ end }}{{ if .Town }} · {{ .Town }}{{ end }}{{ if .WorkMode }} · {{ .WorkMode }}{{ end }}{{ if .Salary }} · {{ .Salary }}{{ end }}
+{{ end }}<b><a href="{{ .OriginURL }}">{{ html .DisplayTitle }}</a></b>{{ range .ExtraLinks }} (<a href="{{ .URL }}">{{ html .Label }}</a>){{ end }}{{ if .SourceTGURL }} (<a href="{{ .SourceTGURL }}">TG</a>){{ end }}{{ if .Employer }} · {{ html .Employer }}{{ end }}{{ if .Town }} · {{ html .Town }}{{ end }}{{ if .WorkMode }} · {{ html .WorkMode }}{{ end }}{{ if .Salary }} · {{ html .Salary }}{{ end }}
 {{- if .Description }}
-{{ .Description }}{{- end }}
+{{ html .Description }}{{- end }}
 {{- end }}
 {{- else }}
 Нет подходящих вакансий.
@@ -60,14 +37,10 @@ const DefaultDigestTemplate = `{{- if .Items }}
 {{- end }}
 `
 
-// BuildViewModel converts eligible jobs into DigestItems for template rendering.
+// BuildViewModel converts eligible jobs into DigestViewModel for template rendering.
 func BuildViewModel(jobs []Job) DigestViewModel {
-	var items []DigestItem
-	for _, j := range jobs {
-		items = append(items, ToDigestItem(j))
-	}
 	return DigestViewModel{
-		Items:   items,
+		Items:   jobs,
 		Omitted: 0,
 	}
 }
@@ -82,54 +55,6 @@ func FormatFull(jobs []Job) string {
 		return ""
 	}
 	return buf.String()
-}
-
-// ToDigestItem converts a single normalized Job into a DigestItem.
-func ToDigestItem(j Job) DigestItem {
-	title := html.EscapeString(j.Title)
-	if title == "" {
-		title = "Вакансия"
-	}
-	employer := html.EscapeString(j.Employer)
-	workMode := html.EscapeString(j.WorkMode)
-	town := html.EscapeString(j.Town)
-	country := html.EscapeString(j.Country)
-	salary := html.EscapeString(j.Salary)
-	fitReason := html.EscapeString(j.FitReason)
-
-	desc := html.EscapeString(strings.TrimSpace(j.Body))
-	originURL := j.PrimaryURL()
-	if originURL == "" {
-		originURL = "https://hh.ru"
-	}
-
-	sourceTGURL := ""
-	if j.HHID != "" && j.TGID != "" {
-		sourceTGURL = j.SecondaryTGURL()
-	}
-
-	var extraLinks []LinkItem
-	for idx, u := range j.ExtraURLList() {
-		extraLinks = append(extraLinks, LinkItem{
-			Label: fmt.Sprintf("зеркало %d", idx+1),
-			URL:   u,
-		})
-	}
-
-	return DigestItem{
-		AdsID:       j.AdsID,
-		Title:       title,
-		Employer:    employer,
-		Country:     country,
-		Town:        town,
-		WorkMode:    workMode,
-		Salary:      salary,
-		Description: desc,
-		FitReason:   fitReason,
-		OriginURL:   originURL,
-		SourceTGURL: sourceTGURL,
-		ExtraLinks:  extraLinks,
-	}
 }
 
 // SplitTextChunks splits a long text into chunks <= 4096 characters on newline boundaries.

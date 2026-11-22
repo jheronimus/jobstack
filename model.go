@@ -59,6 +59,47 @@ func FormatHHURL(hhID string) string {
 	return fmt.Sprintf("https://hh.ru/vacancy/%s", hhID)
 }
 
+// Metadata returns display label, primary web URL, and text snippet for this raw ad.
+func (ad *RawAd) Metadata() (label, webURL, snippet string) {
+	label = ad.ID
+	if ad.Source == "telegram" {
+		var post Post
+		if err := json.Unmarshal([]byte(ad.Payload), &post); err == nil {
+			if post.Channel != "" {
+				label = "@" + post.Channel
+			} else if ad.TGID != "" {
+				label = "TG: " + ad.TGID
+			}
+			webURL = post.URL
+			snippet = post.Text
+		}
+		if webURL == "" && ad.TGID != "" {
+			webURL = FormatTGURL(ad.TGID)
+		}
+	} else if ad.Source == "headhunter" {
+		var v HHVacancy
+		if err := json.Unmarshal([]byte(ad.Payload), &v); err == nil {
+			if v.Title != "" {
+				label = "HH: " + v.Title
+			} else if ad.HHID != "" {
+				label = "HH: " + ad.HHID
+			}
+			webURL = v.URL
+			snippet = v.Description
+			if snippet == "" {
+				snippet = v.Title
+			}
+		}
+		if webURL == "" && ad.HHID != "" {
+			webURL = FormatHHURL(ad.HHID)
+		}
+	}
+	if snippet == "" {
+		snippet = ad.Payload
+	}
+	return label, webURL, snippet
+}
+
 // Job represents a normalized job vacancy stored in the jobs table.
 type Job struct {
 	AdsID         string     `json:"ads_id"`
@@ -125,6 +166,54 @@ func (j *Job) PrimaryURL() string {
 		return u
 	}
 	return j.TGURL()
+}
+
+// LinkItem represents a named hyperlink.
+type LinkItem struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// OriginURL returns the primary web link with fallback to HeadHunter home.
+func (j *Job) OriginURL() string {
+	if u := j.PrimaryURL(); u != "" {
+		return u
+	}
+	return "https://hh.ru"
+}
+
+// SourceTGURL returns auxiliary Telegram post link if available.
+func (j *Job) SourceTGURL() string {
+	return j.SecondaryTGURL()
+}
+
+// Description returns normalized job body text.
+func (j *Job) Description() string {
+	return strings.TrimSpace(j.Body)
+}
+
+// DisplayTitle returns job title or a fallback default.
+func (j *Job) DisplayTitle() string {
+	if t := strings.TrimSpace(j.Title); t != "" {
+		return t
+	}
+	return "Вакансия"
+}
+
+// ExtraLinks returns named links for any secondary mirror URLs.
+func (j *Job) ExtraLinks() []LinkItem {
+	urls := j.ExtraURLList()
+	if len(urls) == 0 {
+		return nil
+	}
+	links := make([]LinkItem, len(urls))
+	for idx, u := range urls {
+		links[idx] = LinkItem{
+			Label: fmt.Sprintf("зеркало %d", idx+1),
+			URL:   u,
+		}
+	}
+	return links
 }
 
 // SecondaryTGURL returns auxiliary Telegram post link if a vacancy originated from TG with an HH link.
