@@ -277,10 +277,11 @@ func NormalizeWorkMode(mode string) string {
 
 // IsEligibleLocation applies the geographic constraint:
 // - Non-Russia -> dropped (false)
-// - Russia:
+// - Russia (or unspecified):
 //   - remote -> allowed (true)
 //   - Moscow -> allowed (true for any work mode)
-//   - other town -> dropped if on-site or hybrid (false)
+//   - empty town -> fallback to Moscow (allowed, because Moscow employers often don't specify the city)
+//   - other explicit town -> dropped if on-site or hybrid (false)
 func IsEligibleLocation(country, town, workMode string) bool {
 	normMode := NormalizeWorkMode(workMode)
 
@@ -289,18 +290,12 @@ func IsEligibleLocation(country, town, workMode string) bool {
 		return false
 	}
 
-	// If country is Russia (or omitted/inferred via Russian town):
-	if country != "" && IsRussia(country) {
-		if normMode == "remote" {
-			return true
-		}
-		if IsMoscow(town) {
-			return true
-		}
-		return false
+	town = strings.TrimSpace(town)
+	// Fallback for Moscow because Moscow employers often don't specify the city.
+	if town == "" {
+		town = "Москва"
 	}
 
-	// Fallback when country was empty/unspecified:
 	if normMode == "remote" {
 		return true
 	}

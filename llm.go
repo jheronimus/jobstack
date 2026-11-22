@@ -640,6 +640,9 @@ func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 	}
 
 	locEligible := IsEligibleLocation(country, town, workMode)
+	if town == "" && locEligible && (country == "" || IsRussia(country)) {
+		town = "Москва"
+	}
 	isEligible := eval.IsTargetRole && !eval.IsEngineering && !eval.IsEntryLevel && locEligible
 
 	fitReason := strings.TrimSpace(eval.FitReason)

@@ -352,11 +352,19 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 
 	workMode := ""
 	extracted, err := ExtractJob(ctx, e.st, body, v.Title, v.Employer)
+	country := "Россия"
+	town := v.Location
 	if err == nil && extracted != nil {
 		if strings.TrimSpace(extracted.Summary) != "" {
 			body = extracted.Summary
 		}
 		workMode = extracted.WorkMode
+		if strings.TrimSpace(extracted.Country) != "" {
+			country = extracted.Country
+		}
+		if strings.TrimSpace(extracted.Town) != "" {
+			town = extracted.Town
+		}
 	}
 
 	job := Job{
@@ -364,6 +372,8 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 		Title:    v.Title,
 		Employer: v.Employer,
 		Location: v.Location,
+		Country:  country,
+		Town:     town,
 		WorkMode: workMode,
 		Salary:   salary,
 		Body:     body,

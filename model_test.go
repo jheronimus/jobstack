@@ -17,12 +17,14 @@ func TestIsEligibleLocation(t *testing.T) {
 		{"Foreign country onsite", "USA", "New York", "office", false},
 		{"Russia remote anywhere", "Россия", "Казань", "remote", true},
 		{"Russia remote empty town", "Россия", "", "удаленка", true},
+		{"Russia empty town onsite (Moscow fallback)", "Россия", "", "office", true},
 		{"Russia Moscow onsite", "Россия", "Москва", "office", true},
 		{"Russia Moscow hybrid", "РФ", "город Москва", "гибрид", true},
 		{"Russia SPb onsite", "Россия", "Санкт-Петербург", "on-site", false},
 		{"Russia SPb hybrid", "Россия", "Санкт-Петербург", "hybrid", false},
 		{"Inferred Moscow without country", "", "Москва", "office", true},
 		{"Inferred remote without country", "", "", "remote", true},
+		{"Inferred empty town hybrid (Moscow fallback)", "", "", "hybrid", true},
 		{"Inferred other town onsite", "", "Новосибирск", "office", false},
 	}
 
