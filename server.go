@@ -37,15 +37,23 @@ type ServerConfig struct {
 type StatusSnapshot struct {
 	CheckedAt       time.Time
 	HHCookies       string
-	TGSessionActive bool
 	HHSessionActive bool
+	HHHealthy       bool
 	HHBadgeClass    string
 	HHBadgeText     string
 	HHStatusMessage string
+
 	AIHealthy       bool
 	AIBadgeClass    string
 	AIBadgeText     string
 	AIStatusMessage string
+
+	TGSessionActive bool
+	TGHealthy       bool
+	TGBadgeClass    string
+	TGBadgeText     string
+	TGStatusMessage string
+
 	TGProxyHealthy  bool
 	TGProxyBadge    string
 	TGProxyText     string
@@ -452,25 +460,31 @@ type ReportViewData struct {
 	CurrentDate string
 
 	// Dashboard Component Status
-	AIActive                bool
-	AIHealthy               bool
-	AIStatusBadgeClass      string
-	AIStatusBadgeText       string
-	AIStatusMessage         string
-	AIModel                 string
-	TelegramProxyActive     bool
-	TelegramProxyBadgeClass string
-	TelegramProxyBadgeText  string
-	TelegramProxyMessage    string
-	TelegramSessionActive   bool
-	TelegramSessionPath     string
-	TelegramChannelsCount   int
-	TelegramFoldersCount    int
-	HHCookiesSet            bool
-	HHSessionActive         bool
-	HHStatusBadgeClass      string
-	HHStatusBadgeText       string
-	HHStatusMessage         string
+	AIActive                 bool
+	AIHealthy                bool
+	AIStatusBadgeClass       string
+	AIStatusBadgeText        string
+	AIStatusMessage          string
+	AIModel                  string
+	TelegramActive           bool
+	TelegramHealthy          bool
+	TelegramStatusBadgeClass string
+	TelegramStatusBadgeText  string
+	TelegramStatusMessage    string
+	TelegramProxyActive      bool
+	TelegramProxyBadgeClass  string
+	TelegramProxyBadgeText   string
+	TelegramProxyMessage     string
+	TelegramSessionActive    bool
+	TelegramSessionPath      string
+	TelegramChannelsCount    int
+	TelegramFoldersCount     int
+	HHCookiesSet             bool
+	HHSessionActive          bool
+	HHHealthy                bool
+	HHStatusBadgeClass       string
+	HHStatusBadgeText        string
+	HHStatusMessage          string
 	HHRaiseEnabled          bool
 	PendingAdsCount         int
 	PendingAds              []PendingAdView
@@ -647,25 +661,31 @@ func (s *Server) buildReportData(ctx context.Context, activeTab string) ReportVi
 	return ReportViewData{
 		ActiveTab:               activeTab,
 		CurrentDate:             russianDate,
-		AIActive:                statusSnap.AIHealthy,
-		AIHealthy:               statusSnap.AIHealthy,
-		AIStatusBadgeClass:      statusSnap.AIBadgeClass,
-		AIStatusBadgeText:       statusSnap.AIBadgeText,
-		AIStatusMessage:         statusSnap.AIStatusMessage,
-		AIModel:                 modelName,
-		TelegramProxyActive:     statusSnap.TGProxyHealthy,
-		TelegramProxyBadgeClass: statusSnap.TGProxyBadge,
-		TelegramProxyBadgeText:  statusSnap.TGProxyText,
-		TelegramProxyMessage:    statusSnap.TGProxyMessage,
-		TelegramSessionActive:   statusSnap.TGSessionActive,
-		TelegramSessionPath:     sessionPath,
-		TelegramChannelsCount:   tgChannelsCount,
-		TelegramFoldersCount:    tgFoldersCount,
-		HHCookiesSet:            hhCookiesSet,
-		HHSessionActive:         statusSnap.HHSessionActive,
-		HHStatusBadgeClass:      statusSnap.HHBadgeClass,
-		HHStatusBadgeText:       statusSnap.HHBadgeText,
-		HHStatusMessage:         statusSnap.HHStatusMessage,
+		AIActive:                 statusSnap.AIHealthy,
+		AIHealthy:                statusSnap.AIHealthy,
+		AIStatusBadgeClass:       statusSnap.AIBadgeClass,
+		AIStatusBadgeText:        statusSnap.AIBadgeText,
+		AIStatusMessage:          statusSnap.AIStatusMessage,
+		AIModel:                  modelName,
+		TelegramActive:           statusSnap.TGHealthy,
+		TelegramHealthy:          statusSnap.TGHealthy,
+		TelegramStatusBadgeClass: statusSnap.TGBadgeClass,
+		TelegramStatusBadgeText:  statusSnap.TGBadgeText,
+		TelegramStatusMessage:    statusSnap.TGStatusMessage,
+		TelegramProxyActive:      statusSnap.TGProxyHealthy,
+		TelegramProxyBadgeClass:  statusSnap.TGProxyBadge,
+		TelegramProxyBadgeText:   statusSnap.TGProxyText,
+		TelegramProxyMessage:     statusSnap.TGStatusMessage,
+		TelegramSessionActive:    statusSnap.TGSessionActive,
+		TelegramSessionPath:      sessionPath,
+		TelegramChannelsCount:    tgChannelsCount,
+		TelegramFoldersCount:     tgFoldersCount,
+		HHCookiesSet:             hhCookiesSet,
+		HHSessionActive:          statusSnap.HHSessionActive,
+		HHHealthy:                statusSnap.HHHealthy,
+		HHStatusBadgeClass:       statusSnap.HHBadgeClass,
+		HHStatusBadgeText:        statusSnap.HHBadgeText,
+		HHStatusMessage:          statusSnap.HHStatusMessage,
 		HHRaiseEnabled:          hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "",
 		PendingAdsCount:         pendingCount,
 		PendingAds:              pendingView,
@@ -926,14 +946,20 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 	snap := StatusSnapshot{
 		CheckedAt:       time.Now(),
 		HHCookies:       hhCookies,
-		HHBadgeClass:    "warn",
-		HHBadgeText:     "Без куки",
+		HHHealthy:       false,
+		HHBadgeClass:    "error",
+		HHBadgeText:     "fail",
 		HHStatusMessage: "Куки HeadHunter не настроены",
+		AIHealthy:       false,
 		AIBadgeClass:    "error",
-		AIBadgeText:     "Недоступен",
+		AIBadgeText:     "fail",
 		AIStatusMessage: "LLM недоступен",
+		TGHealthy:       false,
+		TGBadgeClass:    "error",
+		TGBadgeText:     "fail",
+		TGStatusMessage: "Telegram API недоступен",
 		TGProxyBadge:    "error",
-		TGProxyText:     "Недоступен",
+		TGProxyText:     "fail",
 		TGProxyMessage:  "Telegram API недоступен",
 	}
 
@@ -949,15 +975,17 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 			if err := NewHHClient(hhCookies).Auth(hhCtx); err == nil {
 				mu.Lock()
 				snap.HHSessionActive = true
+				snap.HHHealthy = true
 				snap.HHBadgeClass = "ok"
-				snap.HHBadgeText = "ОК"
+				snap.HHBadgeText = "ok"
 				snap.HHStatusMessage = "Сессия активна"
 				mu.Unlock()
 			} else {
 				mu.Lock()
 				snap.HHSessionActive = false
+				snap.HHHealthy = false
 				snap.HHBadgeClass = "error"
-				snap.HHBadgeText = "Требует вход"
+				snap.HHBadgeText = "fail"
 				snap.HHStatusMessage = err.Error()
 				mu.Unlock()
 			}
@@ -975,10 +1003,17 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 		snap.AIStatusMessage = aiHealth.Message
 		if aiHealth.IsHealthy {
 			snap.AIBadgeClass = "ok"
-			snap.AIBadgeText = "ОК"
+			snap.AIBadgeText = "ok"
+		} else {
+			snap.AIBadgeClass = "error"
+			snap.AIBadgeText = "fail"
 		}
 		mu.Unlock()
 	}()
+
+	var tgAPIHealthy bool
+	var tgAPIMessage string
+	var tgSessionActive bool
 
 	wg.Add(1)
 	go func() {
@@ -988,12 +1023,10 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 		tgProxyClient := NewTGClient("", 0)
 		tgProxyHealth, _ := tgProxyClient.CheckHealth(tgCtx)
 		mu.Lock()
+		tgAPIHealthy = tgProxyHealth.IsHealthy
+		tgAPIMessage = tgProxyHealth.Message
 		snap.TGProxyHealthy = tgProxyHealth.IsHealthy
 		snap.TGProxyMessage = tgProxyHealth.Message
-		if tgProxyHealth.IsHealthy {
-			snap.TGProxyBadge = "ok"
-			snap.TGProxyText = "ОК"
-		}
 		mu.Unlock()
 	}()
 
@@ -1006,12 +1039,32 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 			client := &TGClient{SessionPath: sessionPath}
 			active := client.Auth(tgAuthCtx) == nil
 			mu.Lock()
+			tgSessionActive = active
 			snap.TGSessionActive = active
 			mu.Unlock()
 		}()
 	}
 
 	wg.Wait()
+
+	if !tgAPIHealthy {
+		snap.TGHealthy = false
+		snap.TGBadgeClass = "error"
+		snap.TGBadgeText = "fail"
+		snap.TGStatusMessage = tgAPIMessage
+	} else if sessionPath == "" || !tgSessionActive {
+		snap.TGHealthy = false
+		snap.TGBadgeClass = "error"
+		snap.TGBadgeText = "fail"
+		snap.TGStatusMessage = "Сессия MTProto не авторизована"
+	} else {
+		snap.TGHealthy = true
+		snap.TGBadgeClass = "ok"
+		snap.TGBadgeText = "ok"
+		snap.TGStatusMessage = "Сессия активна"
+	}
+	snap.TGProxyBadge = snap.TGBadgeClass
+	snap.TGProxyText = snap.TGBadgeText
 
 	s.statusMu.Lock()
 	s.cachedStatus = snap

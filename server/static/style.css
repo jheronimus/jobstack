@@ -179,6 +179,11 @@ header h1 {
   color: var(--text-primary);
 }
 
+.status-error {
+  color: #f87171;
+  word-break: break-word;
+}
+
 /* Status Badges */
 .status-badge {
   display: inline-block;

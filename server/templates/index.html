@@ -40,22 +40,29 @@
             </span>
           </div>
           <div class="status-message">
+            {{ if .AIHealthy }}
             Сервис: <strong>{{ .Endpoint }}</strong><br>
             Модели: <strong>{{ .AIModel }}</strong>
+            {{ else }}
+            <span class="status-error">{{ .AIStatusMessage }}</span>
+            {{ end }}
           </div>
         </div>
 
         <!-- Telegram Card -->
         <div class="status-card">
           <div class="status-header">
-            <span class="status-title">Telegram & Прокси</span>
-            <span class="status-badge {{ .TelegramProxyBadgeClass }}">
-              {{ .TelegramProxyBadgeText }}
+            <span class="status-title">Telegram</span>
+            <span class="status-badge {{ .TelegramStatusBadgeClass }}">
+              {{ .TelegramStatusBadgeText }}
             </span>
           </div>
           <div class="status-message">
-            API/Прокси: <strong>{{ .TelegramProxyMessage }}</strong><br>
-            Сессия MTProto: <strong>{{ if .TelegramSessionActive }}ОК{{ else }}Требует вход{{ end }}</strong> · Мониторинг: <strong>{{ .TelegramChannelsCount }} каналов</strong>
+            {{ if .TelegramHealthy }}
+            Сессия активна · Мониторинг: <strong>{{ .TelegramChannelsCount }} каналов</strong>
+            {{ else }}
+            <span class="status-error">{{ .TelegramStatusMessage }}</span>
+            {{ end }}
           </div>
         </div>
 
@@ -68,7 +75,11 @@
             </span>
           </div>
           <div class="status-message">
-            Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
+            {{ if .HHHealthy }}
+            Сессия активна · Авто-поднятие: <strong>{{ if .HHRaiseEnabled }}Включено{{ else }}Выкл{{ end }}</strong>
+            {{ else }}
+            <span class="status-error">{{ .HHStatusMessage }}</span>
+            {{ end }}
           </div>
         </div>
       </div>

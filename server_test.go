@@ -476,16 +476,40 @@ func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
 	req1 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
 	rec1 := httptest.NewRecorder()
 	srv.ServeHTTP(rec1, req1)
-	if !strings.Contains(rec1.Body.String(), "Без куки") {
-		t.Errorf("expected dashboard to show 'Без куки' without cookies")
+	if !strings.Contains(rec1.Body.String(), "fail") {
+		t.Errorf("expected dashboard to show 'fail' badge without cookies")
+	}
+	if !strings.Contains(rec1.Body.String(), "Куки HeadHunter не настроены") {
+		t.Errorf("expected dashboard to show error message without cookies")
 	}
 
 	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=expired")
 	req2 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
-	if !strings.Contains(rec2.Body.String(), "Требует вход") {
-		t.Errorf("expected dashboard to show 'Требует вход' with invalid cookies, got %s", rec2.Body.String())
+	if !strings.Contains(rec2.Body.String(), "fail") {
+		t.Errorf("expected dashboard to show 'fail' with invalid cookies, got %s", rec2.Body.String())
+	}
+}
+
+func TestTelegramDashboard_StatusBadges(t *testing.T) {
+	st := setupServerTestStore(t)
+	defer func() { _ = st.Close() }()
+
+	srv := NewServer(st, ServerConfig{
+		ConfigDir: t.TempDir(),
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Telegram") {
+		t.Errorf("expected dashboard to contain Telegram card")
+	}
+	if !strings.Contains(body, "fail") {
+		t.Errorf("expected Telegram badge to show fail when session is missing, got %s", body)
 	}
 }
 
