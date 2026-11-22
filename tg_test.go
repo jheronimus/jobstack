@@ -209,7 +209,20 @@ func TestScraper(t *testing.T) {
 	ctx := context.Background()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<html><head><title>Job</title></head><body><h1>Senior Product Manager</h1><p>We are hiring a product lead for our fintech squad.</p></body></html>`))
+		_, _ = w.Write([]byte(`
+			<!DOCTYPE html>
+			<html>
+			<head><title>Senior Product Manager - Fintech Co</title></head>
+			<body>
+				<nav><a href="/">Home</a><a href="/login">Login</a></nav>
+				<article>
+					<h1>Senior Product Manager</h1>
+					<p>We are hiring a product lead for our fintech squad to drive growth.</p>
+				</article>
+				<footer>Copyright 2026 Fintech Co. All rights reserved. Cookie policy.</footer>
+			</body>
+			</html>
+		`))
 	}))
 	defer srv.Close()
 
@@ -217,8 +230,11 @@ func TestScraper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScrapeWebText failed: %v", err)
 	}
-	if text == "" {
-		t.Error("expected non-empty scraped text")
+	if !strings.Contains(text, "Senior Product Manager") || !strings.Contains(text, "fintech squad") {
+		t.Errorf("expected article content in scraped text, got %q", text)
+	}
+	if strings.Contains(text, "Cookie policy") {
+		t.Errorf("expected footer/boilerplate to be excluded, got %q", text)
 	}
 }
 

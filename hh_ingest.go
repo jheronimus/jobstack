@@ -29,17 +29,87 @@ var (
 
 // HHVacancy represents a vacancy retrieved from HeadHunter web pages.
 type HHVacancy struct {
-	ID             string    `json:"id"`
+	ID             string    `json:"id,omitempty"`
 	VacancyID      string    `json:"vacancy_id,omitempty"`
 	Title          string    `json:"title"`
-	Employer       string    `json:"employer"`
+	Employer       string    `json:"employer,omitempty"`
 	Description    string    `json:"description"`
 	Location       string    `json:"location,omitempty"`
 	SalaryMin      int       `json:"salary_min,omitempty"`
 	SalaryMax      int       `json:"salary_max,omitempty"`
 	SalaryCurrency string    `json:"salary_currency,omitempty"`
-	PublishedAt    time.Time `json:"published_at"`
-	URL            string    `json:"url"`
+	PublishedAt    time.Time `json:"published_at,omitempty"`
+	URL            string    `json:"url,omitempty"`
+
+	// Schema.org JSON-LD fields for direct unmarshaling from vacancy page script tags
+	Type               string `json:"@type,omitempty"`
+	DatePosted         string `json:"datePosted,omitempty"`
+	HiringOrganization struct {
+		Name string `json:"name"`
+	} `json:"hiringOrganization,omitempty"`
+	JobLocation struct {
+		Address struct {
+			AddressLocality string `json:"addressLocality"`
+		} `json:"address"`
+	} `json:"jobLocation,omitempty"`
+	BaseSalary struct {
+		Currency string `json:"currency"`
+		Value    struct {
+			MinValue int `json:"minValue"`
+			MaxValue int `json:"maxValue"`
+			Value    int `json:"value"`
+		} `json:"value"`
+	} `json:"baseSalary,omitempty"`
+}
+
+// Normalize populates canonical fields from parsed Schema.org data and strips HTML.
+func (v *HHVacancy) Normalize(vacancyID string) {
+	v.ID = vacancyID
+	v.VacancyID = vacancyID
+	v.Title = strings.TrimSpace(v.Title)
+	if v.Employer == "" {
+		v.Employer = strings.TrimSpace(v.HiringOrganization.Name)
+	}
+	if v.Location == "" {
+		v.Location = strings.TrimSpace(v.JobLocation.Address.AddressLocality)
+	}
+	if v.SalaryMin == 0 && v.SalaryMax == 0 {
+		v.SalaryMin = v.BaseSalary.Value.MinValue
+		v.SalaryMax = v.BaseSalary.Value.MaxValue
+		if v.SalaryMin == 0 && v.SalaryMax == 0 && v.BaseSalary.Value.Value > 0 {
+			v.SalaryMin = v.BaseSalary.Value.Value
+		}
+	}
+	if v.SalaryCurrency == "" {
+		v.SalaryCurrency = v.BaseSalary.Currency
+	}
+	if v.PublishedAt.IsZero() && v.DatePosted != "" {
+		if t, err := time.Parse(time.RFC3339, v.DatePosted); err == nil {
+			v.PublishedAt = t.UTC()
+		} else {
+			v.PublishedAt = time.Now().UTC()
+		}
+	} else if v.PublishedAt.IsZero() {
+		v.PublishedAt = time.Now().UTC()
+	}
+	if v.URL == "" {
+		v.URL = fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID)
+	}
+	v.Description = CleanHTML(v.Description)
+
+	// Clear Schema.org fields to keep persisted payload clean
+	v.Type = ""
+	v.DatePosted = ""
+	v.HiringOrganization.Name = ""
+	v.JobLocation.Address.AddressLocality = ""
+	v.BaseSalary = struct {
+		Currency string `json:"currency"`
+		Value    struct {
+			MinValue int `json:"minValue"`
+			MaxValue int `json:"maxValue"`
+			Value    int `json:"value"`
+		} `json:"value"`
+	}{}
 }
 
 // Search executes a vacancy search for a query and returns extracted jobs.
@@ -146,65 +216,18 @@ func extractVacancyIDs(pageHTML string) []string {
 	return ids
 }
 
-type jsonLDSchema struct {
-	Type               string `json:"@type"`
-	Title              string `json:"title"`
-	Description        string `json:"description"`
-	DatePosted         string `json:"datePosted"`
-	HiringOrganization struct {
-		Name string `json:"name"`
-	} `json:"hiringOrganization"`
-	JobLocation struct {
-		Address struct {
-			AddressLocality string `json:"addressLocality"`
-		} `json:"address"`
-	} `json:"jobLocation"`
-	BaseSalary struct {
-		Currency string `json:"currency"`
-		Value    struct {
-			MinValue int `json:"minValue"`
-			MaxValue int `json:"maxValue"`
-			Value    int `json:"value"`
-		} `json:"value"`
-	} `json:"baseSalary"`
-}
-
 func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 	for _, sm := range jsonLDScriptRegex.FindAllStringSubmatch(pageHTML, -1) {
 		if len(sm) < 2 {
 			continue
 		}
-		var schema jsonLDSchema
-		if err := json.Unmarshal([]byte(strings.TrimSpace(sm[1])), &schema); err != nil {
+		var vac HHVacancy
+		if err := json.Unmarshal([]byte(strings.TrimSpace(sm[1])), &vac); err != nil {
 			continue
 		}
-		if schema.Type == "JobPosting" {
-			pubTime := time.Now().UTC()
-			if schema.DatePosted != "" {
-				if t, err := time.Parse(time.RFC3339, schema.DatePosted); err == nil {
-					pubTime = t.UTC()
-				}
-			}
-			salMin := schema.BaseSalary.Value.MinValue
-			salMax := schema.BaseSalary.Value.MaxValue
-			if salMin == 0 && salMax == 0 && schema.BaseSalary.Value.Value > 0 {
-				salMin = schema.BaseSalary.Value.Value
-			}
-
-			cleanDesc := CleanHTML(schema.Description)
-
-			return &HHVacancy{
-				ID:             vacancyID,
-				Title:          strings.TrimSpace(schema.Title),
-				Employer:       strings.TrimSpace(schema.HiringOrganization.Name),
-				Description:    cleanDesc,
-				Location:       strings.TrimSpace(schema.JobLocation.Address.AddressLocality),
-				SalaryMin:      salMin,
-				SalaryMax:      salMax,
-				SalaryCurrency: schema.BaseSalary.Currency,
-				PublishedAt:    pubTime,
-				URL:            fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID),
-			}, nil
+		if vac.Type == "JobPosting" {
+			vac.Normalize(vacancyID)
+			return &vac, nil
 		}
 	}
 	return nil, fmt.Errorf("no JobPosting schema found for vacancy %s", vacancyID)
@@ -314,7 +337,7 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 	}
 
 	salary := formatSalary(v.SalaryMin, v.SalaryMax, v.SalaryCurrency)
-	body := CleanHTML(v.Description)
+	body := v.Description
 
 	workMode := ""
 	extracted, err := ExtractJob(ctx, e.st, body, v.Title, v.Employer)

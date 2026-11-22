@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,15 +11,15 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/go-shiori/go-readability"
 	gotd "github.com/gotd/td/tg"
 )
 
-// VACANCY INGESTION PIPELINE
-// ============================================================================
 type Post struct {
 	ID        string    `json:"id"`
 	ChannelID int64     `json:"channel_id"`
@@ -355,12 +356,17 @@ func ScrapeWebText(ctx context.Context, targetURL string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read body: %w", err)
 	}
-	body := string(bodyBytes)
-
-	text := CleanHTML(body)
+	parsedURL, _ := url.Parse(targetURL)
+	var text string
+	if article, err := readability.FromReader(bytes.NewReader(bodyBytes), parsedURL); err == nil {
+		text = strings.TrimSpace(article.TextContent)
+		if article.Title != "" && !strings.Contains(text, article.Title) {
+			text = article.Title + "\n\n" + text
+		}
+	}
 
 	if len([]rune(text)) < 50 {
-		if meta := extractMetaDescription(body); meta != "" {
+		if meta := extractMetaDescription(string(bodyBytes)); meta != "" {
 			text = meta
 		}
 	}
@@ -370,22 +376,6 @@ func ScrapeWebText(ctx context.Context, targetURL string) (string, error) {
 	}
 
 	return limitRunes(text, 2500), nil
-}
-
-func extractReadableHTML(rawHTML string) string {
-	noScripts := htmlScriptStyleRegex.ReplaceAllString(rawHTML, " ")
-	noTags := htmlTagRegex.ReplaceAllString(noScripts, " ")
-	unescaped := html.UnescapeString(noTags)
-
-	lines := strings.Split(strings.ReplaceAll(unescaped, "\r\n", "\n"), "\n")
-	var res []string
-	for _, l := range lines {
-		l = strings.TrimSpace(whitespaceRegex.ReplaceAllString(l, " "))
-		if l != "" {
-			res = append(res, l)
-		}
-	}
-	return strings.Join(res, "\n")
 }
 
 func extractMetaDescription(rawHTML string) string {
