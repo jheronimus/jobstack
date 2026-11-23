@@ -105,33 +105,6 @@ func (c *HHClient) SearchIDs(ctx context.Context, query string, limit int) ([]st
 	return vacancyIDs, nil
 }
 
-// Search executes a vacancy search for a query and returns extracted jobs.
-func (c *HHClient) Search(ctx context.Context, query string) ([]HHVacancy, error) {
-	vacancyIDs, err := c.SearchIDs(ctx, query, 20)
-	if err != nil {
-		return nil, err
-	}
-
-	var vacancies []HHVacancy
-	for _, vid := range vacancyIDs {
-		if err := ctx.Err(); err != nil {
-			return vacancies, err
-		}
-
-		vac, err := c.Get(ctx, vid)
-		if err != nil {
-			if errors.Is(err, ErrBotChallenge) {
-				return vacancies, err
-			}
-			continue
-		}
-		vacancies = append(vacancies, *vac)
-		c.dwell(2.0, 4.0)
-	}
-
-	return vacancies, nil
-}
-
 // Get fetches and parses a single vacancy by its ID.
 func (c *HHClient) Get(ctx context.Context, vacancyID string) (*HHVacancy, error) {
 	detailURL := fmt.Sprintf("/vacancy/%s", vacancyID)

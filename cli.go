@@ -19,35 +19,6 @@ import (
 
 const version = "1.0.0 (go-rewrite)"
 
-// ResolveChannelIDs converts a comma-separated list of Telegram channel IDs
-// and @usernames into channel IDs, resolving usernames against channel_state.
-func ResolveChannelIDs(ctx context.Context, st *Store, spec string) ([]int64, error) {
-	if strings.TrimSpace(spec) == "" {
-		return nil, nil
-	}
-	var ids []int64
-	for _, token := range strings.Split(spec, ",") {
-		token = strings.TrimSpace(token)
-		if token == "" {
-			continue
-		}
-		if id, err := strconv.ParseInt(token, 10, 64); err == nil {
-			ids = append(ids, id)
-			continue
-		}
-		username := strings.TrimPrefix(token, "@")
-		id, err := st.GetChannelIDByUsername(ctx, username)
-		if err != nil {
-			return nil, fmt.Errorf("lookup channel %q: %w", token, err)
-		}
-		if id == 0 {
-			return nil, fmt.Errorf("channel %q is not present in channel_state", token)
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
-}
-
 func defaultPaths() (dataDir, configDir, host, port string) {
 	defaultDataDir := "/var/lib/jobstack"
 	defaultConfigDir := "/etc/jobstack"

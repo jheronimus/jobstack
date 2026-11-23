@@ -85,16 +85,23 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 		t.Fatalf("client.Auth failed: %v", err)
 	}
 
-	vacancies, err := client.Search(ctx, "product")
+	ids, err := client.SearchIDs(ctx, "product", 20)
 	if err != nil {
-		t.Fatalf("client.Search failed: %v", err)
+		t.Fatalf("client.SearchIDs failed: %v", err)
 	}
-	if len(vacancies) != 1 || vacancies[0].ID != "12345" {
-		t.Fatalf("unexpected search results: %+v", vacancies)
+	if len(ids) != 1 || ids[0] != "12345" {
+		t.Fatalf("unexpected search results: %+v", ids)
+	}
+	vac, err := client.Get(ctx, ids[0])
+	if err != nil {
+		t.Fatalf("client.Get failed: %v", err)
+	}
+	if vac.ID != "12345" {
+		t.Fatalf("unexpected vacancy ID: %s", vac.ID)
 	}
 
-	if _, err := client.Search(ctx, "all:all_test"); err != nil {
-		t.Fatalf("client.Search with all: failed: %v", err)
+	if _, err := client.SearchIDs(ctx, "all:all_test", 20); err != nil {
+		t.Fatalf("client.SearchIDs with all: failed: %v", err)
 	}
 }
 
@@ -171,7 +178,7 @@ func TestHH_BotChallengeDetection(t *testing.T) {
 	client.FastSleep = true
 
 	// 1. Search page captcha
-	_, err := client.Search(ctx, "product")
+	_, err := client.SearchIDs(ctx, "product", 20)
 	if !errors.Is(err, ErrBotChallenge) {
 		t.Fatalf("expected ErrBotChallenge on search page, got %v", err)
 	}
@@ -182,8 +189,8 @@ func TestHH_BotChallengeDetection(t *testing.T) {
 		t.Fatalf("expected ErrBotChallenge on vacancy get, got %v", err)
 	}
 
-	// 3. Search on query surfaces ErrBotChallenge
-	_, err = client.Search(ctx, "product")
+	// 3. SearchIDs on query surfaces ErrBotChallenge
+	_, err = client.SearchIDs(ctx, "product", 20)
 	if !errors.Is(err, ErrBotChallenge) {
 		t.Fatalf("expected ErrBotChallenge, got %v", err)
 	}
