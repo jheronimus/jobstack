@@ -493,12 +493,18 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 	if titleHint != "" || companyHint != "" {
 		prompt = fmt.Sprintf("Вакансия: %s\nКомпания: %s\n\nТекст описания:\n%s", titleHint, companyHint, text)
 		systemPrompt = "Для указанной вакансии определи формат работы work_mode (remote/hybrid/office), страну country, город town и составь краткий маркированный список обязанностей и требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• '). Установи is_job в true.\n" +
+			"Правила для полей:\n" +
+			"- town: только краткое название города (например 'Москва', 'Казань') либо пустая строка \"\", если город не указан. Запрещено писать пояснения, график работы или рассуждения.\n" +
+			"- summary: обычный текст без Markdown-разметки (без звездочек '*' и курсива).\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
 			"Ответ строго в формате JSON."
 	} else {
 		prompt = fmt.Sprintf("Извлеки информацию о вакансии из текста:\n\n%s", text)
 		systemPrompt = "Ты помощник по структурированию вакансий компаний-работодателей. Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office), страну country, город town и краткое резюме требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• ').\n" +
 			"Если текст является резюме соискателя, ищущего работу («Резюме:», «Ищу работу», «Обо мне»), рекламой услуг или не содержит вакансии работодателя — ОБЯЗАТЕЛЬНО установи is_job в false.\n" +
+			"Правила для полей:\n" +
+			"- town: только краткое название города (например 'Москва', 'Казань') либо пустая строка \"\", если город не указан. Запрещено писать пояснения, график работы или рассуждения.\n" +
+			"- summary: обычный текст без Markdown-разметки (без звездочек '*' и курсива).\n" +
 			"Все текстовые поля пиши на русском языке.\n" +
 			"Ответ строго в формате JSON."
 	}
@@ -528,6 +534,8 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 	if companyHint != "" {
 		extracted.Company = companyHint
 	}
+	extracted.Town = SanitizeTown(extracted.Town)
+	extracted.Summary = SanitizeSummary(extracted.Summary)
 
 	return &extracted, nil
 }
@@ -579,7 +587,7 @@ func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 			"3. is_engineering: true, если позиция является инженерной разработкой ПО, тестированием (QA), DevOps или системным администрированием. Внимание: продуктовая аналитика, Product Data, SQL и Python для анализа НЕ считаются разработкой ПО.\n"+
 			"4. is_entry_level: true, если вакансия для стажеров, интернов или ассистентов без опыта.\n"+
 			"5. country: страна вакансии или компании (например: Россия, США, Кипр). По умолчанию 'Россия', если не указано иное.\n"+
-			"6. town: город вакансии (например: Москва, Санкт-Петербург, Казань).\n"+
+			"6. town: город вакансии (например: Москва, Санкт-Петербург, Казань). Только краткое название города или пустая строка \"\", если город не указан; без пояснений и рассуждений.\n"+
 			"7. work_mode: remote (удаленка), hybrid (гибрид) или on-site (офис).\n"+
 			"Ответ строго в формате JSON по заданной схеме.",
 		lookFor,
@@ -635,9 +643,9 @@ func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 	if country == "" {
 		country = strings.TrimSpace(job.Country)
 	}
-	town := strings.TrimSpace(eval.Town)
+	town := SanitizeTown(eval.Town)
 	if town == "" {
-		town = strings.TrimSpace(job.Town)
+		town = SanitizeTown(job.Town)
 	}
 	workMode := strings.TrimSpace(eval.WorkMode)
 	if workMode == "" {

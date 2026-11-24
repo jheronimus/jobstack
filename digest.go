@@ -39,8 +39,14 @@ const DefaultDigestTemplate = `{{- if .Items }}
 
 // BuildViewModel converts eligible jobs into DigestViewModel for template rendering.
 func BuildViewModel(jobs []Job) DigestViewModel {
+	cleaned := make([]Job, len(jobs))
+	for i, j := range jobs {
+		j.Town = SanitizeTown(j.Town)
+		j.Body = SanitizeSummary(j.Body)
+		cleaned[i] = j
+	}
 	return DigestViewModel{
-		Items:   jobs,
+		Items:   cleaned,
 		Omitted: 0,
 	}
 }

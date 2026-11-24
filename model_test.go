@@ -146,3 +146,66 @@ func TestRawAdMetadata(t *testing.T) {
 		t.Errorf("unexpected hh metadata: %s, %s, %s", label, url, snippet)
 	}
 }
+
+func TestSanitizeTown(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"simple moscow", "Москва", "Москва"},
+		{"simple moscow with whitespace", "  Москва  ", "Москва"},
+		{"moscow abbreviation", "МСК", "Москва"},
+		{"moscow with city prefix", "г. Москва", "Москва"},
+		{"other valid town", "Санкт-Петербург", "Санкт-Петербург"},
+		{"other valid town 2", "Казань", "Казань"},
+		{"quoted town", `"Москва"`, "Москва"},
+		{"reasoning with moscow", "Москва (МСК)\n(График работы: 09:00 - 18:00 по МСК... Поправка: Я поставлю town = \"Москва\".)", "Москва"},
+		{"reasoning remote no town", "Удалённо (не указан конкретный город, но работа по удалённому графику подразумевает работу...)", ""},
+		{"unspecified russian phrase", "не указан в тексте", ""},
+		{"markdown wrapped town", "*Москва*", "Москва"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SanitizeTown(tc.in)
+			if got != tc.want {
+				t.Errorf("SanitizeTown(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSanitizeSummary(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"simple bullet points",
+			"• Пункт 1\n• Пункт 2",
+			"• Пункт 1\n• Пункт 2",
+		},
+		{
+			"markdown asterisks and bullets",
+			"* • Работа в сфере цифрового маркетинга.\n* • Управление блогерами.\n* • Разработка стратегии.\n* *",
+			"• Работа в сфере цифрового маркетинга.\n• Управление блогерами.\n• Разработка стратегии.",
+		},
+		{
+			"wrapped in asterisks",
+			"*Развивать и актуализировать бренд-платформу, разрабатывать стратегии.*",
+			"Развивать и актуализировать бренд-платформу, разрабатывать стратегии.",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SanitizeSummary(tc.in)
+			if got != tc.want {
+				t.Errorf("SanitizeSummary(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

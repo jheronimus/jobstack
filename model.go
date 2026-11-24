@@ -260,6 +260,67 @@ func IsMoscow(town string) bool {
 	return strings.Contains(t, "москв") || strings.Contains(t, "moscow")
 }
 
+// SanitizeTown cleans up extracted city names, discarding reasoning monologues and normalizing Moscow.
+func SanitizeTown(town string) string {
+	t := strings.TrimSpace(town)
+	t = strings.Trim(t, "*_`\"'()[]{}.,:;!-")
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return ""
+	}
+
+	lower := strings.ToLower(t)
+
+	// If the model produced a monologue or reasoning explanation
+	if len([]rune(t)) > 35 || strings.Contains(t, "\n") ||
+		strings.Contains(lower, "не указан") ||
+		strings.Contains(lower, "удален") ||
+		strings.Contains(lower, "подразумевает") ||
+		strings.Contains(lower, "в тексте") ||
+		strings.Contains(lower, "поправка") ||
+		strings.Contains(lower, "график") ||
+		strings.Contains(lower, "поэтому") ||
+		strings.Contains(lower, "оставим") ||
+		strings.Contains(lower, "задани") {
+		if IsMoscow(t) {
+			return "Москва"
+		}
+		return ""
+	}
+
+	if IsMoscow(t) {
+		return "Москва"
+	}
+
+	return t
+}
+
+// SanitizeSummary cleans up LLM summary text, stripping unwanted markdown asterisks or formatting wrappers.
+func SanitizeSummary(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "*_`")
+	s = strings.TrimSpace(s)
+
+	lines := strings.Split(s, "\n")
+	var cleaned []string
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if l == "*" || l == "**" || l == "_" {
+			continue
+		}
+		l = strings.TrimPrefix(l, "*")
+		l = strings.TrimPrefix(l, "_")
+		l = strings.TrimSpace(l)
+		l = strings.TrimSuffix(l, "*")
+		l = strings.TrimSuffix(l, "_")
+		l = strings.TrimSpace(l)
+		if l != "" {
+			cleaned = append(cleaned, l)
+		}
+	}
+	return strings.Join(cleaned, "\n")
+}
+
 // NormalizeWorkMode standardizes work mode strings into remote, hybrid, or on-site.
 func NormalizeWorkMode(mode string) string {
 	m := strings.ToLower(strings.TrimSpace(mode))
@@ -290,7 +351,7 @@ func IsEligibleLocation(country, town, workMode string) bool {
 		return false
 	}
 
-	town = strings.TrimSpace(town)
+	town = SanitizeTown(town)
 	// Fallback for Moscow because Moscow employers often don't specify the city.
 	if town == "" {
 		town = "Москва"
