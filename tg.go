@@ -319,7 +319,7 @@ func (c *TGClient) StartQRAuth(ctx context.Context) (*QRAuth, error) {
 	loggedIn := qrlogin.OnLoginToken(dispatcher)
 
 	go func() {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		bgCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 
 		_ = client.Run(bgCtx, func(ctx context.Context) error {

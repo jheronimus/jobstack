@@ -20,6 +20,9 @@ import (
 	gotd "github.com/gotd/td/tg"
 )
 
+// ErrSplitDigest is returned when splitting a multi-vacancy Telegram digest fails.
+var ErrSplitDigest = errors.New("split multi-vacancy digest")
+
 type Post struct {
 	ID        string    `json:"id"`
 	ChannelID int64     `json:"channel_id"`
@@ -558,7 +561,7 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 	if IsMultiVacancyDigest(text) {
 		vacancies, err := SplitDigest(ctx, e.st, text)
 		if err != nil {
-			return 0, fmt.Errorf("split multi-vacancy digest: %w", err)
+			return 0, fmt.Errorf("%w: %w", ErrSplitDigest, err)
 		}
 		if len(vacancies) == 0 {
 			_ = e.st.MarkAdProcessed(ctx, post.ID)

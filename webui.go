@@ -96,7 +96,7 @@ func (s *Server) triggerTask(w http.ResponseWriter, taskName, successMsg, alread
 		fmt.Fprint(w, `<div class="status-banner error-banner">Диспетчер задач не инициализирован</div>`)
 		return
 	}
-	if err := s.disp.Trigger(taskName); err != nil {
+	if err := s.disp.Trigger(s.backgroundCtx(), taskName); err != nil {
 		if errors.Is(err, ErrTaskAlreadyRunning) {
 			fmt.Fprintf(w, `<div class="status-banner warning-banner">%s</div>`, template.HTMLEscapeString(alreadyRunningMsg))
 			fmt.Fprintf(w, `<span id="badge-%s" hx-swap-oob="outerHTML" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
@@ -229,7 +229,7 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	client := s.tgClient(ctx)
 
-	qrSession, err := client.StartQRAuth(ctx)
+	qrSession, err := client.StartQRAuth(s.backgroundCtx())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
 		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
@@ -829,10 +829,10 @@ func (s *Server) getServiceStatus(ctx context.Context) StatusSnapshot {
 	}
 
 	if hasValidCache && s.statusUpdating.CompareAndSwap(false, true) {
-		go func() {
+		s.bgWG.Go(func() {
 			defer s.statusUpdating.Store(false)
-			s.fetchServiceStatus(context.Background())
-		}()
+			s.fetchServiceStatus(s.backgroundCtx())
+		})
 		return cached
 	}
 
@@ -869,9 +869,7 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 	var wg sync.WaitGroup
 
 	if hhCookies != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			hhCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			if err := NewHHClient(hhCookies).Auth(hhCtx); err == nil {
@@ -891,12 +889,10 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 				snap.HHStatusMessage = err.Error()
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		aiCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		aiHealth := CheckLLMHealth(aiCtx, llmCfg.Endpoint, llmCfg.System1Model, llmCfg.System2Model)
@@ -911,15 +907,13 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 			snap.AIBadgeText = "fail"
 		}
 		mu.Unlock()
-	}()
+	})
 
 	var tgAPIHealthy bool
 	var tgAPIMessage string
 	var tgSessionActive bool
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		tgCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		tgProxyClient := NewTGClient("", 0)
@@ -930,12 +924,10 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 		snap.TGProxyHealthy = tgProxyHealth.IsHealthy
 		snap.TGProxyMessage = tgProxyHealth.Message
 		mu.Unlock()
-	}()
+	})
 
 	if sessionPath != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			tgAuthCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			client := &TGClient{SessionPath: sessionPath}
@@ -944,7 +936,7 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 			tgSessionActive = active
 			snap.TGSessionActive = active
 			mu.Unlock()
-		}()
+		})
 	}
 
 	wg.Wait()

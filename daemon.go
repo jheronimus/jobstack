@@ -22,7 +22,7 @@ var serverEmbeddedFS embed.FS
 
 // TaskDispatcher coordinates background and on-demand asynchronous tasks.
 type TaskDispatcher interface {
-	Trigger(taskName string) error
+	Trigger(ctx context.Context, taskName string) error
 	Run(ctx context.Context, taskName string) error
 	RunHHRaise(ctx context.Context) (*RaiseResult, error)
 	IsRunning(taskName string) bool
@@ -42,9 +42,23 @@ type Server struct {
 	static http.Handler
 	disp   TaskDispatcher
 
+	bgMu   sync.RWMutex
+	bgCtx  context.Context
+	bgWG   sync.WaitGroup
+
 	statusMu       sync.RWMutex
 	cachedStatus   StatusSnapshot
 	statusUpdating atomic.Bool
+}
+
+func (s *Server) backgroundCtx() context.Context {
+	s.bgMu.RLock()
+	ctx := s.bgCtx
+	s.bgMu.RUnlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
 }
 
 // NewServer creates and initializes a new WebUI Server.
@@ -71,6 +85,11 @@ func NewServer(st *Store, cfg ServerConfig) *Server {
 
 // Run starts the background scheduler and HTTP server, blocking until ctx is cancelled.
 func (s *Server) Run(ctx context.Context, host, port string) error {
+	s.bgMu.Lock()
+	s.bgCtx = ctx
+	s.bgMu.Unlock()
+	defer s.bgWG.Wait()
+
 	if s.disp == nil {
 		sched := NewScheduler(s.st, CronConfig{
 			ConfigDir: s.cfg.ConfigDir,
@@ -79,7 +98,10 @@ func (s *Server) Run(ctx context.Context, host, port string) error {
 		s.cfg.Dispatcher = sched.Dispatcher()
 
 		go sched.Start(ctx)
-		defer sched.Stop()
+		defer func() {
+			sched.Stop()
+			sched.Dispatcher().Wait()
+		}()
 	}
 
 	serverAddr := fmt.Sprintf("%s:%s", host, port)

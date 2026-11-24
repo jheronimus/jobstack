@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +21,7 @@ func TestLLM_HealthCheck(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	status := CheckLLMHealth(ctx, srv.URL)
 	if !status.IsHealthy || !status.IsConfigured {
 		t.Fatalf("expected healthy status, got %+v", status)
@@ -49,7 +49,7 @@ func TestLLM_EvaluateJob(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -97,7 +97,7 @@ func TestLLM_EvaluateJob_DropForeign(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -142,7 +142,7 @@ func TestLLM_ExtractJob(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -202,7 +202,7 @@ func TestLLM_ExtractJob_ResumeNonJob(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -241,7 +241,7 @@ func TestLLM_SplitDigest(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -284,7 +284,7 @@ func TestLLM_UnloadModels(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -322,7 +322,7 @@ func TestLLM_UnloadModels_Defaults(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -341,7 +341,7 @@ func TestLLM_UnloadModels_Defaults(t *testing.T) {
 }
 
 func TestLLM_UnloadModels_EmptyEndpoint(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -364,7 +364,7 @@ func TestLLM_EmptySystem2Response(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -377,7 +377,7 @@ func TestLLM_EmptySystem2Response(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error on empty system 2 response, got nil")
 	}
-	if !strings.Contains(err.Error(), "system 2 returned empty completion") {
-		t.Fatalf("expected clear empty error message, got: %v", err)
+	if !errors.Is(err, ErrEmptyCompletion) {
+		t.Fatalf("expected ErrEmptyCompletion, got: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrEmptyCompletion is returned when the chat completion endpoint returns blank content.
+var ErrEmptyCompletion = errors.New("system 2 returned empty completion")
 
 var (
 	defaultHTTPClient  = &http.Client{Timeout: 600 * time.Second}
@@ -394,7 +398,7 @@ func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*R
 
 	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
 	if content == "" {
-		return nil, fmt.Errorf("system 2 returned empty completion (choices[0].message.content is empty)")
+		return nil, fmt.Errorf("%w (choices[0].message.content is empty)", ErrEmptyCompletion)
 	}
 
 	return &Response{

@@ -1,14 +1,13 @@
 package main
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestStore_LifecycleAndSettings(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -33,7 +32,7 @@ func TestStore_LifecycleAndSettings(t *testing.T) {
 }
 
 func TestStore_RawAdsAndJobs(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -126,7 +125,7 @@ func TestStore_RawAdsAndJobs(t *testing.T) {
 }
 
 func TestStore_DigestsAndSchedule(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -183,7 +182,7 @@ func TestStore_DigestsAndSchedule(t *testing.T) {
 }
 
 func TestGetJobsBetweenChannels(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -231,7 +230,7 @@ func TestGetJobsBetweenChannels(t *testing.T) {
 }
 
 func TestGetChannelIDByUsername(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -254,7 +253,7 @@ func TestGetChannelIDByUsername(t *testing.T) {
 }
 
 func TestHandleDuplicate(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -330,7 +329,7 @@ func TestHandleDuplicate(t *testing.T) {
 }
 
 func TestResetRawAdsBetween(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -393,7 +392,7 @@ func TestResetRawAdsBetween(t *testing.T) {
 }
 
 func TestStore_ChannelState(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := Open(ctx, ":memory:")
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)

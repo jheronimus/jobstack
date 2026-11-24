@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -77,7 +76,7 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	client := NewHHClientWithBaseURL(srv.URL, "session=valid;_xsrf=token")
 	client.FastSleep = true
 
@@ -106,7 +105,7 @@ func TestHH_ClientAuthAndSearch(t *testing.T) {
 }
 
 func TestHHEngine_ReprocessPending(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -124,7 +123,7 @@ func TestHHEngine_ReprocessPending(t *testing.T) {
 }
 
 func TestHHEngine_ProcessPendingDebt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -173,7 +172,7 @@ func TestHH_BotChallengeDetection(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	client := NewHHClientWithBaseURL(srv.URL, "session=valid")
 	client.FastSleep = true
 

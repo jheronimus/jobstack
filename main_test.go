@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -62,7 +61,7 @@ func TestPrintStatus(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "jobstack.db")
 
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("open db: %v", err)

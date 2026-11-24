@@ -70,7 +70,7 @@ func TestPlanFloodWait(t *testing.T) {
 
 func TestFetchHistorySuccess(t *testing.T) {
 	calls := 0
-	history, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+	history, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
 		calls++
 		return &gotd.MessagesMessages{}, nil
 	})
@@ -87,7 +87,7 @@ func TestFetchHistorySuccess(t *testing.T) {
 
 func TestFetchHistoryRetriesAfterFloodWait(t *testing.T) {
 	calls := 0
-	history, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+	history, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
 		calls++
 		if calls == 1 {
 			return nil, tgerr.New(420, "FLOOD_WAIT_0")
@@ -108,7 +108,7 @@ func TestFetchHistoryRetriesAfterFloodWait(t *testing.T) {
 func TestFetchHistoryAbortsOnLongFloodWait(t *testing.T) {
 	calls := 0
 	start := time.Now()
-	_, err := FetchHistory(context.Background(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+	_, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
 		calls++
 		return nil, tgerr.New(420, "FLOOD_WAIT_3600")
 	})
@@ -126,7 +126,7 @@ func TestFetchHistoryAbortsOnLongFloodWait(t *testing.T) {
 
 func TestFetchHistoryBoundsBlackHoledRequest(t *testing.T) {
 	start := time.Now()
-	_, err := FetchHistory(context.Background(), 50*time.Millisecond, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+	_, err := FetchHistory(t.Context(), 50*time.Millisecond, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
@@ -140,7 +140,7 @@ func TestFetchHistoryBoundsBlackHoledRequest(t *testing.T) {
 }
 
 func TestFetchHistoryFloodWaitSleepHonorsParentCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	calls := 0
 	go func() {
 		time.Sleep(30 * time.Millisecond)
@@ -176,7 +176,7 @@ func TestClient_SendSuccess(t *testing.T) {
 	defer ts.Close()
 
 	client := NewTGClientWithBaseURL(ts.URL, "12345:token", 987654321)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
 	err := client.Send(ctx, "Hello world daily digest")
@@ -196,7 +196,7 @@ func TestClient_CheckHealth(t *testing.T) {
 	defer ts.Close()
 
 	client := NewTGClientWithBaseURL(ts.URL, "", 0)
-	status, err := client.CheckHealth(context.Background())
+	status, err := client.CheckHealth(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected health error: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestClient_CheckHealth(t *testing.T) {
 }
 
 func TestScraper(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`
@@ -239,7 +239,7 @@ func TestScraper(t *testing.T) {
 }
 
 func TestEngine_EmptySession(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open in-memory db: %v", err)
@@ -388,7 +388,7 @@ func TestMuteUntilForever(t *testing.T) {
 }
 
 func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -407,8 +407,8 @@ func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
 	}
 
 	_, err = eng.processPost(ctx, post)
-	if err == nil || !strings.Contains(err.Error(), "split multi-vacancy digest") {
-		t.Fatalf("expected 'split multi-vacancy digest' error, got %v", err)
+	if !errors.Is(err, ErrSplitDigest) {
+		t.Fatalf("expected ErrSplitDigest, got %v", err)
 	}
 
 	pending, err := st.GetPendingRawAds(ctx, 10)
@@ -421,7 +421,7 @@ func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
 }
 
 func TestTGEngine_ReprocessPending(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -457,7 +457,7 @@ func TestTGEngine_ReprocessPending(t *testing.T) {
 }
 
 func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)
@@ -544,7 +544,7 @@ func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
 }
 
 func TestTGEngine_ReprocessBetween(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("OpenInMemory failed: %v", err)

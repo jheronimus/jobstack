@@ -104,13 +104,13 @@ func (s *Scheduler) Start(ctx context.Context) {
 			// 1. Periodic TG & HH runs (every 1 hour, staggered to avoid LLM contention)
 			if time.Since(lastTGTime) >= 1*time.Hour && !s.disp.IsRunning(TaskHeadHunter) {
 				slog.Info("triggering periodic telegram pipeline")
-				if err := s.disp.Trigger(TaskTelegram); err == nil {
+				if err := s.disp.Trigger(ctx, TaskTelegram); err == nil {
 					lastTGTime = now
 				}
 			}
 			if time.Since(lastHHTime) >= 1*time.Hour && !s.disp.IsRunning(TaskTelegram) {
 				slog.Info("triggering periodic headhunter pipeline")
-				if err := s.disp.Trigger(TaskHeadHunter); err == nil {
+				if err := s.disp.Trigger(ctx, TaskHeadHunter); err == nil {
 					lastHHTime = now
 				}
 			}
@@ -123,7 +123,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 			if hhRaiseEnabled == "true" || hhRaiseEnabled == "1" || hhRaiseEnabled == "" {
 				if time.Since(lastHHRaiseTime) >= (4*time.Hour + getRandomJitter(30*time.Minute)) {
 					slog.Info("triggering scheduled HeadHunter resume raise")
-					_ = s.disp.Trigger(TaskHHRaise)
+					_ = s.disp.Trigger(ctx, TaskHHRaise)
 					lastHHRaiseTime = now
 				}
 			}
@@ -258,6 +258,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	running map[string]bool
 	pipeMu  sync.Mutex // serializes AI ingestion pipelines to prevent LLM contention
+	wg      sync.WaitGroup
 }
 
 // NewDispatcher initializes a unified task dispatcher.
@@ -276,8 +277,13 @@ func (d *Dispatcher) IsRunning(taskName string) bool {
 	return d.running[taskName]
 }
 
+// Wait blocks until all background tasks started via Trigger have exited.
+func (d *Dispatcher) Wait() {
+	d.wg.Wait()
+}
+
 // Trigger starts the named task in a background goroutine if not already running.
-func (d *Dispatcher) Trigger(taskName string) error {
+func (d *Dispatcher) Trigger(ctx context.Context, taskName string) error {
 	d.mu.Lock()
 	if d.running[taskName] {
 		d.mu.Unlock()
@@ -286,18 +292,17 @@ func (d *Dispatcher) Trigger(taskName string) error {
 	d.running[taskName] = true
 	d.mu.Unlock()
 
-	go func() {
+	d.wg.Go(func() {
 		defer func() {
 			d.mu.Lock()
 			delete(d.running, taskName)
 			d.mu.Unlock()
 		}()
 
-		ctx := context.Background()
 		if err := d.execute(ctx, taskName); err != nil && !errors.Is(err, ErrTaskAlreadyRunning) {
 			slog.Error("dispatched task failed", "task", taskName, "error", err)
 		}
-	}()
+	})
 	return nil
 }
 
@@ -340,7 +345,7 @@ func (d *Dispatcher) runIngestionPipeline(ctx context.Context, taskName string, 
 	d.pipeMu.Lock()
 	defer d.pipeMu.Unlock()
 	defer func() {
-		unloadCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		unloadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		UnloadModels(unloadCtx, d.st)
 	}()
@@ -351,6 +356,8 @@ func (d *Dispatcher) runIngestionPipeline(ctx context.Context, taskName string, 
 
 	now := time.Now().UTC()
 	count, err := runFn(taskCtx)
+	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer recordCancel()
 	if err != nil {
 		slog.Warn("pipeline error", "task", taskName, "error", err)
 		status := "error"
@@ -359,14 +366,14 @@ func (d *Dispatcher) runIngestionPipeline(ctx context.Context, taskName string, 
 			status = "warning"
 			msg = fmt.Sprintf("+%d вакансий (%s)", count, err.Error())
 		}
-		_ = d.st.RecordTaskRun(context.Background(), taskName, now, status, msg, count)
+		_ = d.st.RecordTaskRun(recordCtx, taskName, now, status, msg, count)
 		return err
 	}
 	status := "success"
 	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), taskName, now, status, fmt.Sprintf("+%d вакансий", count), count)
+	_ = d.st.RecordTaskRun(recordCtx, taskName, now, status, fmt.Sprintf("+%d вакансий", count), count)
 	slog.Info("pipeline completed", "task", taskName, "new_jobs", count)
 	return nil
 }
@@ -387,15 +394,17 @@ func (d *Dispatcher) runDigest(ctx context.Context) error {
 	slog.Info("running digest build and delivery")
 	count, err := BuildAndDeliver(ctx, d.st, nil, d.cfg.TelegramBotBaseURL)
 	now := time.Now().UTC()
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	if err != nil {
-		_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, "error", err.Error(), count)
+		_ = d.st.RecordTaskRun(recordCtx, TaskDigest, now, "error", err.Error(), count)
 		return err
 	}
 	status := "success"
 	if count == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskDigest, now, status, fmt.Sprintf("включено %d вакансий", count), count)
+	_ = d.st.RecordTaskRun(recordCtx, TaskDigest, now, status, fmt.Sprintf("включено %d вакансий", count), count)
 	return nil
 }
 
@@ -413,12 +422,14 @@ func (d *Dispatcher) RunHHRaise(ctx context.Context) (*RaiseResult, error) {
 
 	res, err := NewHHClient(cookies).RaiseCVs(taskCtx)
 	now := time.Now().UTC()
+	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer recordCancel()
 	if err != nil {
 		if errors.Is(err, ErrSessionExpired) {
-			_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, "warning", "Сессия истекла (обновите cookies)", 0)
+			_ = d.st.RecordTaskRun(recordCtx, TaskHHRaise, now, "warning", "Сессия истекла (обновите cookies)", 0)
 			return nil, nil
 		}
-		_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, "error", err.Error(), 0)
+		_ = d.st.RecordTaskRun(recordCtx, TaskHHRaise, now, "error", err.Error(), 0)
 		return nil, fmt.Errorf("hh raise resumes: %w", err)
 	}
 	if res == nil {
@@ -428,7 +439,7 @@ func (d *Dispatcher) RunHHRaise(ctx context.Context) (*RaiseResult, error) {
 	if res.Actionable > 0 && res.Raised == 0 {
 		status = "warning"
 	}
-	_ = d.st.RecordTaskRun(context.Background(), TaskHHRaise, now, status, res.Message, res.Raised)
+	_ = d.st.RecordTaskRun(recordCtx, TaskHHRaise, now, status, res.Message, res.Raised)
 	slog.Info("HH resume raise finished", "discovered", res.Discovered, "actionable", res.Actionable, "raised", res.Raised)
 	return res, nil
 }

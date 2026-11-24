@@ -11,7 +11,7 @@ import (
 
 func setupServerTestStore(t *testing.T) *Store {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
@@ -273,7 +273,7 @@ type mockRunningDispatcher struct {
 	runningTask string
 }
 
-func (m *mockRunningDispatcher) Trigger(taskName string) error {
+func (m *mockRunningDispatcher) Trigger(ctx context.Context, taskName string) error {
 	return nil
 }
 
@@ -446,7 +446,7 @@ func TestHeadHunterAuthStatus_InvalidCookies(t *testing.T) {
 	st := setupServerTestStore(t)
 	defer func() { _ = st.Close() }()
 
-	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=invalid-token")
+	_ = st.SetSetting(t.Context(), "hh_cookies", "hhtoken=invalid-token")
 
 	srv := NewServer(st, ServerConfig{
 		ConfigDir: t.TempDir(),
@@ -483,7 +483,7 @@ func TestHeadHunterDashboard_StatusBadges(t *testing.T) {
 		t.Errorf("expected dashboard to show error message without cookies")
 	}
 
-	_ = st.SetSetting(context.Background(), "hh_cookies", "hhtoken=expired")
+	_ = st.SetSetting(t.Context(), "hh_cookies", "hhtoken=expired")
 	req2 := httptest.NewRequest(http.MethodGet, "/?tab=dashboard", nil)
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, req2)
@@ -556,7 +556,7 @@ func TestAIDashboard_StatusBadges(t *testing.T) {
 }
 
 func TestRenderDashboard_DigestPendingDelivery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("failed to open in-memory store: %v", err)
@@ -626,7 +626,7 @@ func TestServer_StatusCaching(t *testing.T) {
 		ConfigDir: t.TempDir(),
 	})
 
-	ctx := context.Background()
+	ctx := t.Context()
 	snap1 := srv.getServiceStatus(ctx)
 	if snap1.CheckedAt.IsZero() {
 		t.Fatalf("expected non-zero CheckedAt in status snapshot")
@@ -656,7 +656,7 @@ func TestServer_RunDaemon(t *testing.T) {
 	dataDir := t.TempDir()
 	configDir := t.TempDir()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()

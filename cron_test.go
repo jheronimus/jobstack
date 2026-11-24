@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -56,7 +55,7 @@ func TestOrchestrator_ScheduleMatching(t *testing.T) {
 }
 
 func TestScheduler_RunPipelineOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -151,7 +150,7 @@ func TestScheduler_RunPipelineOnce(t *testing.T) {
 }
 
 func TestScheduler_DeliversPendingDigestOnRecovery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
