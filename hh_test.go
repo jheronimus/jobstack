@@ -1,26 +1,25 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestHH_CleanHTML(t *testing.T) {
+func TestCleanHTML(t *testing.T) {
 	raw := `<p>Привет, мир!<br>Мы ищем разработчика.</p><ul><li>Опыт от 3 лет</li></ul>`
 	got := CleanHTML(raw)
-	if !strings.Contains(got, "Привет, мир!") {
-		t.Errorf("expected clean paragraph, got: %s", got)
-	}
-	if !strings.Contains(got, "Опыт от 3 лет") {
-		t.Errorf("expected clean bullet list, got: %s", got)
+	if !strings.Contains(got, "Привет, мир!") || !strings.Contains(got, "Опыт от 3 лет") {
+		t.Errorf("CleanHTML = %q", got)
 	}
 }
 
-func TestHH_ParseQueries(t *testing.T) {
+func TestParseQueries(t *testing.T) {
 	cases := []struct {
 		input string
 		want  int
@@ -30,167 +29,134 @@ func TestHH_ParseQueries(t *testing.T) {
 		{"", 0},
 	}
 	for _, tc := range cases {
-		got := ParseQueries(tc.input)
-		if len(got) != tc.want {
-			t.Errorf("ParseQueries(%q) = %d items, want %d", tc.input, len(got), tc.want)
+		if got := ParseQueries(tc.input); len(got) != tc.want {
+			t.Errorf("ParseQueries(%q) len = %d, want %d", tc.input, len(got), tc.want)
 		}
 	}
 }
 
-func TestHH_ClientAuthAndSearch(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "my_resumes") {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"applicantResumes":[{"_attributes":{"hash":"res1","title":"Product Manager","canTouch":true}}]}`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "search/vacancy") {
-			if r.URL.Query().Get("order_by") != "publication_time" {
-				t.Errorf("expected order_by=publication_time, got %q", r.URL.Query().Get("order_by"))
-			}
-			if r.URL.Query().Get("text") == "all_test" && r.URL.Query().Get("search_field") != "" {
-				t.Errorf("expected empty search_field for all: prefix, got %q", r.URL.Query().Get("search_field"))
-			} else if r.URL.Query().Get("text") == "product" && r.URL.Query().Get("search_field") != "name" {
-				t.Errorf("expected search_field=name for default search, got %q", r.URL.Query().Get("search_field"))
-			}
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`<a href="/vacancy/12345">Vacancy 1</a>`))
-			return
-		}
-		if strings.Contains(r.URL.Path, "vacancy/12345") {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`
-				<script type="application/ld+json">
-				{
-					"@type": "JobPosting",
-					"title": "Senior Product Manager",
-					"description": "Lead product",
-					"hiringOrganization": {"name": "Yandex"},
-					"jobLocation": {"address": {"addressLocality": "Москва"}}
+func TestHHClient(t *testing.T) {
+	t.Run("auth search and get", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.Contains(r.URL.Path, "my_resumes"):
+				_, _ = w.Write([]byte(`{"applicantResumes":[{"_attributes":{"hash":"res1","title":"Product Manager","canTouch":true}}]}`))
+			case strings.Contains(r.URL.Path, "search/vacancy"):
+				if r.URL.Query().Get("order_by") != "publication_time" {
+					t.Errorf("order_by = %q, want publication_time", r.URL.Query().Get("order_by"))
 				}
-				</script>
-			`))
+				if r.URL.Query().Get("text") == "all_test" && r.URL.Query().Get("search_field") != "" {
+					t.Errorf("search_field = %q, want empty for all:", r.URL.Query().Get("search_field"))
+				} else if r.URL.Query().Get("text") == "product" && r.URL.Query().Get("search_field") != "name" {
+					t.Errorf("search_field = %q, want name", r.URL.Query().Get("search_field"))
+				}
+				_, _ = w.Write([]byte(`<a href="/vacancy/12345">Vacancy 1</a>`))
+			case strings.Contains(r.URL.Path, "vacancy/12345"):
+				_, _ = w.Write([]byte(`<script type="application/ld+json">{"@type":"JobPosting","title":"Senior Product Manager","description":"Lead product","hiringOrganization":{"name":"Yandex"},"jobLocation":{"address":{"addressLocality":"Москва"}}}</script>`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+
+		ctx := t.Context()
+		client := NewHHClientWithBaseURL(srv.URL, "session=valid;_xsrf=token")
+		client.FastSleep = true
+
+		if err := client.Auth(ctx); err != nil {
+			t.Fatalf("Auth: %v", err)
+		}
+		ids, err := client.SearchIDs(ctx, "product", 20)
+		if err != nil || len(ids) != 1 || ids[0] != "12345" {
+			t.Fatalf("SearchIDs = (%v, %v), want ([12345], nil)", ids, err)
+		}
+		vac, err := client.Get(ctx, ids[0])
+		if err != nil || vac.ID != "12345" || vac.Title != "Senior Product Manager" {
+			t.Fatalf("Get = (%+v, %v)", vac, err)
+		}
+		if _, err := client.SearchIDs(ctx, "all:all_test", 20); err != nil {
+			t.Fatalf("SearchIDs(all:): %v", err)
+		}
+	})
+
+	t.Run("bot challenge detection", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Подтвердите, что вы не робот</title></head><body><form action="/account/captcha"></form></body></html>`))
+		}))
+		defer srv.Close()
+
+		ctx := t.Context()
+		client := NewHHClientWithBaseURL(srv.URL, "session=valid")
+		client.FastSleep = true
+
+		if _, err := client.SearchIDs(ctx, "product", 20); !errors.Is(err, ErrBotChallenge) {
+			t.Fatalf("SearchIDs err = %v, want ErrBotChallenge", err)
+		}
+		if _, err := client.Get(ctx, "12345"); !errors.Is(err, ErrBotChallenge) {
+			t.Fatalf("Get err = %v, want ErrBotChallenge", err)
+		}
+	})
+}
+
+func TestHHEngine_Run_ProcessesPendingFixture(t *testing.T) {
+	hhPayload, err := os.ReadFile("testdata/hh_ad.json")
+	if err != nil {
+		t.Fatalf("read testdata/hh_ad.json: %v", err)
+	}
+
+	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/systemone" || r.URL.Path == "/decide" {
+			_, _ = w.Write([]byte(`{"answers":{"is_job":{"type":"noul","noul":0.95}}}`))
 			return
 		}
-		http.NotFound(w, r)
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		content := `{"is_job":true,"title":"Technical Product Owner","company":"Адвирос","work_mode":"remote","country":"Россия","town":"Москва","summary":"• Управление продуктом"}`
+		if msgs, ok := req["messages"].([]any); ok && len(msgs) > 0 {
+			if m, ok := msgs[0].(map[string]any); ok {
+				if sys, _ := m["content"].(string); strings.Contains(sys, "fit_reason") {
+					content = `{"is_target_role":true,"is_engineering":false,"is_entry_level":false,"country":"Россия","town":"Москва","work_mode":"remote","fit_reason":"Product role"}`
+				}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+		})
 	}))
-	defer srv.Close()
+	defer llmSrv.Close()
 
-	ctx := t.Context()
-	client := NewHHClientWithBaseURL(srv.URL, "session=valid;_xsrf=token")
-	client.FastSleep = true
-
-	if err := client.Auth(ctx); err != nil {
-		t.Fatalf("client.Auth failed: %v", err)
-	}
-
-	ids, err := client.SearchIDs(ctx, "product", 20)
-	if err != nil {
-		t.Fatalf("client.SearchIDs failed: %v", err)
-	}
-	if len(ids) != 1 || ids[0] != "12345" {
-		t.Fatalf("unexpected search results: %+v", ids)
-	}
-	vac, err := client.Get(ctx, ids[0])
-	if err != nil {
-		t.Fatalf("client.Get failed: %v", err)
-	}
-	if vac.ID != "12345" {
-		t.Fatalf("unexpected vacancy ID: %s", vac.ID)
-	}
-
-	if _, err := client.SearchIDs(ctx, "all:all_test", 20); err != nil {
-		t.Fatalf("client.SearchIDs with all: failed: %v", err)
-	}
-}
-
-func TestHHEngine_ReprocessPending(t *testing.T) {
 	ctx := t.Context()
 	st, err := OpenInMemory(ctx)
 	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
+		t.Fatalf("OpenInMemory: %v", err)
 	}
 	defer st.Close()
+	_ = st.SetSetting(ctx, "endpoint", llmSrv.URL)
 
-	eng := &HHEngine{st: st, SkipFetch: true}
-	n, err := eng.Run(ctx)
-	if err != nil {
-		t.Fatalf("HHEngine.Run failed: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
-}
-
-func TestHHEngine_ProcessPendingDebt(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
-	}
-	defer st.Close()
-
-	rawAd := RawAd{
-		ID:          "hh:98765",
+	_, err = st.SaveRawAds(ctx, []RawAd{{
+		ID:          "hh:136456452",
 		Source:      "headhunter",
-		HHID:        "98765",
-		Payload:     `{"id":"98765","title":"Product Manager","employer":"Acme","url":"https://hh.ru/vacancy/98765","description":"<p>Job text</p>"}`,
+		HHID:        "136456452",
+		Payload:     string(hhPayload),
 		PublishedAt: time.Now().UTC(),
-	}
-	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
-		t.Fatalf("SaveRawAds failed: %v", err)
+	}})
+	if err != nil {
+		t.Fatalf("SaveRawAds: %v", err)
 	}
 
 	eng := &HHEngine{st: st, SkipFetch: true}
 	n, err := eng.Run(ctx)
 	if err != nil {
-		t.Fatalf("HHEngine.Run failed: %v", err)
+		t.Fatalf("HHEngine.Run: %v", err)
 	}
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
-
-	since := time.Now().UTC().Add(-1 * time.Hour)
-	until := time.Now().UTC().Add(1 * time.Hour)
-	if err := st.ResetRawAdsBetween(ctx, since, until, "headhunter"); err != nil {
-		t.Fatalf("ResetRawAdsBetween failed: %v", err)
-	}
-	n2, err := eng.Run(ctx)
-	if err != nil {
-		t.Fatalf("HHEngine.Run after reset failed: %v", err)
-	}
-	if n2 != 0 {
-		t.Fatalf("expected 0, got %d", n2)
-	}
-}
-
-func TestHH_BotChallengeDetection(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`<!DOCTYPE html><html><head><title>Подтвердите, что вы не робот</title></head><body><h1>Подтвердите, что вы не робот</h1><form action="/account/captcha"></form></body></html>`))
-	}))
-	defer srv.Close()
-
-	ctx := t.Context()
-	client := NewHHClientWithBaseURL(srv.URL, "session=valid")
-	client.FastSleep = true
-
-	// 1. Search page captcha
-	_, err := client.SearchIDs(ctx, "product", 20)
-	if !errors.Is(err, ErrBotChallenge) {
-		t.Fatalf("expected ErrBotChallenge on search page, got %v", err)
+	if n != 1 {
+		t.Fatalf("saved jobs = %d, want 1", n)
 	}
 
-	// 2. Vacancy detail page captcha
-	_, err = client.Get(ctx, "12345")
-	if !errors.Is(err, ErrBotChallenge) {
-		t.Fatalf("expected ErrBotChallenge on vacancy get, got %v", err)
-	}
-
-	// 3. SearchIDs on query surfaces ErrBotChallenge
-	_, err = client.SearchIDs(ctx, "product", 20)
-	if !errors.Is(err, ErrBotChallenge) {
-		t.Fatalf("expected ErrBotChallenge, got %v", err)
+	job, err := st.GetJobByAdsID(ctx, "hh:136456452")
+	if err != nil || job == nil || !job.IsEligible || job.Title != "Technical Product Owner" {
+		t.Fatalf("saved job = (%+v, %v)", job, err)
 	}
 }

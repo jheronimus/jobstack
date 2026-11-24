@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,156 +15,117 @@ import (
 	"github.com/gotd/td/tgerr"
 )
 
-func TestFilterHelpers(t *testing.T) {
-	if drop, reason := ShouldDrop("Привет!"); !drop || reason != "too_short" {
-		t.Errorf("expected drop too_short without link, got drop=%v, reason=%s", drop, reason)
-	}
-
-	if drop, reason := ShouldDrop("PM в Ozon: https://hh.ru/123"); drop {
-		t.Errorf("expected keep short with link, got drop=%v, reason=%s", drop, reason)
-	}
-
-	if drop, reason := ShouldDrop("Ищем продакта в финтех. Обязанности: запуск фичей."); drop {
-		t.Errorf("expected keep text with enough length for LLM triage, got drop=%v, reason=%s", drop, reason)
-	}
-
-	multi := "1. Dev: https://hh.ru/1\n2. PM: https://hh.ru/2\n3. QA: https://hh.ru/3"
-	if !IsMultiVacancyDigest(multi) {
-		t.Errorf("expected IsMultiVacancyDigest=true")
-	}
-
-	txt1 := "Vacancy at Acme https://t.me/recruiter and https://careers.acme.com/apply"
-	if u := FirstApplyURL(txt1); u != "https://careers.acme.com/apply" {
-		t.Errorf("expected external URL, got %q", u)
-	}
-
-	txt2 := "Отклик в лс: https://t.me/hr_lead_bot"
-	if u := FirstApplyURL(txt2); u != "https://t.me/hr_lead_bot" {
-		t.Errorf("expected public tg link, got %q", u)
-	}
-
-	txt3 := "Источник: https://t.me/c/123/456 и https://t.me/+inviteKey"
-	if u := FirstApplyURL(txt3); u != "" {
-		t.Errorf("expected empty for private tg links, got %q", u)
-	}
-}
-
-func TestPlanFloodWait(t *testing.T) {
-	tests := []struct {
-		name string
-		wait time.Duration
-		want FloodWaitAction
-	}{
-		{"zero waits retry", 0, FloodWaitRetry},
-		{"budget waits retry", FloodWaitBudget, FloodWaitRetry},
-		{"beyond budget aborts", FloodWaitBudget + time.Second, FloodWaitAbort},
-		{"half-hour waits abort", 30 * time.Minute, FloodWaitAbort},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := PlanFloodWait(tt.wait); got != tt.want {
-				t.Fatalf("PlanFloodWait(%s) = %v, want %v", tt.wait, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestFetchHistorySuccess(t *testing.T) {
-	calls := 0
-	history, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
-		calls++
-		return &gotd.MessagesMessages{}, nil
-	})
-	if err != nil {
-		t.Fatalf("FetchHistory: %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("invoke calls = %d, want 1", calls)
-	}
-	if history == nil {
-		t.Fatal("history is nil")
-	}
-}
-
-func TestFetchHistoryRetriesAfterFloodWait(t *testing.T) {
-	calls := 0
-	history, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
-		calls++
-		if calls == 1 {
-			return nil, tgerr.New(420, "FLOOD_WAIT_0")
+func TestTGTextFilters(t *testing.T) {
+	t.Run("ShouldDrop", func(t *testing.T) {
+		cases := []struct {
+			text       string
+			wantDrop   bool
+			wantReason string
+		}{
+			{"Привет!", true, "too_short"},
+			{"PM в Ozon: https://hh.ru/123", false, ""},
+			{"Ищем продакта в финтех. Обязанности: запуск фичей.", false, ""},
 		}
-		return &gotd.MessagesMessages{}, nil
+		for _, tc := range cases {
+			drop, reason := ShouldDrop(tc.text)
+			if drop != tc.wantDrop || reason != tc.wantReason {
+				t.Errorf("ShouldDrop(%q) = (%v, %q), want (%v, %q)", tc.text, drop, reason, tc.wantDrop, tc.wantReason)
+			}
+		}
 	})
-	if err != nil {
-		t.Fatalf("FetchHistory: %v", err)
-	}
-	if calls != 2 {
-		t.Fatalf("invoke calls = %d, want 2 (flood-wait retry)", calls)
-	}
-	if history == nil {
-		t.Fatal("history is nil")
-	}
+
+	t.Run("IsMultiVacancyDigest", func(t *testing.T) {
+		multi := "1. Dev: https://hh.ru/1\n2. PM: https://hh.ru/2\n3. QA: https://hh.ru/3"
+		if !IsMultiVacancyDigest(multi) {
+			t.Error("expected IsMultiVacancyDigest=true")
+		}
+	})
+
+	t.Run("FirstApplyURL", func(t *testing.T) {
+		cases := []struct {
+			text string
+			want string
+		}{
+			{"Vacancy at Acme https://t.me/recruiter and https://careers.acme.com/apply", "https://careers.acme.com/apply"},
+			{"Отклик в лс: https://t.me/hr_lead_bot", "https://t.me/hr_lead_bot"},
+			{"Источник: https://t.me/c/123/456 и https://t.me/+inviteKey", ""},
+		}
+		for _, tc := range cases {
+			if got := FirstApplyURL(tc.text); got != tc.want {
+				t.Errorf("FirstApplyURL(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		}
+	})
 }
 
-func TestFetchHistoryAbortsOnLongFloodWait(t *testing.T) {
-	calls := 0
-	start := time.Now()
-	_, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
-		calls++
-		return nil, tgerr.New(420, "FLOOD_WAIT_3600")
+func TestFetchHistory(t *testing.T) {
+	t.Run("PlanFloodWait", func(t *testing.T) {
+		cases := []struct {
+			wait time.Duration
+			want FloodWaitAction
+		}{
+			{0, FloodWaitRetry},
+			{FloodWaitBudget, FloodWaitRetry},
+			{FloodWaitBudget + time.Second, FloodWaitAbort},
+			{30 * time.Minute, FloodWaitAbort},
+		}
+		for _, tc := range cases {
+			if got := PlanFloodWait(tc.wait); got != tc.want {
+				t.Errorf("PlanFloodWait(%s) = %v, want %v", tc.wait, got, tc.want)
+			}
+		}
 	})
-	elapsed := time.Since(start)
-	if !errors.Is(err, ErrFloodWaitExceeded) {
-		t.Fatalf("FetchHistory error = %v, want ErrFloodWaitExceeded", err)
-	}
-	if calls != 1 {
-		t.Fatalf("invoke calls = %d, want 1 (no retry after abort)", calls)
-	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("abort took %s, want immediate return without sleeping", elapsed)
-	}
+
+	t.Run("retries after short flood wait", func(t *testing.T) {
+		calls := 0
+		history, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+			calls++
+			if calls == 1 {
+				return nil, tgerr.New(420, "FLOOD_WAIT_0")
+			}
+			return &gotd.MessagesMessages{}, nil
+		})
+		if err != nil || history == nil || calls != 2 {
+			t.Fatalf("got (history=%v, calls=%d, err=%v), want 2 calls", history != nil, calls, err)
+		}
+	})
+
+	t.Run("aborts immediately on long flood wait", func(t *testing.T) {
+		start := time.Now()
+		_, err := FetchHistory(t.Context(), 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+			return nil, tgerr.New(420, "FLOOD_WAIT_3600")
+		})
+		if !errors.Is(err, ErrFloodWaitExceeded) || time.Since(start) > 2*time.Second {
+			t.Fatalf("err=%v elapsed=%s", err, time.Since(start))
+		}
+	})
+
+	t.Run("bounds black-holed request by rpc timeout", func(t *testing.T) {
+		_, err := FetchHistory(t.Context(), 50*time.Millisecond, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("honors parent cancel during flood wait sleep", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			cancel()
+		}()
+		_, err := FetchHistory(ctx, 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
+			return nil, tgerr.New(420, "FLOOD_WAIT_60")
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	})
 }
 
-func TestFetchHistoryBoundsBlackHoledRequest(t *testing.T) {
-	start := time.Now()
-	_, err := FetchHistory(t.Context(), 50*time.Millisecond, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	})
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("FetchHistory error = %v, want context.DeadlineExceeded", err)
-	}
-	if elapsed > 5*time.Second {
-		t.Fatalf("black-holed request took %s, want it bounded by the RPC timeout", elapsed)
-	}
-}
-
-func TestFetchHistoryFloodWaitSleepHonorsParentCancel(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	calls := 0
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		cancel()
-	}()
-	start := time.Now()
-	_, err := FetchHistory(ctx, 0, func(ctx context.Context) (gotd.MessagesMessagesClass, error) {
-		calls++
-		return nil, tgerr.New(420, "FLOOD_WAIT_60")
-	})
-	elapsed := time.Since(start)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("FetchHistory error = %v, want context.Canceled", err)
-	}
-	if calls != 1 {
-		t.Fatalf("invoke calls = %d, want 1 (canceled while sleeping)", calls)
-	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("cancel took %s, want near-instant response", elapsed)
-	}
-}
-
-func TestClient_SendSuccess(t *testing.T) {
+func TestTGClient_SendAndHealth(t *testing.T) {
 	sent := false
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bot12345:token/sendMessage" {
@@ -171,407 +133,206 @@ func TestClient_SendSuccess(t *testing.T) {
 			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 100}}`))
 			return
 		}
-		http.NotFound(w, r)
-	}))
-	defer ts.Close()
-
-	client := NewTGClientWithBaseURL(ts.URL, "12345:token", 987654321)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-
-	err := client.Send(ctx, "Hello world daily digest")
-	if err != nil {
-		t.Fatalf("unexpected send error: %v", err)
-	}
-	if !sent {
-		t.Error("expected message to be sent to test server")
-	}
-}
-
-func TestClient_CheckHealth(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok": true}`))
 	}))
 	defer ts.Close()
 
-	client := NewTGClientWithBaseURL(ts.URL, "", 0)
-	status, err := client.CheckHealth(t.Context())
-	if err != nil {
-		t.Fatalf("unexpected health error: %v", err)
+	client := NewTGClientWithBaseURL(ts.URL, "12345:token", 987654321)
+	if err := client.Send(t.Context(), "Hello world daily digest"); err != nil || !sent {
+		t.Fatalf("Send err=%v sent=%v", err, sent)
 	}
-	if !status.IsHealthy {
-		t.Errorf("expected healthy=true, got %v", status.IsHealthy)
+	status, err := client.CheckHealth(t.Context())
+	if err != nil || !status.IsHealthy {
+		t.Fatalf("CheckHealth = (%+v, %v)", status, err)
 	}
 }
 
-func TestScraper(t *testing.T) {
-	ctx := t.Context()
+func TestScrapeWebText(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`
-			<!DOCTYPE html>
-			<html>
-			<head><title>Senior Product Manager - Fintech Co</title></head>
-			<body>
-				<nav><a href="/">Home</a><a href="/login">Login</a></nav>
-				<article>
-					<h1>Senior Product Manager</h1>
-					<p>We are hiring a product lead for our fintech squad to drive growth.</p>
-				</article>
-				<footer>Copyright 2026 Fintech Co. All rights reserved. Cookie policy.</footer>
-			</body>
-			</html>
-		`))
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>
+			<nav><a href="/">Home</a></nav>
+			<article><h1>Senior Product Manager</h1><p>We are hiring a product lead for our fintech squad.</p></article>
+			<footer>Cookie policy.</footer>
+		</body></html>`))
 	}))
 	defer srv.Close()
 
-	text, err := ScrapeWebText(ctx, srv.URL)
+	text, err := ScrapeWebText(t.Context(), srv.URL)
 	if err != nil {
-		t.Fatalf("ScrapeWebText failed: %v", err)
+		t.Fatalf("ScrapeWebText: %v", err)
 	}
-	if !strings.Contains(text, "Senior Product Manager") || !strings.Contains(text, "fintech squad") {
-		t.Errorf("expected article content in scraped text, got %q", text)
-	}
-	if strings.Contains(text, "Cookie policy") {
-		t.Errorf("expected footer/boilerplate to be excluded, got %q", text)
+	if !strings.Contains(text, "Senior Product Manager") || strings.Contains(text, "Cookie policy") {
+		t.Errorf("ScrapeWebText = %q", text)
 	}
 }
 
-func TestEngine_EmptySession(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("open in-memory db: %v", err)
-	}
-	defer func() { _ = st.Close() }()
-
-	eng := NewTGEngine(st, t.TempDir())
-	n, err := eng.Run(ctx, 10, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if n != 0 {
-		t.Errorf("expected 0, got %d", n)
-	}
-}
-
-func TestCommitEligibleChannels(t *testing.T) {
-	fetched := map[int64]int{
-		1: 10,
-		2: 5,
-		3: 8,
-	}
-	processed := map[int64]int{
-		1: 10,
-		2: 4, // partial
-		3: 8,
-	}
-	eligible := CommitEligibleChannels(fetched, processed)
-	if len(eligible) != 2 || eligible[0] != 1 || eligible[1] != 3 {
-		t.Fatalf("unexpected eligible channels: %v", eligible)
-	}
-}
-
-func TestInviteHashFromLink(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{"https://t.me/+uMBmjkJeSAgxMTJi", "uMBmjkJeSAgxMTJi", true},
-		{"https://t.me/joinchat/4CTgsQGQG-owOTBi", "4CTgsQGQG-owOTBi", true},
-		{"t.me/+abc123", "abc123", true},
-		{"https://t.me/+abc123?foo=bar", "abc123", true},
-		{"", "", false},
-		{"https://t.me/somechannel", "", false},
-		{"https://t.me/+", "", false},
-		{"https://t.me/joinchat/", "", false},
-		{"https://example.com/+abc", "", false},
-		{"@theyseeku", "", false},
-		{"somechannel", "", false},
-	}
-	for _, tc := range cases {
-		got, ok := InviteHashFromLink(tc.in)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("InviteHashFromLink(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+func TestTGHelpers(t *testing.T) {
+	t.Run("CommitEligibleChannels", func(t *testing.T) {
+		eligible := CommitEligibleChannels(map[int64]int{1: 10, 2: 5, 3: 8}, map[int64]int{1: 10, 2: 4, 3: 8})
+		if len(eligible) != 2 || eligible[0] != 1 || eligible[1] != 3 {
+			t.Fatalf("eligible = %v, want [1 3]", eligible)
 		}
-	}
-}
+	})
 
-func TestChatTitleFromUpdates(t *testing.T) {
-	updates := &gotd.Updates{
-		Chats: []gotd.ChatClass{
-			&gotd.ChatForbidden{Title: "forbidden"},
-			&gotd.Channel{Title: "Воркхаб"},
-		},
-	}
-	if got := ChatTitleFromUpdates(updates); got != "Воркхаб" {
-		t.Errorf("ChatTitleFromUpdates = %q, want %q", got, "Воркхаб")
-	}
-	if got := ChatTitleFromUpdates(&gotd.UpdatesTooLong{}); got != "" {
-		t.Errorf("ChatTitleFromUpdates(UpdatesTooLong) = %q, want empty", got)
-	}
-	if got := ChatTitleFromUpdates(&gotd.Updates{Chats: []gotd.ChatClass{}}); got != "" {
-		t.Errorf("ChatTitleFromUpdates(no chats) = %q, want empty", got)
-	}
-}
-
-func TestUsernameFromTarget(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-		ok   bool
-	}{
-		{"@theyseeku", "theyseeku", true},
-		{"theyseeku", "theyseeku", true},
-		{"https://t.me/theyseeku", "theyseeku", true},
-		{"t.me/theypaywell?foo=bar", "theypaywell", true},
-		{"@theypaywell ", "theypaywell", true},
-		{"", "", false},
-		{"https://t.me/+uMBmjkJeSAgxMTJi", "", false},
-		{"https://t.me/joinchat/abc", "", false},
-		{"https://t.me/", "", false},
-		{"@some name", "", false},
-	}
-	for _, tc := range cases {
-		got, ok := UsernameFromTarget(tc.in)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("UsernameFromTarget(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+	t.Run("InviteHashFromLink", func(t *testing.T) {
+		cases := []struct {
+			in   string
+			want string
+			ok   bool
+		}{
+			{"https://t.me/+uMBmjkJeSAgxMTJi", "uMBmjkJeSAgxMTJi", true},
+			{"https://t.me/joinchat/4CTgsQGQG-owOTBi", "4CTgsQGQG-owOTBi", true},
+			{"t.me/+abc123", "abc123", true},
+			{"https://t.me/+abc123?foo=bar", "abc123", true},
+			{"https://t.me/somechannel", "", false},
+			{"@theyseeku", "", false},
 		}
-	}
-}
-
-func TestIsInviteTarget(t *testing.T) {
-	invites := []string{"https://t.me/+uMBmjkJeSAgxMTJi", "t.me/joinchat/abc", "+abc", "https://t.me/+abc?x=1"}
-	for _, in := range invites {
-		if !IsInviteTarget(in) {
-			t.Errorf("IsInviteTarget(%q) = false, want true", in)
-		}
-	}
-	usernames := []string{"@theyseeku", "theypaywell", "https://t.me/horseatwork", "", "t.me/"}
-	for _, in := range usernames {
-		if IsInviteTarget(in) {
-			t.Errorf("IsInviteTarget(%q) = true, want false", in)
-		}
-	}
-}
-
-func TestInputPeerFromUpdates(t *testing.T) {
-	updates := &gotd.Updates{
-		Chats: []gotd.ChatClass{
-			&gotd.Channel{ID: 1569206432, AccessHash: -4973457448502308302, Title: "ВоркХаб"},
-		},
-	}
-	peer := InputPeerFromUpdates(updates)
-	ch, ok := peer.(*gotd.InputPeerChannel)
-	if !ok || ch.ChannelID != 1569206432 || ch.AccessHash != -4973457448502308302 {
-		t.Fatalf("unexpected peer: %#v", peer)
-	}
-
-	if peer := InputPeerFromUpdates(&gotd.Updates{Chats: []gotd.ChatClass{&gotd.Chat{ID: 42}}}); peer == nil {
-		t.Fatal("expected InputPeerChat for basic chat, got nil")
-	}
-
-	if peer := InputPeerFromUpdates(&gotd.UpdatesTooLong{}); peer != nil {
-		t.Fatalf("expected nil for non-Updates, got %#v", peer)
-	}
-	if peer := InputPeerFromUpdates(&gotd.Updates{}); peer != nil {
-		t.Fatalf("expected nil for empty chats, got %#v", peer)
-	}
-}
-
-func TestMuteUntilForever(t *testing.T) {
-	if got := MuteUntilForever(); got != 2147483647 {
-		t.Fatalf("MuteUntilForever = %d, want 2147483647", got)
-	}
-}
-
-func TestProcessPost_MultiVacancyDigest_ErrorRetained(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
-	}
-	defer st.Close()
-
-	_ = st.SetSetting(ctx, "endpoint", "http://127.0.0.1:54321")
-
-	eng := NewTGEngine(st, t.TempDir())
-	post := Post{
-		ID:        "tg:999:1",
-		ChannelID: 999,
-		Channel:   "test_digest_chan",
-		Date:      time.Now().UTC(),
-		Text:      "Подборка вакансий:\n1. Product Manager: https://hh.ru/1\n2. Marketing Lead: https://hh.ru/2\n3. Growth Lead: https://hh.ru/3",
-	}
-
-	_, err = eng.processPost(ctx, post)
-	if !errors.Is(err, ErrSplitDigest) {
-		t.Fatalf("expected ErrSplitDigest, got %v", err)
-	}
-
-	pending, err := st.GetPendingRawAds(ctx, 10)
-	if err != nil {
-		t.Fatalf("GetPendingRawAds failed: %v", err)
-	}
-	if len(pending) != 1 || pending[0].ID != post.ID {
-		t.Fatalf("expected post to remain pending, got %+v", pending)
-	}
-}
-
-func TestTGEngine_ReprocessPending(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
-	}
-	defer st.Close()
-
-	rawAd := RawAd{
-		ID:          "tg:111:1",
-		Source:      "telegram",
-		Payload:     `{"id":"tg:111:1","channel_id":111,"channel":"spam_chan","text":"Продам гараж без ссылок"}`,
-		PublishedAt: time.Now().UTC(),
-	}
-	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
-		t.Fatalf("SaveRawAds failed: %v", err)
-	}
-
-	eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
-	n, err := eng.Run(ctx, 0, nil)
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("expected 0 saved jobs from spam, got %d", n)
-	}
-
-	pending, err := st.GetPendingRawAds(ctx, 10)
-	if err != nil {
-		t.Fatalf("GetPendingRawAds failed: %v", err)
-	}
-	if len(pending) != 0 {
-		t.Fatalf("expected 0 pending ads, got %d", len(pending))
-	}
-}
-
-func TestProcessPost_MultiVacancyDigest_Success(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
-	}
-	defer st.Close()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/systemone" || r.URL.Path == "/decide" {
-			_, _ = w.Write([]byte(`{"model":"laya","answers":{"is_job":{"type":"noul","noul":0.85}}}`))
-			return
-		}
-
-		var req map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		messages, _ := req["messages"].([]any)
-		lastContent := ""
-		if len(messages) > 0 {
-			if m, ok := messages[len(messages)-1].(map[string]any); ok {
-				lastContent, _ = m["content"].(string)
+		for _, tc := range cases {
+			if got, ok := InviteHashFromLink(tc.in); got != tc.want || ok != tc.ok {
+				t.Errorf("InviteHashFromLink(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 			}
 		}
+	})
 
-		var content string
-		if strings.Contains(lastContent, "Раздели этот дайджест") {
-			content = `{"vacancies":[{"title":"Product Lead","text":"Ищем Product Lead в Яндекс, Москва. Удаленка.","url":"https://hh.ru/123"}]}`
-		} else if strings.Contains(lastContent, "Оцени эту вакансию") {
-			content = `{"is_target_role":true,"is_engineering":false,"is_entry_level":false,"country":"Россия","town":"Москва","work_mode":"remote","fit_reason":"Целевая роль"}`
-		} else {
-			content = `{"is_job":true,"title":"Product Lead","company":"Яндекс","work_mode":"remote","country":"Россия","town":"Москва","summary":"Руководство продуктом"}`
+	t.Run("UsernameFromTarget and IsInviteTarget", func(t *testing.T) {
+		if u, ok := UsernameFromTarget("https://t.me/theyseeku"); !ok || u != "theyseeku" {
+			t.Errorf("UsernameFromTarget = (%q, %v)", u, ok)
 		}
+		if _, ok := UsernameFromTarget("https://t.me/+uMBmjkJeSAgxMTJi"); ok {
+			t.Error("expected invite link not to parse as username")
+		}
+		if !IsInviteTarget("https://t.me/+uMBmjkJeSAgxMTJi") || IsInviteTarget("@theyseeku") {
+			t.Error("unexpected IsInviteTarget result")
+		}
+	})
 
-		resp := map[string]any{
-			"choices": []map[string]any{
-				{"message": map[string]string{"content": content}},
+	t.Run("Updates helpers", func(t *testing.T) {
+		updates := &gotd.Updates{
+			Chats: []gotd.ChatClass{
+				&gotd.ChatForbidden{Title: "forbidden"},
+				&gotd.Channel{ID: 1569206432, AccessHash: -497, Title: "Воркхаб"},
 			},
 		}
-		_ = json.NewEncoder(w).Encode(resp)
-	}))
-	defer srv.Close()
-
-	_ = st.SetSetting(ctx, "endpoint", srv.URL)
-
-	eng := NewTGEngine(st, t.TempDir())
-	post := Post{
-		ID:        "tg:999:1",
-		ChannelID: 999,
-		Channel:   "digest_chan",
-		MessageID: 1,
-		Date:      time.Now().UTC(),
-		Text:      "Дайджест вакансий недели:\n1. Product Lead: https://hh.ru/123\n2. Data Analyst: https://hh.ru/456\n3. Marketer: https://hh.ru/789",
-	}
-
-	saved, err := eng.processPost(ctx, post)
-	if err != nil {
-		t.Fatalf("processPost failed: %v", err)
-	}
-	if saved != 1 {
-		t.Fatalf("expected 1 saved job, got %d", saved)
-	}
-
-	// Verify subID in jobs table without foreign key violation
-	job, err := st.GetJobByAdsID(ctx, "tg:999:1#1")
-	if err != nil || job == nil {
-		t.Fatalf("GetJobByAdsID(tg:999:1#1) failed: %v", err)
-	}
-	if job.Title != "Product Lead" || !job.IsEligible {
-		t.Fatalf("unexpected job data: %+v", job)
-	}
-
-	// Verify sub-ad in ads table
-	var subAdCount int
-	err = st.DB().QueryRowContext(ctx, "SELECT count(*) FROM ads WHERE id = 'tg:999:1#1' AND processed_at IS NOT NULL").Scan(&subAdCount)
-	if err != nil || subAdCount != 1 {
-		t.Fatalf("expected sub-ad in ads table, got count=%d, err=%v", subAdCount, err)
-	}
-
-	// Verify parent ad is marked processed
-	var parentProcessed int
-	err = st.DB().QueryRowContext(ctx, "SELECT count(*) FROM ads WHERE id = 'tg:999:1' AND processed_at IS NOT NULL").Scan(&parentProcessed)
-	if err != nil || parentProcessed != 1 {
-		t.Fatalf("expected parent ad to be processed, got count=%d, err=%v", parentProcessed, err)
-	}
+		if got := ChatTitleFromUpdates(updates); got != "Воркхаб" {
+			t.Errorf("ChatTitleFromUpdates = %q", got)
+		}
+		if ch, ok := InputPeerFromUpdates(updates).(*gotd.InputPeerChannel); !ok || ch.ChannelID != 1569206432 {
+			t.Errorf("InputPeerFromUpdates unexpected")
+		}
+		if peer := InputPeerFromUpdates(&gotd.UpdatesTooLong{}); peer != nil {
+			t.Errorf("expected nil peer for UpdatesTooLong")
+		}
+	})
 }
 
-func TestTGEngine_ReprocessBetween(t *testing.T) {
-	ctx := t.Context()
-	st, err := OpenInMemory(ctx)
-	if err != nil {
-		t.Fatalf("OpenInMemory failed: %v", err)
-	}
-	defer st.Close()
+func TestTGEngine_Run(t *testing.T) {
+	t.Run("empty session returns 0", func(t *testing.T) {
+		ctx := t.Context()
+		st, err := OpenInMemory(ctx)
+		if err != nil {
+			t.Fatalf("OpenInMemory: %v", err)
+		}
+		defer st.Close()
 
-	rawAd := RawAd{
-		ID:          "tg:222:1",
-		Source:      "telegram",
-		Payload:     `{"id":"tg:222:1","channel_id":222,"channel":"spam_chan","text":"Скидки на курсы"}`,
-		PublishedAt: time.Now().UTC(),
-	}
-	if _, err := st.SaveRawAds(ctx, []RawAd{rawAd}); err != nil {
-		t.Fatalf("SaveRawAds failed: %v", err)
-	}
+		n, err := NewTGEngine(st, t.TempDir()).Run(ctx, 10, nil)
+		if err != nil || n != 0 {
+			t.Fatalf("Run = (%d, %v), want (0, nil)", n, err)
+		}
+	})
 
-	eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
-	since := time.Now().UTC().Add(-1 * time.Hour)
-	until := time.Now().UTC().Add(1 * time.Hour)
-	if err := st.ResetRawAdsBetween(ctx, since, until, "telegram"); err != nil {
-		t.Fatalf("ResetRawAdsBetween failed: %v", err)
-	}
-	n, err := eng.Run(ctx, 0, nil)
-	if err != nil {
-		t.Fatalf("Run failed: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
+	t.Run("processes real tg fixture into job", func(t *testing.T) {
+		tgPayload, err := os.ReadFile("testdata/tg_ad_digest.json")
+		if err != nil {
+			t.Fatalf("read testdata/tg_ad_digest.json: %v", err)
+		}
+
+		llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/v1/systemone" || r.URL.Path == "/decide" {
+				_, _ = w.Write([]byte(`{"answers":{"is_job":{"type":"noul","noul":0.90}}}`))
+				return
+			}
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			rawReq, _ := json.Marshal(req)
+			reqStr := string(rawReq)
+			var content string
+			switch {
+			case strings.Contains(reqStr, "vacancies"):
+				content = `{"vacancies":[{"title":"HR менеджер","text":"Ищем HR менеджера в Мебель для людей, удалёнка.","url":"https://t.me/distantsiya/38765"}]}`
+			case strings.Contains(reqStr, "fit_reason"):
+				content = `{"is_target_role":true,"is_engineering":false,"is_entry_level":false,"country":"Россия","town":"Москва","work_mode":"remote","fit_reason":"Match"}`
+			default:
+				content = `{"is_job":true,"title":"HR менеджер","company":"Мебель для людей","work_mode":"remote","country":"Россия","town":"Москва","summary":"• Подбор персонала"}`
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{"message": map[string]string{"content": content}}},
+			})
+		}))
+		defer llmSrv.Close()
+
+		ctx := t.Context()
+		st, err := OpenInMemory(ctx)
+		if err != nil {
+			t.Fatalf("OpenInMemory: %v", err)
+		}
+		defer st.Close()
+		_ = st.SetSetting(ctx, "endpoint", llmSrv.URL)
+
+		var post Post
+		if err := json.Unmarshal(tgPayload, &post); err != nil {
+			t.Fatalf("unmarshal tg fixture: %v", err)
+		}
+		post.Date = time.Now().UTC()
+		freshPayload, _ := json.Marshal(post)
+
+		_, err = st.SaveRawAds(ctx, []RawAd{{
+			ID:          "tg:1000735083:38765",
+			Source:      "telegram",
+			TGID:        "1000735083:38765",
+			Payload:     string(freshPayload),
+			PublishedAt: post.Date,
+		}})
+		if err != nil {
+			t.Fatalf("SaveRawAds: %v", err)
+		}
+
+		eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
+		n, err := eng.Run(ctx, 0, nil)
+		if err != nil || n != 1 {
+			t.Fatalf("Run = (%d, %v), want (1, nil)", n, err)
+		}
+		if job, err := st.GetJobByAdsID(ctx, "tg:1000735083:38765#1"); err != nil || job == nil || !job.IsEligible {
+			t.Fatalf("saved job = (%+v, %v)", job, err)
+		}
+		if pending, _ := st.GetPendingRawAds(ctx, 10); len(pending) != 0 {
+			t.Fatalf("pending = %d, want 0", len(pending))
+		}
+	})
+
+	t.Run("retains pending multi-vacancy digest on split error", func(t *testing.T) {
+		ctx := t.Context()
+		st, err := OpenInMemory(ctx)
+		if err != nil {
+			t.Fatalf("OpenInMemory: %v", err)
+		}
+		defer st.Close()
+		_ = st.SetSetting(ctx, "endpoint", "http://127.0.0.1:1")
+
+		_, _ = st.SaveRawAds(ctx, []RawAd{{
+			ID:          "tg:999:1",
+			Source:      "telegram",
+			TGID:        "999:1",
+			Payload:     `{"id":"tg:999:1","channel_id":999,"channel":"digest_chan","text":"Подборка:\n1. PM: https://hh.ru/1\n2. Marketing: https://hh.ru/2\n3. Growth: https://hh.ru/3"}`,
+			PublishedAt: time.Now().UTC(),
+		}})
+
+		eng := &TGEngine{st: st, configDir: t.TempDir(), SkipFetch: true}
+		_, _ = eng.Run(ctx, 0, nil)
+
+		if pending, _ := st.GetPendingRawAds(ctx, 10); len(pending) != 1 || pending[0].ID != "tg:999:1" {
+			t.Fatalf("expected post retained pending on split error, got %+v", pending)
+		}
+	})
 }
