@@ -46,9 +46,9 @@ Run `task db:backup` (SQLite snapshot uploaded to MEGA — target configured in 
 ### Validation gate
 Before proposing commits or reporting tasks as done, always run:
 ```sh
-task validate
+mise install && mise exec -- task validate
 ```
-Enforces `go test ./...` and `go vet ./...`.
+Enforces `go mod tidy`, `gofmt`, `go vet`, `deadcode`, `golangci-lint` and `go test ./...`. Toolchain is pinned in `mise.toml` (same versions as CI).
 
 ### Document size limit
 **No markdown file (`docs/*.md`, `AGENTS.md`) may exceed 5 KB.**

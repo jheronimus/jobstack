@@ -21,26 +21,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: "go.mod"
-          cache: true
-
-      - name: Install task
-        uses: arduino/setup-task@v2
-        with:
-          version: 3.x
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install deadcode
-        run: go install golang.org/x/tools/cmd/deadcode@v0.53.0
-
-      - name: Install golangci-lint
-        uses: golangci/golangci-lint-action@v8
-        with:
-          version: v2.16.0
-          install-only: true
+      - name: Install toolchain (mise.toml)
+        uses: jdx/mise-action@v2
 
       - name: Run verification checks
         run: task validate
