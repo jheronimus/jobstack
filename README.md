@@ -1,6 +1,6 @@
 # jobstack
 
-A personal job-search daemon for non-tech roles in tech/digital (marketing, product, content). It ingests raw ads from Telegram channels and HeadHunter search results, filters and normalizes them, scores relevance with an LLM, and delivers a daily digest via Telegram bot.
+A personal job-search daemon. It ingests raw ads from Telegram channels and HeadHunter search results, filters and normalizes them, scores relevance with an LLM, and delivers a daily digest via Telegram bot.
 
 Strictly **single-user**: all user preferences, rubrics, channels, and run history live in a unified local SQLite store.
 
