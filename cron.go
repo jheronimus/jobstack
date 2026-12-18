@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -203,14 +202,7 @@ func (s *Scheduler) DeliverPendingDigestIfReady(ctx context.Context) (bool, erro
 		return false, err
 	}
 
-	botToken, _ := s.st.GetSetting(ctx, "telegram_token")
-	chatIDStr, _ := s.st.GetSetting(ctx, "telegram_chat_id")
-	if botToken == "" {
-		botToken = os.Getenv("TELEGRAM_BOT_TOKEN")
-	}
-	if chatIDStr == "" {
-		chatIDStr = os.Getenv("TELEGRAM_RECIPIENT")
-	}
+	botToken, chatIDStr := botCredentials(ctx, s.st)
 
 	if botToken == "" || chatIDStr == "" {
 		_ = s.st.UpdateDigestStatus(ctx, pending.ID, "delivered")
@@ -284,20 +276,12 @@ func (d *Dispatcher) Wait() {
 
 // Trigger starts the named task in a background goroutine if not already running.
 func (d *Dispatcher) Trigger(ctx context.Context, taskName string) error {
-	d.mu.Lock()
-	if d.running[taskName] {
-		d.mu.Unlock()
+	if !d.acquire(taskName) {
 		return ErrTaskAlreadyRunning
 	}
-	d.running[taskName] = true
-	d.mu.Unlock()
 
 	d.wg.Go(func() {
-		defer func() {
-			d.mu.Lock()
-			delete(d.running, taskName)
-			d.mu.Unlock()
-		}()
+		defer d.release(taskName)
 
 		if err := d.execute(ctx, taskName); err != nil && !errors.Is(err, ErrTaskAlreadyRunning) {
 			slog.Error("dispatched task failed", "task", taskName, "error", err)
@@ -308,21 +292,29 @@ func (d *Dispatcher) Trigger(ctx context.Context, taskName string) error {
 
 // Run executes the named task synchronously under mutual exclusion.
 func (d *Dispatcher) Run(ctx context.Context, taskName string) error {
-	d.mu.Lock()
-	if d.running[taskName] {
-		d.mu.Unlock()
+	if !d.acquire(taskName) {
 		return ErrTaskAlreadyRunning
 	}
-	d.running[taskName] = true
-	d.mu.Unlock()
-
-	defer func() {
-		d.mu.Lock()
-		delete(d.running, taskName)
-		d.mu.Unlock()
-	}()
+	defer d.release(taskName)
 
 	return d.execute(ctx, taskName)
+}
+
+// acquire marks taskName as running, returning false if it already is.
+func (d *Dispatcher) acquire(taskName string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.running[taskName] {
+		return false
+	}
+	d.running[taskName] = true
+	return true
+}
+
+func (d *Dispatcher) release(taskName string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.running, taskName)
 }
 
 func (d *Dispatcher) execute(ctx context.Context, taskName string) error {

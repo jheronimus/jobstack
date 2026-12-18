@@ -1,0 +1,34 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - gocritic
+    - govet
+    - intrange
+    - makezero
+    - misspell
+    - modernize
+    - perfsprint
+    - prealloc
+    - revive
+    - staticcheck
+    - tagalign
+    - whitespace
+  settings:
+    errcheck:
+      exclude-functions:
+        - (*database/sql.DB).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*database/sql.Stmt).Close
+        - (io.Closer).Close
+        - io.Closer.Close
+        - (*jobstack.Store).Close
+    revive:
+      rules:
+        - name: unused-parameter
+          disabled: true

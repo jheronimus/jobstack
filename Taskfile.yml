@@ -1,8 +1,13 @@
 version: '3'
 
+dotenv: ['deploy.cfg', '.env']
+
 vars:
-  DEPLOY_HOST: '{{.DEPLOY_HOST | default "server"}}'
-  DEPLOY_DIR: '{{.DEPLOY_DIR | default "/home/user/projects/jobstack"}}'
+  DEPLOY_HOST: '{{.DEPLOY_HOST | default ""}}'
+  DEPLOY_DIR: '{{.DEPLOY_DIR | default ""}}'
+  JOBSTACK_DB_PATH: '{{.JOBSTACK_DB_PATH | default ""}}'
+  MEGA_DIR: '{{.MEGA_DIR | default ""}}'
+  REMOTE_HOME: '{{.REMOTE_HOME | default ""}}'
 
 tasks:
   validate:
@@ -10,8 +15,11 @@ tasks:
     aliases: [default]
     cmds:
       - env -u GOROOT -u GOBIN go mod tidy
-      - env -u GOROOT -u GOBIN go test ./...
+      - test -z "$(gofmt -s -l .)" || (echo "Unformatted Go files:" && gofmt -s -l . && exit 1)
       - env -u GOROOT -u GOBIN go vet ./...
+      - env -u GOROOT -u GOBIN deadcode -test .
+      - env -u GOROOT -u GOBIN golangci-lint run --config .golangci.yml ./...
+      - env -u GOROOT -u GOBIN go test ./...
       - echo "All Go quality checks passed successfully!"
 
   build:
@@ -29,9 +37,10 @@ tasks:
       - bin/jobstack
 
   deploy:
-    desc: Build and deploy binary to server container
+    desc: Build and deploy binary to the deploy host container
     deps: [build]
     cmds:
+      - test -n "{{.DEPLOY_HOST}}" -a -n "{{.DEPLOY_DIR}}" || (echo "deploy.cfg missing DEPLOY_HOST/DEPLOY_DIR — copy deploy_example.cfg to deploy.cfg" && exit 1)
       - scp bin/jobstack {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/bin/jobstack.tmp
       - ssh {{.DEPLOY_HOST}} "install -m 755 {{.DEPLOY_DIR}}/bin/jobstack.tmp {{.DEPLOY_DIR}}/bin/jobstack && rm -f {{.DEPLOY_DIR}}/bin/jobstack.tmp"
       - scp deploy/entrypoint.sh {{.DEPLOY_HOST}}:{{.DEPLOY_DIR}}/deploy/entrypoint.sh
@@ -41,12 +50,14 @@ tasks:
   status:
     desc: Check remote container health and service status
     cmds:
+      - test -n "{{.DEPLOY_HOST}}" || (echo "deploy.cfg missing DEPLOY_HOST — copy deploy_example.cfg to deploy.cfg" && exit 1)
       - ssh {{.DEPLOY_HOST}} "docker ps -f name=jobstack"
       - ssh {{.DEPLOY_HOST}} "curl -s http://localhost:8000/status && echo ''"
       - ssh {{.DEPLOY_HOST}} "docker logs jobstack --tail 15"
 
   db:backup:
-    desc: Create an SQLite snapshot on server and upload to MEGA (/jobstack-db)
+    desc: Create an SQLite snapshot on the deploy host and upload to MEGA
     cmds:
-      - ssh {{.DEPLOY_HOST}} 'DATE=$(date +%Y%m%d_%H%M%S) && SNAPSHOT=/tmp/jobstack-${DATE}.db && sqlite3 /home/user/.local/share/jobstack/jobstack.db ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && docker run --rm --net=host --user 1000:1000 -v /tmp:/tmp -v /usr/bin:/usr/bin:ro -v /usr/lib:/usr/lib:ro -v /lib:/lib:ro -v /home/user:/home/user alpine /usr/bin/mega-put -c "$SNAPSHOT" /jobstack-db && rm -f "$SNAPSHOT"'
-      - echo "Database snapshot uploaded to MEGA /jobstack-db successfully!"
+      - test -n "{{.DEPLOY_HOST}}" -a -n "{{.JOBSTACK_DB_PATH}}" -a -n "{{.MEGA_DIR}}" -a -n "{{.REMOTE_HOME}}" || (echo "deploy.cfg missing backup vars — copy deploy_example.cfg to deploy.cfg" && exit 1)
+      - ssh {{.DEPLOY_HOST}} 'DATE=$(date +%Y%m%d_%H%M%S) && SNAPSHOT=/tmp/jobstack-${DATE}.db && sqlite3 {{.JOBSTACK_DB_PATH}} ".backup '\''$SNAPSHOT'\''" && sqlite3 "$SNAPSHOT" "PRAGMA integrity_check;" && docker run --rm --net=host --user 1000:1000 -v /tmp:/tmp -v /usr/bin:/usr/bin:ro -v /usr/lib:/usr/lib:ro -v /lib:/lib:ro -v {{.REMOTE_HOME}}:{{.REMOTE_HOME}} alpine /usr/bin/mega-put -c "$SNAPSHOT" {{.MEGA_DIR}} && rm -f "$SNAPSHOT"'
+      - echo "Database snapshot uploaded to MEGA {{.MEGA_DIR}} successfully!"

@@ -287,6 +287,56 @@ func (s *Store) SaveRawAds(ctx context.Context, ads []RawAd) (int, error) {
 	return inserted, nil
 }
 
+func hydrateRawAd(ad *RawAd, hhID, tgID sql.NullString, publishedAt string, processedAt sql.NullString) {
+	if hhID.Valid {
+		ad.HHID = hhID.String
+	}
+	if tgID.Valid {
+		ad.TGID = tgID.String
+	}
+	if t, err := ParseDBTime(publishedAt); err == nil {
+		ad.PublishedAt = t
+	}
+	if processedAt.Valid && processedAt.String != "" {
+		if t, err := ParseDBTime(processedAt.String); err == nil {
+			ad.ProcessedAt = &t
+		}
+	}
+}
+
+func scanRawAdRow(rows *sql.Rows) (RawAd, error) {
+	var (
+		ad          RawAd
+		hhID        sql.NullString
+		tgID        sql.NullString
+		publishedAt string
+		processedAt sql.NullString
+	)
+	if err := rows.Scan(&ad.ID, &ad.Fingerprint, &ad.Source, &hhID, &tgID, &ad.Category, &ad.Payload, &publishedAt, &processedAt); err != nil {
+		return RawAd{}, err
+	}
+	hydrateRawAd(&ad, hhID, tgID, publishedAt, processedAt)
+	return ad, nil
+}
+
+func (s *Store) queryRawAds(ctx context.Context, query string, args ...any) ([]RawAd, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ads []RawAd
+	for rows.Next() {
+		ad, err := scanRawAdRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan raw ad: %w", err)
+		}
+		ads = append(ads, ad)
+	}
+	return ads, rows.Err()
+}
+
 func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*RawAd, error) {
 	var (
 		ad          RawAd
@@ -312,20 +362,7 @@ func (s *Store) scanRawAd(ctx context.Context, query string, args ...any) (*RawA
 	if err != nil {
 		return nil, err
 	}
-	if hhID.Valid {
-		ad.HHID = hhID.String
-	}
-	if tgID.Valid {
-		ad.TGID = tgID.String
-	}
-	if t, err := ParseDBTime(publishedAt); err == nil {
-		ad.PublishedAt = t
-	}
-	if processedAt.Valid && processedAt.String != "" {
-		if t, err := ParseDBTime(processedAt.String); err == nil {
-			ad.ProcessedAt = &t
-		}
-	}
+	hydrateRawAd(&ad, hhID, tgID, publishedAt, processedAt)
 	return &ad, nil
 }
 
@@ -368,46 +405,11 @@ func (s *Store) GetPendingRawAdsBySource(ctx context.Context, source string, lim
 	`
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	ads, err := s.queryRawAds(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query pending raw ads: %w", err)
 	}
-	defer rows.Close()
-
-	var ads []RawAd
-	for rows.Next() {
-		var (
-			ad          RawAd
-			hhID        sql.NullString
-			tgID        sql.NullString
-			publishedAt string
-			processedAt sql.NullString
-		)
-		if err := rows.Scan(
-			&ad.ID,
-			&ad.Fingerprint,
-			&ad.Source,
-			&hhID,
-			&tgID,
-			&ad.Category,
-			&ad.Payload,
-			&publishedAt,
-			&processedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan pending raw ad: %w", err)
-		}
-		if hhID.Valid {
-			ad.HHID = hhID.String
-		}
-		if tgID.Valid {
-			ad.TGID = tgID.String
-		}
-		if t, err := ParseDBTime(publishedAt); err == nil {
-			ad.PublishedAt = t
-		}
-		ads = append(ads, ad)
-	}
-	return ads, rows.Err()
+	return ads, nil
 }
 
 func (s *Store) MarkAdsProcessed(ctx context.Context, ids []string) error {
@@ -476,41 +478,11 @@ func (s *Store) GetRawAdsBetween(ctx context.Context, since, until time.Time, so
 	}
 	query += " ORDER BY published_at ASC;"
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	ads, err := s.queryRawAds(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query raw ads between: %w", err)
 	}
-	defer rows.Close()
-
-	var ads []RawAd
-	for rows.Next() {
-		var (
-			ad          RawAd
-			hhID        sql.NullString
-			tgID        sql.NullString
-			publishedAt string
-			processedAt sql.NullString
-		)
-		if err := rows.Scan(&ad.ID, &ad.Fingerprint, &ad.Source, &hhID, &tgID, &ad.Category, &ad.Payload, &publishedAt, &processedAt); err != nil {
-			return nil, fmt.Errorf("scan raw ad between: %w", err)
-		}
-		if hhID.Valid {
-			ad.HHID = hhID.String
-		}
-		if tgID.Valid {
-			ad.TGID = tgID.String
-		}
-		if t, err := ParseDBTime(publishedAt); err == nil {
-			ad.PublishedAt = t
-		}
-		if processedAt.Valid && processedAt.String != "" {
-			if t, err := ParseDBTime(processedAt.String); err == nil {
-				ad.ProcessedAt = &t
-			}
-		}
-		ads = append(ads, ad)
-	}
-	return ads, rows.Err()
+	return ads, nil
 }
 
 func (s *Store) ResetRawAdsBetween(ctx context.Context, since, until time.Time, source string) error {
@@ -954,15 +926,10 @@ func (s *Store) FindDuplicateJob(ctx context.Context, title, employer string, wi
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, -windowDays).Format(time.RFC3339)
 
-	const query = `
-	SELECT j.ads_id, j.title, j.employer, j.location, j.work_mode, j.country, j.town, j.salary, j.body,
-	       j.fit_reason, j.is_target_role, j.is_engineering, j.is_entry_level, j.is_eligible, j.evaluated_at,
-	       j.extra_urls, a.hh_id, a.tg_id, a.source
-	FROM jobs j
-	JOIN ads a ON j.ads_id = a.id
-	WHERE a.published_at >= ?
-	ORDER BY (j.evaluated_at IS NOT NULL) DESC, a.published_at ASC;
-	`
+	query := jobSelectBase + `
+WHERE a.published_at >= ?
+ORDER BY (j.evaluated_at IS NOT NULL) DESC, a.published_at ASC;
+`
 	rows, err := s.db.QueryContext(ctx, query, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("query candidates for duplicate job: %w", err)
@@ -1054,13 +1021,7 @@ func (s *Store) SaveDigest(ctx context.Context, text, status string) (int64, err
 	return res.LastInsertId()
 }
 
-func (s *Store) GetLastDigest(ctx context.Context) (*Digest, error) {
-	const query = `
-	SELECT id, created_at, digest_text, status
-	FROM digests
-	ORDER BY id DESC
-	LIMIT 1;
-	`
+func (s *Store) getDigest(ctx context.Context, query, errMsg string) (*Digest, error) {
 	var (
 		d       Digest
 		timeStr string
@@ -1070,12 +1031,22 @@ func (s *Store) GetLastDigest(ctx context.Context) (*Digest, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("query last digest: %w", err)
+		return nil, fmt.Errorf("%s: %w", errMsg, err)
 	}
 	if t, err := ParseDBTime(timeStr); err == nil {
 		d.CreatedAt = t
 	}
 	return &d, nil
+}
+
+func (s *Store) GetLastDigest(ctx context.Context) (*Digest, error) {
+	const query = `
+	SELECT id, created_at, digest_text, status
+	FROM digests
+	ORDER BY id DESC
+	LIMIT 1;
+	`
+	return s.getDigest(ctx, query, "query last digest")
 }
 
 // GetLastDigestInterval returns the [since, until] interval for the most recently delivered digest.
@@ -1145,21 +1116,7 @@ func (s *Store) GetPendingDigest(ctx context.Context) (*Digest, error) {
 	ORDER BY id ASC
 	LIMIT 1;
 	`
-	var (
-		d       Digest
-		timeStr string
-	)
-	err := s.db.QueryRowContext(ctx, query).Scan(&d.ID, &timeStr, &d.DigestText, &d.Status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("query pending digest: %w", err)
-	}
-	if t, err := ParseDBTime(timeStr); err == nil {
-		d.CreatedAt = t
-	}
-	return &d, nil
+	return s.getDigest(ctx, query, "query pending digest")
 }
 
 func (s *Store) UpdateDigestStatus(ctx context.Context, id int64, status string) error {

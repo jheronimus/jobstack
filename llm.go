@@ -188,7 +188,7 @@ func Prompt(ctx context.Context, st *Store, req Request) (*Response, error) {
 // PromptWithConfig executes an inference request against llama.cpp.
 func PromptWithConfig(ctx context.Context, cfg LLMConfig, req Request) (*Response, error) {
 	if cfg.Endpoint == "" {
-		return nil, fmt.Errorf("LLM endpoint is not configured")
+		return nil, errors.New("LLM endpoint is not configured")
 	}
 
 	switch req.Type {
@@ -256,11 +256,12 @@ func dispatchDecision(ctx context.Context, cfg LLMConfig, req Request) (*Respons
 			if decodeErr == nil {
 				if ans, ok := result.Answers["is_job"]; ok {
 					prob := ans.Probability
-					if ans.Noul != nil {
+					switch {
+					case ans.Noul != nil:
 						prob = *ans.Noul
-					} else if ans.Score != nil {
+					case ans.Score != nil:
 						prob = *ans.Score
-					} else if prob == 0 && ans.Confidence > 0 {
+					case prob == 0 && ans.Confidence > 0:
 						if b, ok := ans.Answer.(bool); ok && !b {
 							prob = 1.0 - ans.Confidence
 						} else {
@@ -393,7 +394,7 @@ func dispatchChatCompletion(ctx context.Context, cfg LLMConfig, req Request) (*R
 	}
 
 	if len(parsed.Choices) == 0 {
-		return nil, fmt.Errorf("system 2 returned no choices in completion response")
+		return nil, errors.New("system 2 returned no choices in completion response")
 	}
 
 	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
@@ -468,7 +469,7 @@ func IsJobAd(ctx context.Context, st *Store, rawText string) (bool, error) {
 	escResp, err := Prompt(escCtx, st, Request{
 		Type:        TypeJSON,
 		System:      "Определи, содержит ли этот текст вакансию или предложение о найме от компании-работодателя. Резюме соискателей, ищущих работу («Резюме:», «Ищу работу», «Обо мне»), и реклама услуг — НЕ являются вакансией. Ответ строго в формате JSON: {\"is_job\": boolean}",
-		Prompt:      fmt.Sprintf("Содержит ли этот текст описание вакансии или предложение о найме от работодателя?\n\n%s", rawText),
+		Prompt:      "Содержит ли этот текст описание вакансии или предложение о найме от работодателя?\n\n" + rawText,
 		JSONSchema:  `{"type":"object","properties":{"is_job":{"type":"boolean"}},"required":["is_job"]}`,
 		Temperature: 0.1,
 	})
@@ -503,7 +504,7 @@ func ExtractJob(ctx context.Context, st *Store, text string, titleHint, companyH
 			"Все текстовые поля пиши на русском языке.\n" +
 			"Ответ строго в формате JSON."
 	} else {
-		prompt = fmt.Sprintf("Извлеки информацию о вакансии из текста:\n\n%s", text)
+		prompt = "Извлеки информацию о вакансии из текста:\n\n" + text
 		systemPrompt = "Ты помощник по структурированию вакансий компаний-работодателей. Извлеки название роли (title), компанию (company), формат работы work_mode (remote/hybrid/office), страну country, город town и краткое резюме требований (summary, маркированный список из 3-5 пунктов, начинающихся с '• ').\n" +
 			"Если текст является резюме соискателя, ищущего работу («Резюме:», «Ищу работу», «Обо мне»), рекламой услуг или не содержит вакансии работодателя — ОБЯЗАТЕЛЬНО установи is_job в false.\n" +
 			"Правила для полей:\n" +
@@ -555,7 +556,7 @@ func SplitDigest(ctx context.Context, st *Store, rawText string) ([]DigestVacanc
 	resp, err := Prompt(splitCtx, st, Request{
 		Type:        TypeJSON,
 		System:      systemPrompt,
-		Prompt:      fmt.Sprintf("Раздели этот дайджест на отдельные вакансии:\n\n%s", rawText),
+		Prompt:      "Раздели этот дайджест на отдельные вакансии:\n\n" + rawText,
 		JSONSchema:  jsonSchema,
 		Temperature: 0.1,
 	})
@@ -613,7 +614,7 @@ func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 		return fmt.Errorf("marshal evaluate input: %w", err)
 	}
 
-	prompt := fmt.Sprintf("Оцени эту вакансию:\n%s", string(inputPayload))
+	prompt := "Оцени эту вакансию:\n" + string(inputPayload)
 	jsonSchema := `{"type":"object","properties":{"fit_reason":{"type":"string"},"is_target_role":{"type":"boolean"},"is_engineering":{"type":"boolean"},"is_entry_level":{"type":"boolean"},"country":{"type":"string"},"town":{"type":"string"},"work_mode":{"type":"string"}},"required":["fit_reason","is_target_role","is_engineering","is_entry_level","country","town","work_mode"]}`
 
 	resp, err := Prompt(ctx, st, Request{
@@ -680,4 +681,22 @@ func EvaluateJob(ctx context.Context, st *Store, job *Job) error {
 	job.FitReason = fitReason
 	job.EvaluatedAt = &now
 	return nil
+}
+
+// evaluateAndSaveJob runs System 2 evaluation on the job, persists it, marks the
+// source ad as processed, and reports whether the job is eligible for the digest.
+func evaluateAndSaveJob(ctx context.Context, st *Store, adID string, job Job) (int, error) {
+	if err := EvaluateJob(ctx, st, &job); err != nil {
+		return 0, fmt.Errorf("evaluate job: %w", err)
+	}
+
+	if err := st.SaveJob(ctx, job); err != nil {
+		return 0, fmt.Errorf("save job: %w", err)
+	}
+
+	_ = st.MarkAdProcessed(ctx, adID)
+	if job.IsEligible {
+		return 1, nil
+	}
+	return 0, nil
 }

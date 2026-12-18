@@ -25,7 +25,7 @@ Flat package structure with zero CGO dependencies:
 ### 1. Requirements
 
 - Local: Go 1.27+, [`task`](https://taskfile.dev).
-- Remote host: Docker, SSH access (configured in `~/.ssh/config` as `server`).
+- Remote host: Docker, SSH access (host alias configured in `deploy.cfg`).
 
 ### 2. Configuration
 
@@ -38,7 +38,8 @@ cp .env.example .env
 Key variables:
 - `TG_API_ID` / `TG_API_HASH` — Telegram App API credentials (from https://my.telegram.org).
 - `TELEGRAM_BOT_TOKEN` / `TELEGRAM_RECIPIENT` — Telegram Bot token and target chat ID for digests.
-- `DEPLOY_HOST` — Remote host SSH alias (defaults to `server`).
+
+Deployment details (SSH host, remote paths, backup targets) live in a gitignored `deploy.cfg` — copy `deploy_example.cfg` to `deploy.cfg` and fill in your values. Task loads it automatically.
 
 Runtime settings (prompts, schedules, scoring rubrics, HH cookies) are configured directly in SQLite via the WebUI dashboard.
 
@@ -49,7 +50,7 @@ All development, testing, and deployment tasks use `task`:
 ```sh
 task validate   # Run test suite and vet checks
 task build      # Compile Linux AMD64 binary into bin/jobstack
-task deploy     # Build and deploy binary to server container via SSH
+task deploy     # Build and deploy binary to the deploy host container via SSH
 task status     # Inspect remote container health and service logs
 task db:backup  # Snapshot remote SQLite DB and backup to MEGA
 ```

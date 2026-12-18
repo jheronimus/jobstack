@@ -1,5 +1,7 @@
 package main
 
+import "os"
+
 func main() {
-	runCLI()
+	os.Exit(runCLI())
 }

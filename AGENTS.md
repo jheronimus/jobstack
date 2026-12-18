@@ -38,7 +38,7 @@ Strictly **single-user**: all user preferences, rubric, and channels live in a u
 ## Directives & Gates
 
 ### DB Backup Directive
-Run `task db:backup` (`mega-put` to MEGA `/jobstack-db`) BEFORE:
+Run `task db:backup` (SQLite snapshot uploaded to MEGA — target configured in `deploy.cfg`) BEFORE:
 - Any `jobstack fix` execution (`fix next-digest`, `fix last-digest`, `fix <n>`).
 - Any schema or DDL modifications. After backup is verified, do not write migration code, change the DB in-place.
 - Any manual SQL mutations (`UPDATE`, `DELETE`) or batch resets/reprocessing runs across historical ads and jobs.

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ type HHVacancy struct {
 	SalaryMin      int       `json:"salary_min,omitempty"`
 	SalaryMax      int       `json:"salary_max,omitempty"`
 	SalaryCurrency string    `json:"salary_currency,omitempty"`
-	PublishedAt    time.Time `json:"published_at,omitempty"`
+	PublishedAt    time.Time `json:"published_at,omitzero"`
 	URL            string    `json:"url,omitempty"`
 }
 
@@ -58,13 +59,14 @@ func (c *HHClient) SearchIDs(ctx context.Context, query string, limit int) ([]st
 
 		qText := query
 		searchField := "name"
-		if strings.HasPrefix(strings.ToLower(qText), "all:") {
+		switch {
+		case strings.HasPrefix(strings.ToLower(qText), "all:"):
 			qText = strings.TrimSpace(qText[4:])
 			searchField = ""
-		} else if strings.HasPrefix(strings.ToLower(qText), "name:") {
+		case strings.HasPrefix(strings.ToLower(qText), "name:"):
 			qText = strings.TrimSpace(qText[5:])
 			searchField = "name"
-		} else if strings.Contains(qText, "NAME:") || strings.Contains(qText, "DESCRIPTION:") || strings.Contains(qText, "COMPANY_NAME:") {
+		case strings.Contains(qText, "NAME:") || strings.Contains(qText, "DESCRIPTION:") || strings.Contains(qText, "COMPANY_NAME:"):
 			searchField = ""
 		}
 
@@ -75,9 +77,9 @@ func (c *HHClient) SearchIDs(ctx context.Context, query string, limit int) ([]st
 		}
 		params.Set("order_by", "publication_time")
 		params.Set("area", "113")
-		params.Set("page", fmt.Sprintf("%d", page))
+		params.Set("page", strconv.Itoa(page))
 
-		searchURL := fmt.Sprintf("/search/vacancy?%s", params.Encode())
+		searchURL := "/search/vacancy?" + params.Encode()
 		searchHTML, err := c.doGet(ctx, searchURL, "")
 		if err != nil {
 			if errors.Is(err, ErrBotChallenge) {
@@ -107,7 +109,7 @@ func (c *HHClient) SearchIDs(ctx context.Context, query string, limit int) ([]st
 
 // Get fetches and parses a single vacancy by its ID.
 func (c *HHClient) Get(ctx context.Context, vacancyID string) (*HHVacancy, error) {
-	detailURL := fmt.Sprintf("/vacancy/%s", vacancyID)
+	detailURL := "/vacancy/" + vacancyID
 	detailHTML, err := c.doGet(ctx, detailURL, "")
 	if err != nil {
 		return nil, fmt.Errorf("fetch vacancy %s: %w", vacancyID, err)
@@ -188,7 +190,7 @@ func extractJobPosting(vacancyID, pageHTML string) (*HHVacancy, error) {
 			SalaryMax:      salMax,
 			SalaryCurrency: s.BaseSalary.Currency,
 			PublishedAt:    pubTime,
-			URL:            fmt.Sprintf("https://hh.ru/vacancy/%s", vacancyID),
+			URL:            "https://hh.ru/vacancy/" + vacancyID,
 		}, nil
 	}
 	return nil, fmt.Errorf("no JobPosting schema found for vacancy %s", vacancyID)
@@ -354,19 +356,7 @@ func (e *HHEngine) processVacancy(ctx context.Context, v HHVacancy, query string
 		Source:   "headhunter",
 	}
 
-	if err := EvaluateJob(ctx, e.st, &job); err != nil {
-		return 0, fmt.Errorf("evaluate job: %w", err)
-	}
-
-	if err := e.st.SaveJob(ctx, job); err != nil {
-		return 0, fmt.Errorf("save job: %w", err)
-	}
-
-	_ = e.st.MarkAdProcessed(ctx, adID)
-	if job.IsEligible {
-		return 1, nil
-	}
-	return 0, nil
+	return evaluateAndSaveJob(ctx, e.st, adID, job)
 }
 
 // ParseQueries parses query configuration from JSON array or comma-delimited strings.

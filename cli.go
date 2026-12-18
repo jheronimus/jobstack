@@ -65,6 +65,23 @@ func openStore(ctx context.Context, dataDir string, readOnly bool) (*Store, func
 	return st, cleanup, nil
 }
 
+// openTGClient resolves the Telegram session, opens the store, and builds an
+// authenticated MTProto client for channel administration commands.
+func openTGClient(ctx context.Context, configDir, dataDir string) (*TGClient, *Store, func(), error) {
+	sessionPath := FindSession(configDir)
+	if sessionPath == "" {
+		return nil, nil, nil, fmt.Errorf("no telegram session found in %s", configDir)
+	}
+	st, cleanup, err := openStore(ctx, dataDir, false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	storedID, _ := st.GetSetting(ctx, "tg_api_id")
+	storedHash, _ := st.GetSetting(ctx, "tg_api_hash")
+	appID, appHash := Credentials(storedID, storedHash)
+	return &TGClient{AppID: appID, AppHash: appHash, SessionPath: sessionPath}, st, cleanup, nil
+}
+
 func printStatus(dataDir string) {
 	dbPath := filepath.Join(dataDir, "jobstack.db")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -75,7 +92,7 @@ func printStatus(dataDir string) {
 		fmt.Printf("Jobstack daemon status: error opening store (%v)\n", err)
 		return
 	}
-	defer func() { _ = st.Close() }()
+	defer st.Close()
 
 	settings, err := st.GetAllSettings(ctx)
 	if err != nil {
@@ -361,25 +378,11 @@ func buildRootCmd() *cobra.Command {
 		Short: "Join a Telegram channel (by invite link or @username) and mute it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sessionPath := FindSession(configDir)
-			if sessionPath == "" {
-				return fmt.Errorf("no telegram session found in %s", configDir)
-			}
-			st, cleanup, err := openStore(cmd.Context(), dataDir, false)
+			client, _, cleanup, err := openTGClient(cmd.Context(), configDir, dataDir)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-
-			storedID, _ := st.GetSetting(cmd.Context(), "tg_api_id")
-			storedHash, _ := st.GetSetting(cmd.Context(), "tg_api_hash")
-			appID, appHash := Credentials(storedID, storedHash)
-
-			client := TGClient{
-				AppID:       appID,
-				AppHash:     appHash,
-				SessionPath: sessionPath,
-			}
 
 			target := args[0]
 			var title string
@@ -423,25 +426,11 @@ func buildRootCmd() *cobra.Command {
 		Short: "Leave a Telegram channel (by ID or @username)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sessionPath := FindSession(configDir)
-			if sessionPath == "" {
-				return fmt.Errorf("no telegram session found in %s", configDir)
-			}
-			st, cleanup, err := openStore(cmd.Context(), dataDir, false)
+			client, st, cleanup, err := openTGClient(cmd.Context(), configDir, dataDir)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-
-			storedID, _ := st.GetSetting(cmd.Context(), "tg_api_id")
-			storedHash, _ := st.GetSetting(cmd.Context(), "tg_api_hash")
-			appID, appHash := Credentials(storedID, storedHash)
-
-			client := TGClient{
-				AppID:       appID,
-				AppHash:     appHash,
-				SessionPath: sessionPath,
-			}
 
 			target := args[0]
 			dialogs, err := client.FetchDialogs(cmd.Context())
@@ -472,7 +461,7 @@ func buildRootCmd() *cobra.Command {
 	return rootCmd
 }
 
-func runCLI() {
+func runCLI() int {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
@@ -481,8 +470,8 @@ func runCLI() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	cmd := buildRootCmd()
-	if err := cmd.ExecuteContext(ctx); err != nil {
-		os.Exit(1)
+	if err := buildRootCmd().ExecuteContext(ctx); err != nil {
+		return 1
 	}
+	return 0
 }

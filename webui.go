@@ -93,20 +93,20 @@ func (s *Server) handleTriggerDigest(w http.ResponseWriter, r *http.Request) {
 func (s *Server) triggerTask(w http.ResponseWriter, taskName, successMsg, alreadyRunningMsg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if s.disp == nil {
-		fmt.Fprint(w, `<div class="status-banner error-banner">Диспетчер задач не инициализирован</div>`)
+		_, _ = fmt.Fprint(w, `<div class="status-banner error-banner">Диспетчер задач не инициализирован</div>`)
 		return
 	}
 	if err := s.disp.Trigger(s.backgroundCtx(), taskName); err != nil {
 		if errors.Is(err, ErrTaskAlreadyRunning) {
-			fmt.Fprintf(w, `<div class="status-banner warning-banner">%s</div>`, template.HTMLEscapeString(alreadyRunningMsg))
-			fmt.Fprintf(w, `<span id="badge-%s" hx-swap-oob="outerHTML" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
+			_, _ = fmt.Fprintf(w, `<div class="status-banner warning-banner">%s</div>`, template.HTMLEscapeString(alreadyRunningMsg))
+			_, _ = fmt.Fprintf(w, `<span id="badge-%s" hx-swap-oob="outerHTML" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
 			return
 		}
-		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска: %s</div>`, template.HTMLEscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
-	fmt.Fprintf(w, `<div class="status-banner success-banner">%s</div>`, template.HTMLEscapeString(successMsg))
-	fmt.Fprintf(w, `<span id="badge-%s" hx-swap-oob="outerHTML" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
+	_, _ = fmt.Fprintf(w, `<div class="status-banner success-banner">%s</div>`, template.HTMLEscapeString(successMsg))
+	_, _ = fmt.Fprintf(w, `<span id="badge-%s" hx-swap-oob="outerHTML" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
 }
 
 func (s *Server) handleTaskBadge(w http.ResponseWriter, r *http.Request) {
@@ -121,14 +121,14 @@ func (s *Server) handleTaskBadge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	item := s.getTaskStatus(r.Context(), taskName, time.Now().In(AppLocation))
 	if item.IsRunning {
-		fmt.Fprintf(w, `<span id="badge-%s" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
+		_, _ = fmt.Fprintf(w, `<span id="badge-%s" class="status-badge checking" hx-get="api/tasks/%s/badge" hx-trigger="every 1s" hx-swap="outerHTML"><span class="spinner"></span> выполняется...</span>`, taskName, taskName)
 		return
 	}
 	if item.NeverRan {
-		fmt.Fprintf(w, `<span id="badge-%s" class="status-badge error">еще не запускался</span>`, taskName)
+		_, _ = fmt.Fprintf(w, `<span id="badge-%s" class="status-badge error">еще не запускался</span>`, taskName)
 		return
 	}
-	fmt.Fprintf(w, `<span id="badge-%s" class="status-badge %s">%s: %s</span>`,
+	_, _ = fmt.Fprintf(w, `<span id="badge-%s" class="status-badge %s">%s: %s</span>`,
 		taskName,
 		template.HTMLEscapeString(item.BadgeClass),
 		template.HTMLEscapeString(item.LastRunAgo),
@@ -146,13 +146,13 @@ func (s *Server) handleAIStatus(w http.ResponseWriter, r *http.Request) {
 
 	status := CheckLLMHealth(checkCtx, cfg.Endpoint, cfg.System1Model, cfg.System2Model)
 	if status.IsHealthy {
-		fmt.Fprintf(w, `<p><span class="status-badge ok">Доступен</span> %s (сервис: <code>%s</code>).</p>`,
+		_, _ = fmt.Fprintf(w, `<p><span class="status-badge ok">Доступен</span> %s (сервис: <code>%s</code>).</p>`,
 			template.HTMLEscapeString(status.Message),
 			template.HTMLEscapeString(cfg.Endpoint))
 		return
 	}
 
-	fmt.Fprintf(w, `<p><span class="status-badge error">Недоступен</span> %s (сервис: <code>%s</code>).</p>`,
+	_, _ = fmt.Fprintf(w, `<p><span class="status-badge error">Недоступен</span> %s (сервис: <code>%s</code>).</p>`,
 		template.HTMLEscapeString(status.Message),
 		template.HTMLEscapeString(cfg.Endpoint))
 }
@@ -163,7 +163,7 @@ func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Reque
 	cookies = strings.TrimSpace(cookies)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if cookies == "" {
-		fmt.Fprint(w, `<p><span class="status-badge warn">Без куки</span> Куки HeadHunter не настроены. Укажите куки в форме ниже.</p>`)
+		_, _ = fmt.Fprint(w, `<p><span class="status-badge warn">Без куки</span> Куки HeadHunter не настроены. Укажите куки в форме ниже.</p>`)
 		return
 	}
 
@@ -171,10 +171,10 @@ func (s *Server) handleHeadHunterAuthStatus(w http.ResponseWriter, r *http.Reque
 	defer cancel()
 
 	if err := NewHHClient(cookies).Auth(checkCtx); err != nil {
-		fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, `<p><span class="status-badge error">Ошибка авторизации</span> %s</p>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
-	fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> Сессия HeadHunter активна и авторизована</p>`)
+	_, _ = fmt.Fprintf(w, `<p><span class="status-badge ok">Авторизован</span> Сессия HeadHunter активна и авторизована</p>`)
 }
 
 func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request) {
@@ -188,14 +188,14 @@ func (s *Server) handleTelegramAuthStatus(w http.ResponseWriter, r *http.Request
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if isAuthorized {
-		fmt.Fprintf(w, `
+		_, _ = fmt.Fprintf(w, `
 		<p><span class="status-badge ok">Авторизован</span> Сессия Telegram активна (файл: <code>%s</code>).</p>
 		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status" style="margin-top: 0.5rem;">Переавторизоваться через QR</button>
 		`, template.HTMLEscapeString(sessionPath))
 		return
 	}
 
-	fmt.Fprint(w, `
+	_, _ = fmt.Fprint(w, `
 	<p><span class="status-badge warn">Не авторизован</span> Сессия Telegram отсутствует.</p>
 	<div class="btn-group" style="margin: 0.5rem 0;">
 		<button type="button" class="btn btn-secondary btn-sm" hx-get="/api/telegram/auth/qr" hx-target="#tg-auth-status">Войти через QR-код</button>
@@ -232,18 +232,18 @@ func (s *Server) handleTelegramAuthQR(w http.ResponseWriter, r *http.Request) {
 	qrSession, err := client.StartQRAuth(s.backgroundCtx())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка запуска QR-авторизации: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
 	if qrSession.IsComplete {
-		fmt.Fprint(w, `<div class="status-banner success-banner">Успешно авторизовано! Сессия Telegram сохранена.</div>`)
+		_, _ = fmt.Fprint(w, `<div class="status-banner success-banner">Успешно авторизовано! Сессия Telegram сохранена.</div>`)
 		return
 	}
 
-	qrImageURL := fmt.Sprintf("https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=%s", template.URLQueryEscaper(qrSession.URL))
+	qrImageURL := "https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=" + template.URLQueryEscaper(qrSession.URL)
 
-	fmt.Fprintf(w, `
+	_, _ = fmt.Fprintf(w, `
 	<div style="text-align: center; margin: 1rem 0;">
 		<p>Отсканируйте QR-код в мобильном приложении Telegram:<br><em>Настройки → Устройства → Подключить устройство</em></p>
 		<img src="%s" alt="QR-код для входа в Telegram" style="border: 1px solid #333; padding: 0.5rem; border-radius: 8px; margin: 0.5rem 0;">
@@ -263,12 +263,12 @@ func (s *Server) handleTelegramAuthPhone(w http.ResponseWriter, r *http.Request)
 	phoneCodeHash, err := client.StartPhoneAuth(ctx, phone)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка отправки кода на %s: %s</div>`,
+		_, _ = fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка отправки кода на %s: %s</div>`,
 			template.HTMLEscapeString(phone), template.HTMLEscapeString(err.Error()))
 		return
 	}
 
-	fmt.Fprintf(w, `
+	_, _ = fmt.Fprintf(w, `
 	<div style="margin: 1rem 0;">
 		<p>Код подтверждения отправлен на номер <strong>%s</strong>.</p>
 		<form hx-post="/api/telegram/auth/code" hx-target="#tg-auth-status">
@@ -301,11 +301,11 @@ func (s *Server) handleTelegramAuthCode(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err != nil {
-		fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, `<div class="status-banner error-banner">Ошибка входа: %s</div>`, template.HTMLEscapeString(err.Error()))
 		return
 	}
 
-	fmt.Fprint(w, `<div class="status-banner success-banner">Успешно авторизовано! Сессия Telegram создана и сохранена.</div>`)
+	_, _ = fmt.Fprint(w, `<div class="status-banner success-banner">Успешно авторизовано! Сессия Telegram создана и сохранена.</div>`)
 }
 
 func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +333,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 	s.statusMu.Unlock()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<div class="status-banner success-banner">Сохранено настроек: %d. Изменения успешно применены.</div>`, updatedCount)
+	_, _ = fmt.Fprintf(w, `<div class="status-banner success-banner">Сохранено настроек: %d. Изменения успешно применены.</div>`, updatedCount)
 }
 
 // TaskStatusItem represents execution state for a scheduled task row.
@@ -941,17 +941,18 @@ func (s *Server) fetchServiceStatus(ctx context.Context) StatusSnapshot {
 
 	wg.Wait()
 
-	if !tgAPIHealthy {
+	switch {
+	case !tgAPIHealthy:
 		snap.TGHealthy = false
 		snap.TGBadgeClass = "error"
 		snap.TGBadgeText = "fail"
 		snap.TGStatusMessage = tgAPIMessage
-	} else if sessionPath == "" || !tgSessionActive {
+	case sessionPath == "" || !tgSessionActive:
 		snap.TGHealthy = false
 		snap.TGBadgeClass = "error"
 		snap.TGBadgeText = "fail"
 		snap.TGStatusMessage = "Сессия MTProto не авторизована"
-	} else {
+	default:
 		snap.TGHealthy = true
 		snap.TGBadgeClass = "ok"
 		snap.TGBadgeText = "ok"

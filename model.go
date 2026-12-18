@@ -56,13 +56,14 @@ func FormatHHURL(hhID string) string {
 	if hhID == "" {
 		return ""
 	}
-	return fmt.Sprintf("https://hh.ru/vacancy/%s", hhID)
+	return "https://hh.ru/vacancy/" + hhID
 }
 
 // Metadata returns display label, primary web URL, and text snippet for this raw ad.
 func (ad *RawAd) Metadata() (label, webURL, snippet string) {
 	label = ad.ID
-	if ad.Source == "telegram" {
+	switch ad.Source {
+	case "telegram":
 		var post Post
 		if err := json.Unmarshal([]byte(ad.Payload), &post); err == nil {
 			if post.Channel != "" {
@@ -76,7 +77,7 @@ func (ad *RawAd) Metadata() (label, webURL, snippet string) {
 		if webURL == "" && ad.TGID != "" {
 			webURL = FormatTGURL(ad.TGID)
 		}
-	} else if ad.Source == "headhunter" {
+	case "headhunter":
 		var v HHVacancy
 		if err := json.Unmarshal([]byte(ad.Payload), &v); err == nil {
 			if v.Title != "" {

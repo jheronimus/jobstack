@@ -42,9 +42,9 @@ type Server struct {
 	static http.Handler
 	disp   TaskDispatcher
 
-	bgMu   sync.RWMutex
-	bgCtx  context.Context
-	bgWG   sync.WaitGroup
+	bgMu  sync.RWMutex
+	bgCtx context.Context
+	bgWG  sync.WaitGroup
 
 	statusMu       sync.RWMutex
 	cachedStatus   StatusSnapshot
@@ -151,11 +151,17 @@ func RunDaemon(ctx context.Context, dataDir, configDir, host, port string) error
 	slog.Info("opening database store", "path", dbPath)
 	st, err := Open(ctx, dbPath)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("open database store: %w", err)
 	}
-	defer func() { _ = st.Close() }()
+	defer st.Close()
 
 	if err := st.InitSchema(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("initialize database schema: %w", err)
 	}
 

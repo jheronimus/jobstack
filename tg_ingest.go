@@ -704,19 +704,7 @@ func (e *TGEngine) processPost(ctx context.Context, post Post) (int, error) {
 		ExtraURLs: extURL,
 	}
 
-	if err := EvaluateJob(ctx, e.st, &job); err != nil {
-		return 0, fmt.Errorf("evaluate job: %w", err)
-	}
-
-	if err := e.st.SaveJob(ctx, job); err != nil {
-		return 0, fmt.Errorf("save job: %w", err)
-	}
-
-	_ = e.st.MarkAdProcessed(ctx, post.ID)
-	if job.IsEligible {
-		return 1, nil
-	}
-	return 0, nil
+	return evaluateAndSaveJob(ctx, e.st, post.ID, job)
 }
 
 // drainPending processes all pending Telegram raw ads.

@@ -160,17 +160,11 @@ func NewTGClientWithBaseURL(botBaseURL, botToken string, chatID int64) *TGClient
 // falling back to daemon-wide locations only when configDir is empty.
 func FindSession(configDir string) string {
 	if configDir != "" {
-		candidates := []string{
+		return firstExistingSession([]string{
 			filepath.Join(configDir, "telegram.session"),
 			filepath.Join(configDir, "tg_session.session"),
 			filepath.Join(configDir, "telethon.session"),
-		}
-		for _, candidate := range candidates {
-			if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() && fi.Size() > 0 {
-				return candidate
-			}
-		}
-		return ""
+		})
 	}
 
 	var candidates []string
@@ -178,6 +172,10 @@ func FindSession(configDir string) string {
 	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 		candidates = append(candidates, filepath.Join(homeDir, ".config", "jobstack", "telegram.session"))
 	}
+	return firstExistingSession(candidates)
+}
+
+func firstExistingSession(candidates []string) string {
 	for _, candidate := range candidates {
 		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() && fi.Size() > 0 {
 			return candidate
@@ -498,7 +496,7 @@ func loadTelethonSession(ctx context.Context, sessionPath string) (*session.Data
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = db.Close() }()
+	defer db.Close()
 
 	var (
 		serverAddr string
@@ -729,19 +727,26 @@ func (c *TGClient) JoinInvite(ctx context.Context, invite string) (string, error
 	return title, err
 }
 
-// IsInviteTarget reports whether the target is a private invite link
-// (https://t.me/+HASH or t.me/joinchat/HASH) as opposed to a public username.
-func IsInviteTarget(target string) bool {
+// tmeLinkPath normalizes a t.me link or bare handle to its path component,
+// stripping the scheme/host prefix and any query or fragment.
+func tmeLinkPath(target string) string {
 	s := strings.TrimSpace(target)
 	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
-		if strings.HasPrefix(s, prefix) {
-			s = strings.TrimPrefix(s, prefix)
+		if rest, ok := strings.CutPrefix(s, prefix); ok {
+			s = rest
 			break
 		}
 	}
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		s = s[:i]
 	}
+	return s
+}
+
+// IsInviteTarget reports whether the target is a private invite link
+// (https://t.me/+HASH or t.me/joinchat/HASH) as opposed to a public username.
+func IsInviteTarget(target string) bool {
+	s := tmeLinkPath(target)
 	return strings.HasPrefix(s, "+") || strings.HasPrefix(s, "joinchat/")
 }
 
@@ -751,16 +756,7 @@ func InviteHashFromLink(link string) (string, bool) {
 	if !IsInviteTarget(link) {
 		return "", false
 	}
-	s := strings.TrimSpace(link)
-	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
-		if strings.HasPrefix(s, prefix) {
-			s = strings.TrimPrefix(s, prefix)
-			break
-		}
-	}
-	if i := strings.IndexAny(s, "?#"); i >= 0 {
-		s = s[:i]
-	}
+	s := tmeLinkPath(link)
 	if rest, found := strings.CutPrefix(s, "+"); found {
 		return rest, rest != ""
 	}
@@ -847,16 +843,7 @@ func (c *TGClient) JoinUsername(ctx context.Context, target string) (string, err
 // UsernameFromTarget extracts a public channel username from an @name handle,
 // a t.me/name link, or a bare name.
 func UsernameFromTarget(target string) (string, bool) {
-	s := strings.TrimSpace(target)
-	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/"} {
-		if strings.HasPrefix(s, prefix) {
-			s = strings.TrimPrefix(s, prefix)
-			break
-		}
-	}
-	if i := strings.IndexAny(s, "?#"); i >= 0 {
-		s = s[:i]
-	}
+	s := tmeLinkPath(target)
 	s = strings.TrimPrefix(s, "@")
 	if s == "" || strings.HasPrefix(s, "+") || strings.ContainsAny(s, "/ ") {
 		return "", false

@@ -153,10 +153,10 @@ type stubTaskDispatcher struct {
 	runningTask string
 }
 
-func (m *stubTaskDispatcher) Trigger(context.Context, string) error         { return nil }
-func (m *stubTaskDispatcher) Run(context.Context, string) error             { return nil }
+func (m *stubTaskDispatcher) Trigger(context.Context, string) error            { return nil }
+func (m *stubTaskDispatcher) Run(context.Context, string) error                { return nil }
 func (m *stubTaskDispatcher) RunHHRaise(context.Context) (*RaiseResult, error) { return nil, nil }
-func (m *stubTaskDispatcher) IsRunning(task string) bool                    { return task == m.runningTask }
+func (m *stubTaskDispatcher) IsRunning(task string) bool                       { return task == m.runningTask }
 
 func TestServer_TriggersAndBadges(t *testing.T) {
 	st := setupServerTestStore(t)

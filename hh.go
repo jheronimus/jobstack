@@ -151,13 +151,32 @@ func (c *HHClient) resolveURL(pathOrURL string) string {
 }
 
 func (c *HHClient) doGet(ctx context.Context, pathOrURL string, referer string) (string, error) {
+	return c.doRequest(ctx, http.MethodGet, pathOrURL, referer, nil)
+}
+
+func (c *HHClient) doPost(ctx context.Context, pathOrURL string, referer string, form url.Values) (string, error) {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	return c.doRequest(ctx, http.MethodPost, pathOrURL, referer, body)
+}
+
+func (c *HHClient) doRequest(ctx context.Context, method, pathOrURL, referer string, body io.Reader) (string, error) {
 	targetURL := c.resolveURL(pathOrURL)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	req, err := http.NewRequestWithContext(ctx, method, targetURL, body)
 	if err != nil {
 		return "", err
 	}
 	c.applyHeaders(req, referer)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		if c.xsrfToken != "" {
+			req.Header.Set("X-Xsrftoken", c.xsrfToken)
+		}
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -183,50 +202,6 @@ func (c *HHClient) doGet(ctx context.Context, pathOrURL string, referer string) 
 
 	if resp.Request != nil && resp.Request.URL != nil {
 		c.effectiveBaseURL = resp.Request.URL.Scheme + "://" + resp.Request.URL.Host
-	}
-
-	return content, nil
-}
-
-func (c *HHClient) doPost(ctx context.Context, pathOrURL string, referer string, form url.Values) (string, error) {
-	targetURL := c.resolveURL(pathOrURL)
-
-	var bodyReader io.Reader
-	if form != nil {
-		bodyReader = strings.NewReader(form.Encode())
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bodyReader)
-	if err != nil {
-		return "", err
-	}
-	c.applyHeaders(req, referer)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	if c.xsrfToken != "" {
-		req.Header.Set("X-Xsrftoken", c.xsrfToken)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	content := string(b)
-	if isBotChallenge(resp, content) {
-		return "", ErrBotChallenge
-	}
-
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-		return "", ErrSessionExpired
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d for %q", resp.StatusCode, targetURL)
 	}
 
 	return content, nil

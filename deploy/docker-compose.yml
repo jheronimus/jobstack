@@ -8,10 +8,12 @@ services:
     restart: unless-stopped
     network_mode: host
     volumes:
-      - ${DEPLOY_DATA_DIR:-/home/user/.local/share/jobstack}:/var/lib/jobstack
-      - ${DEPLOY_CONFIG_DIR:-/home/user/.config/jobstack}:/etc/jobstack
-      - ${DEPLOY_ENTRYPOINT:-/home/user/projects/jobstack/deploy/entrypoint.sh}:/usr/local/bin/entrypoint.sh:ro
-      - ${JOBSTACK_BIN:-/home/user/projects/jobstack/bin/jobstack}:/app/jobstack:ro
+      # Host paths are required — set them in deploy/.env or the environment
+      # (see deploy_example.cfg for the full list of deploy variables).
+      - ${DEPLOY_DATA_DIR:?set DEPLOY_DATA_DIR}:/var/lib/jobstack
+      - ${DEPLOY_CONFIG_DIR:?set DEPLOY_CONFIG_DIR}:/etc/jobstack
+      - ${DEPLOY_ENTRYPOINT:?set DEPLOY_ENTRYPOINT}:/usr/local/bin/entrypoint.sh:ro
+      - ${JOBSTACK_BIN:?set JOBSTACK_BIN}:/app/jobstack:ro
     env_file:
       - path: ../.env
         required: false

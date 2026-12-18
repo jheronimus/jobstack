@@ -128,7 +128,7 @@ func (c *HHClient) RaiseCVs(ctx context.Context) (*RaiseResult, error) {
 		slog.Info("attempting to raise resume on HeadHunter", "resume_id", resumeID)
 
 		form := url.Values{"resume": {resumeID}}
-		postURL := fmt.Sprintf("/applicant/resumes/touch?resume=%s", resumeID)
+		postURL := "/applicant/resumes/touch?resume=" + resumeID
 		_, err := c.doPost(ctx, postURL, "/applicant/my_resumes", form)
 		if err != nil {
 			slog.Warn("raise request notice", "resume_id", resumeID, "error", err)
@@ -141,16 +141,17 @@ func (c *HHClient) RaiseCVs(ctx context.Context) (*RaiseResult, error) {
 	var nextTouchIn time.Duration
 	var msg string
 
-	if actionable > 0 {
+	switch {
+	case actionable > 0:
 		msg = fmt.Sprintf("Обнаружено %d резюме, доступно для поднятия %d, успешно поднято %d.", discovered, actionable, raised)
-	} else if minNextTouchAt > 0 {
+	case minNextTouchAt > 0:
 		nextTouchIn = time.Until(time.UnixMilli(minNextTouchAt))
 		if nextTouchIn > 0 {
 			msg = fmt.Sprintf("Обнаружено %d резюме, все активны. Ближайшее поднятие через %s.", discovered, formatDuration(nextTouchIn))
 		} else {
 			msg = fmt.Sprintf("Обнаружено %d резюме, доступно для поднятия 0.", discovered)
 		}
-	} else {
+	default:
 		msg = fmt.Sprintf("Обнаружено %d резюме, доступно для поднятия 0.", discovered)
 	}
 
@@ -183,11 +184,12 @@ func extractApplicantResumes(unescaped string) []hhResumeState {
 	for i := start; i < len(unescaped); i++ {
 		ch := unescaped[i]
 		if inString {
-			if escaped {
+			switch {
+			case escaped:
 				escaped = false
-			} else if ch == '\\' {
+			case ch == '\\':
 				escaped = true
-			} else if ch == '"' {
+			case ch == '"':
 				inString = false
 			}
 			continue

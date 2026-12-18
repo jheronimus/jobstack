@@ -200,14 +200,7 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 		return len(eligibleJobs), fmt.Errorf("save pending digest: %w", err)
 	}
 
-	botToken, _ := st.GetSetting(ctx, "telegram_token")
-	chatIDStr, _ := st.GetSetting(ctx, "telegram_chat_id")
-	if botToken == "" {
-		botToken = os.Getenv("TELEGRAM_BOT_TOKEN")
-	}
-	if chatIDStr == "" {
-		chatIDStr = os.Getenv("TELEGRAM_RECIPIENT")
-	}
+	botToken, chatIDStr := botCredentials(ctx, st)
 
 	if botToken == "" || chatIDStr == "" {
 		slog.Warn("skipping telegram delivery: bot credentials not configured, marking digest delivered")
@@ -235,6 +228,20 @@ func BuildAndDeliverBetween(ctx context.Context, st *Store, since *time.Time, un
 	_ = st.UpdateDigestStatus(ctx, digestID, "delivered")
 	slog.Info("daily digest delivered", "digest_id", digestID, "jobs_count", len(eligibleJobs), "chunks", len(chunks))
 	return len(eligibleJobs), nil
+}
+
+// botCredentials resolves Telegram bot delivery credentials from store
+// settings, falling back to environment variables.
+func botCredentials(ctx context.Context, st *Store) (token, chatID string) {
+	token, _ = st.GetSetting(ctx, "telegram_token")
+	chatID, _ = st.GetSetting(ctx, "telegram_chat_id")
+	if token == "" {
+		token = os.Getenv("TELEGRAM_BOT_TOKEN")
+	}
+	if chatID == "" {
+		chatID = os.Getenv("TELEGRAM_RECIPIENT")
+	}
+	return token, chatID
 }
 
 // IsJobDelivered checks whether the given job has already been included in a recent digest.
