@@ -24,6 +24,15 @@ jobs:
       - name: Install toolchain (mise.toml)
         uses: jdx/mise-action@v2
 
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: go-${{ runner.os }}-
+
       - name: Run verification checks
         run: task validate
 
